@@ -1,7 +1,6 @@
 {
   "name": "Spulwart",
   "version": "0.35.4",
-  "new_install_prompt_erase": true,
   "new_install_improv_wait_time": 0,
   "builds": [
     {

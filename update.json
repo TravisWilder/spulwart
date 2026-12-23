@@ -1,0 +1,29 @@
+{
+  "name": "Spulwart",
+  "version": "0.35.4",
+  "new_install_improv_wait_time": 0,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "0.35.4/bootloader.bin",
+          "offset": 0
+        },
+        {
+          "path": "0.35.4/partition-table.bin",
+          "offset": 32768
+        },
+        {
+          "path": "0.35.4/ota_data_initial.bin",
+          "offset": 102400
+        },
+        {
+          "path": "0.35.4/spulwart.bin",
+          "offset": 131072
+        }
+      ]
+    }
+  ],
+  "new_install_prompt_erase": true
+}

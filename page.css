@@ -7,11 +7,17 @@ button { font: inherit; color: var(--fg); background: var(--card); border: 1px s
 button:focus-visible, a:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
 nav { display: flex; gap: 8px; }
 nav button[aria-pressed="true"] { border-color: var(--acc); }
+h2 { font-size: 19px; margin: 0 0 4px; }
 h1 { font-size: 26px; line-height: 1.25; margin: 28px 0 12px; text-wrap: balance; }
 a { color: var(--acc); }
 li { margin: 6px 0; }
 .warn { border: 1px solid var(--warn); border-radius: 6px; padding: 10px 14px; }
-.install { background: var(--acc); border-color: var(--acc); color: #06131a; font-weight: 600; font-size: 18px; padding: 12px 28px; margin: 8px 0 20px; }
+[hidden] { display: none; }
+.ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 16px; margin-top: 20px; }
+section { display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; }
+section p { margin: 6px 0; }
+section esp-web-install-button { margin-top: auto; padding-top: 12px; }
+.install { background: var(--acc); border-color: var(--acc); color: #06131a; font-weight: 600; font-size: 18px; padding: 12px 28px; }
 footer { margin-top: 24px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; }
 /* Only the chosen language is visible; page.js sets it on <html>. */
 html[lang="en"] body [lang="de"], html[lang="de"] body [lang="en"] { display: none; }
