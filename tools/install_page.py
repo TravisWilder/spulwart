@@ -4,7 +4,7 @@
   python3 tools/public_export.py     first: builds the images from the last commit
   python3 tools/install_page.py      creates .cache/public/pages/
 
-The page is installer/ plus the images, a manifest for ESP Web Tools and ESP Web Tools itself
+The page is installer/ plus the images, the manifests for ESP Web Tools and ESP Web Tools itself
 (https://github.com/esphome/esp-web-tools, Apache-2.0). The package comes from npm in a fixed version
 with a fixed checksum and is part of the page, so that a visitor loads nothing from other servers.
 """
@@ -76,11 +76,14 @@ def main():
         parts.append({"path": path, "offset": address})
     for n in ("LICENSE", "THIRD-PARTY.txt"):
         shutil.copyfile(f"{firmware}/{n}", f"{TARGET}/{n}")
-    with open(f"{TARGET}/manifest.json", "w", encoding="utf-8") as f:
-        # The firmware does not speak Improv, so there is no point in waiting for it.
-        json.dump({"name": "Spulwart", "version": version, "new_install_prompt_erase": True, "new_install_improv_wait_time": 0,
-                   "builds": [{"chipFamily": "ESP32-S3", "parts": parts}]}, f, indent=2)
-        f.write("\n")
+    # The firmware does not speak Improv, so there is no point in waiting for it.
+    manifest = {"name": "Spulwart", "version": version, "new_install_improv_wait_time": 0,
+                "builds": [{"chipFamily": "ESP32-S3", "parts": parts}]}
+    # Without new_install_prompt_erase the whole device is erased first. For the update see installer/page.js.
+    for name, more in (("manifest.json", {}), ("update.json", {"new_install_prompt_erase": True})):
+        with open(f"{TARGET}/{name}", "w", encoding="utf-8") as f:
+            json.dump(manifest | more, f, indent=2)
+            f.write("\n")
     open(f"{TARGET}/.nojekyll", "w").close()
     print(f"Done, nothing uploaded: {os.path.relpath(TARGET, ROOT)} (version {version})")
 

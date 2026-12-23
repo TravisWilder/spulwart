@@ -61,7 +61,7 @@ Rot an E+, schwarz an E−, weiß an A−, grün an A+. Zeigt die Waage beim Auf
 
 Das erste Mal geht es über USB, danach über WLAN in der Web-App. Es gibt zwei Wege:
 
-- **Im Browser:** Schließe das Gerät per USB an, öffne die [Installationsseite](https://traviswilder.github.io/spulwart/) und folge den Schritten dort. Du brauchst dafür nur Chrome, Edge oder Firefox am Rechner. _(am Gerät noch nicht geprüft)_ Danach geht es mit [Schritt 3](#3-ins-wlan-bringen) weiter.
+- **Im Browser:** Schließe das Gerät per USB an, öffne die [Installationsseite](https://traviswilder.github.io/spulwart/) und wähle **Erste Installation**. Damit wird das ganze Gerät gelöscht. Du brauchst dafür nur Chrome, Edge oder Firefox am Rechner. _(am Gerät noch nicht geprüft)_ Danach geht es mit [Schritt 3](#3-ins-wlan-bringen) weiter.
 - **Auf der Kommandozeile:** wie unten beschrieben. Nur so kannst du vorher die alte Firmware sichern. Du brauchst einen Rechner mit Linux oder macOS, Python 3 und dieses Repo (**Code → Download ZIP** oder `git clone`). Alle Befehle gibst du in seinem Hauptordner ein.
 
 ### Firmware holen
@@ -267,6 +267,8 @@ Beides steht unter **Einstellungen → Zugang**. Ein Zugriffsschlüssel wird nur
 Steckt eine microSD-Karte (FAT32) im Gerät, liegen Einstellungen und Inventar von selbst darauf. Die Einstellungen sind verschlüsselt und passen nur zu diesem Gerät. Für ein anderes Gerät oder zur Sicherheit exportierst du beides unter **Einstellungen → Sicherung**; die Datei mit den Einstellungen schützt du dabei mit einem eigenen Passwort.
 
 Neue Firmware lädst du unter **Einstellungen → Update** hoch: die Datei `spulwart-<version>.bin` von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder, wenn du selbst gebaut hast, `firmware/build/spulwart.bin`. Nach etwa einer halben Minute läuft die neue Version. Startet sie nicht richtig, kehrt das Gerät zur alten zurück. Ein laufender Druck wird davon nicht gestört.
+
+Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähle auf der [Installationsseite](https://traviswilder.github.io/spulwart/) **Update**. Einstellungen und Inventar bleiben. _(am Gerät noch nicht geprüft)_
 
 ## 12 Wenn etwas klemmt
 
