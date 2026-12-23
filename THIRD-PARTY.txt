@@ -957,9 +957,11 @@ License: Other-24
 
 Files: newlib/libm/common/s_isnan.c
  newlib/libm/common/s_lround.c
+ newlib/libm/common/s_round.c
  newlib/libm/common/s_scalbn.c
  newlib/libm/common/sf_isnan.c
  newlib/libm/common/sf_lround.c
+ newlib/libm/math/sf_ceil.c
 Copyright: 1993 Sun Microsystems, Inc.
 License: Other-26
 
