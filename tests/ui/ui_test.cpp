@@ -39,6 +39,9 @@ std::map<std::string, std::string> nvs;
 std::string nfc_job;
 std::vector<std::pair<events::Kind, uint32_t>> events;
 plug::Info socket;
+autodry::Info autodry;
+int approved = 0, halted = 0, retried = -1;
+bool halt_ok = true;
 usage::Current usage;
 std::vector<bool> turned;
 }  // namespace fake
@@ -85,7 +88,7 @@ bool tray(uint16_t slot, state::Tray &out)
         return t != nullptr;
     });
 }
-void unit_name(int unit, char *out, size_t cap) { snprintf(out, cap, unit < 128 ? "AMS %d" : "HT %d", unit < 128 ? unit + 1 : unit - 127); }
+void unit_name(int unit, char *out, size_t cap) { snprintf(out, cap, unit < 128 ? "AMS %d" : "AMS HT %d", unit < 128 ? unit + 1 : unit - 127); }
 void short_name(uint16_t slot, char *out, size_t cap)
 {
     const int u = core::slot::unit_of(slot), t = core::slot::tray_of(slot);
@@ -221,8 +224,8 @@ namespace light {
 bool show_spool(uint32_t spool, Why why) { fake::lights.push_back({spool, why}); return true; }
 }
 namespace plug {
-Info info(int n) { return n == 0 ? fake::socket : Info{}; }
-Result turn(int n, bool on, Block *block)
+Info info(int n, int) { return n == 0 ? fake::socket : Info{}; }
+Result turn(int n, bool on, Block *block, int, const char *)
 {
     const Block b = on ? Block::None : state::read_printer(n, [](const state::Printer &p) { return core::plug::off_block(view_of(p)); });
     if (block != nullptr) *block = b;
@@ -239,6 +242,12 @@ bool after_print(int n, bool on)
     return true;
 }
 }  // namespace plug
+namespace autodry {
+Info info(int n) { return n == 0 ? fake::autodry : Info{}; }
+int approve(int) { fake::approved++; return fake::autodry.due; }
+bool halt(int) { fake::halted++; return fake::halt_ok; }
+bool retry(int, int unit) { fake::retried = unit; return true; }
+}  // namespace autodry
 namespace events { void add(Kind k, const With &w) { fake::events.push_back({k, w.spool}); } }
 namespace scale {
 void set_target(uint32_t spool) { fake::scale_target = spool; }
@@ -508,6 +517,13 @@ int main(int argc, char **argv)
     ui::start(d);
     reset();
     shot("01-main");
+    CHECK(find_text(ui::g_main, i18n::tr(i18n::kExternal)));
+    state::update_printer(0, [](state::Printer &p) { p.hide_external = true; });
+    run(600);
+    CHECK(!find_text(ui::g_main, i18n::tr(i18n::kExternal)));
+    state::update_printer(0, [](state::Printer &p) { p.hide_external = false; });
+    run(600);
+    CHECK(find_text(ui::g_main, i18n::tr(i18n::kExternal)));
 
     const uint16_t s1 = ams::key(0, 0, 0), s3 = ams::key(0, 0, 2), s4 = ams::key(0, 0, 3), ext = ams::key(0, ams::kExternalUnit, 0);
 
@@ -950,6 +966,14 @@ int main(int argc, char **argv)
         shot(de ? "42-druckt-mit-dose-de" : "42-druckt-mit-dose-en");
         CHECK(tap(ui::g_card, i18n::tr(i18n::kPlugAfter)) && fake::socket.after == plug::After::WaitEnd);
         CHECK(on_card(i18n::tr(i18n::kPlugAfterSet)) && fully_visible(i18n::tr(i18n::kPlugKeepOn)));
+        // An AMS dries during the print: the card says at once that it waits for this, too.
+        const auto drying = [&](int min) { state::update_printer(0, [&](state::Printer &p) { p.units[0].dry_min = min; }); };
+        drying(90);
+        run(1500);
+        CHECK(on_card(i18n::tr(i18n::kPlugAfterDrySet)) && !on_card(i18n::tr(i18n::kPlugAfterSet)));
+        drying(0);
+        run(1500);
+        CHECK(on_card(i18n::tr(i18n::kPlugAfterSet)));
         shot(de ? "43-nach-dem-druck-de" : "43-nach-dem-druck-en");
         ui::close_card();
         run(600);
@@ -958,12 +982,23 @@ int main(int argc, char **argv)
         fake::socket.after = plug::After::WaitCool;
         nozzle("FINISH", 180);
         CHECK(whole_line(ui::g_main, i18n::tr(i18n::kPlugCoolSet)));
+        // Waits for the drying: while an AMS heats, and between two stages of the automatic drying.
+        drying(90);
+        nozzle("FINISH", 40);
+        CHECK(whole_line(ui::g_main, i18n::tr(i18n::kPlugDrySet)) && !find_text(ui::g_main, i18n::tr(i18n::kPlugCoolSet)));
+        shot(de ? "44a-aus-nach-trocknen-de" : "44a-aus-nach-trocknen-en");
+        drying(0);
+        fake::autodry.more = true;
+        nozzle("FINISH", 40);
+        CHECK(whole_line(ui::g_main, i18n::tr(i18n::kPlugDrySet)));
+        fake::autodry.more = false;
+        nozzle("FINISH", 180);
+        CHECK(whole_line(ui::g_main, i18n::tr(i18n::kPlugCoolSet)));
         CHECK(tap(ui::g_main, "Testdrucker") && on_card("180 °C") && !find_button(ui::g_card, i18n::tr(i18n::kPlugTurnOff)));
         CHECK(tap(ui::g_card, i18n::tr(i18n::kPlugKeepOn)) && fake::socket.after == plug::After::Off);
         CHECK(fully_visible(i18n::tr(i18n::kPlugWhenCool)));
         shot(de ? "44-heiss-de" : "44-heiss-en");
         // Cold, but the AMS is drying: again only "when possible".
-        const auto drying = [&](int min) { state::update_printer(0, [&](state::Printer &p) { p.units[0].dry_min = min; }); };
         drying(90);
         nozzle("FINISH", 40);
         CHECK(on_card(i18n::tr(i18n::kPlugDrying)) && !find_button(ui::g_card, i18n::tr(i18n::kPlugTurnOff)));
@@ -1071,6 +1106,76 @@ int main(int argc, char **argv)
         ui::close_card();
         CHECK(whole_line(ui::g_main, LV_SYMBOL_TINT " 11:59"));
         shot(de ? "52-trocknet-ansicht-de" : "52-trocknet-ansicht-en");
+        // Automatic drying: a line in the view, the card approves, stops and follows what happens.
+        const auto automatic = [&](std::initializer_list<autodry::Phase> phases, bool ready = true) {
+            autodry::Info a;
+            a.on = true;
+            a.ready = ready;
+            for (autodry::Phase ph : phases) {
+                const int id = a.count < 3 ? a.count : 128;
+                a.units[a.count++] = {.id = id, .can_dry = true, .rh = 43, .suggested = 30, .goal = 30, .pass = ph == autodry::Phase::Cooling, .phase = ph};
+                a.units[a.count - 1].heating = ph == autodry::Phase::Drying;
+                a.heating += ph == autodry::Phase::Drying;
+                a.due += ph == autodry::Phase::Due;
+                a.queued += ph == autodry::Phase::Queued;
+                a.stuck += ph == autodry::Phase::Stuck;
+            }
+            fake::autodry = a;
+            run(600);
+        };
+        using P = autodry::Phase;
+        with([](state::Printer &p) { p.units[3].dry_min = 0; });
+        automatic({P::Idle, P::Idle});
+        CHECK(!find_text(ui::g_main, LV_SYMBOL_TINT "  "));
+        automatic({P::Due, P::Idle, P::Due, P::Due});
+        CHECK(find_text(ui::g_main, de ? "Zu feucht: AMS 1, AMS 3, AMS HT 1. Freigeben?" : "Too damp: AMS 1, AMS 3, AMS HT 1. Approve?"));
+        automatic({P::Due, P::Due, P::Due, P::Due});   // all four fit into the line
+        CHECK(whole_line(ui::g_main, de ? LV_SYMBOL_TINT "  Zu feucht: AMS 1, AMS 2, AMS 3, AMS HT 1. Freigeben?" : LV_SYMBOL_TINT "  Too damp: AMS 1, AMS 2, AMS 3, AMS HT 1. Approve?"));
+        shot(de ? "52a-automatik-ansicht-de" : "52a-automatik-ansicht-en");
+        automatic({P::Due, P::Idle, P::Due, P::Due});
+        CHECK(tap(ui::g_main, de ? "Zu feucht" : "Too damp") && ui::g_card_kind == CardKind::AutoDry && !on_card("AMS 2"));
+        CHECK(on_card(de ? "43 %, Ziel 30 %" : "43 %, target 30 %") && fully_visible(i18n::tr(i18n::kAutoGo)) && !on_card(i18n::tr(i18n::kAutoStop)));
+        shot(de ? "52b-automatik-freigeben-de" : "52b-automatik-freigeben-en");
+        fake::approved = fake::halted = 0;
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kAutoGo)) && fake::approved == 1);
+        automatic({P::Queued, P::Idle, P::Queued, P::Queued}, false);
+        CHECK(on_card(i18n::tr(i18n::kAutoWaitPrinter)) && !on_card(i18n::tr(i18n::kAutoGo)));
+        // With a schedule: waits for the window, whose times are on the card.
+        fake::autodry.wait_window = fake::autodry.plan.on = true;
+        struct tm at = {.tm_min = 0, .tm_hour = 23, .tm_mday = 5, .tm_mon = 0, .tm_year = 126, .tm_isdst = -1};
+        fake::autodry.window.start = mktime(&at);
+        fake::autodry.window.end = fake::autodry.window.start + 7 * 3600;
+        run(600);
+        CHECK(on_card(i18n::tr(i18n::kAutoWaitWindow)) && !on_card(i18n::tr(i18n::kAutoWaitPrinter)));
+        CHECK(on_card(de ? "Zeitplan: 05.01. 23:00 bis 06:00 Uhr" : "Schedule: 01/05 23:00 to 06:00"));
+        CHECK(fully_visible(i18n::tr(i18n::kAutoStop)) && fully_visible(i18n::tr(i18n::kClose)));
+        shot(de ? "52e-automatik-zeitplan-de" : "52e-automatik-zeitplan-en");
+        // Several at the same time: all are named, in the line and on the card.
+        automatic({P::Drying, P::Drying, P::Queued, P::Drying});
+        CHECK(whole_line(ui::g_main, de ? LV_SYMBOL_TINT "  Automatik trocknet: AMS 1, AMS 2, AMS HT 1" : LV_SYMBOL_TINT "  Automatic drying: AMS 1, AMS 2, AMS HT 1"));
+        CHECK(on_card("AMS 1") && on_card("AMS 2") && on_card("AMS HT 1") && !on_card(i18n::tr(i18n::kAutoWaitPrinter)));
+        automatic({P::Cooling, P::Due, P::Drying, P::Queued});
+        fake::autodry.units[3].blocked = true;
+        run(600);
+        CHECK(on_card(i18n::tr(i18n::kAutoBlocked)));
+        CHECK(on_card(i18n::tr(i18n::kAutoCooling)) && on_card(i18n::tr(i18n::kAutoDrying)) && on_card(i18n::tr(i18n::kAutoDue)));
+        CHECK(fully_visible(i18n::tr(i18n::kAutoGo)) && fully_visible(i18n::tr(i18n::kAutoStop)) && fully_visible(i18n::tr(i18n::kClose)));
+        shot(de ? "52c-automatik-laeuft-de" : "52c-automatik-laeuft-en");
+        fake::halt_ok = false;
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kAutoStop)) && fake::halted == 1 && on_card(i18n::tr(i18n::kAutoNotStopped)));
+        fake::halt_ok = true;
+        automatic({P::Idle, P::Stuck});
+        CHECK(on_card(i18n::tr(i18n::kAutoStuck)) && tap(ui::g_card, i18n::tr(i18n::kAutoRetry)) && fake::retried == 1);
+        shot(de ? "52d-automatik-trockenmittel-de" : "52d-automatik-trockenmittel-en");
+        // Nothing left to say: the card closes. Without write access it explains instead of approving.
+        automatic({P::Idle, P::Idle});
+        CHECK(ui::g_card == nullptr);
+        automatic({P::Due});
+        with([](state::Printer &p) { p.can_write = false; });
+        CHECK(tap(ui::g_main, de ? "Zu feucht" : "Too damp") && on_card(i18n::tr(i18n::kJobNeedsSigning)) && !on_card(i18n::tr(i18n::kAutoGo)));
+        ui::close_card();
+        fake::autodry = {};
+        run(600);
         // Without write access: hint instead of the start button.
         with([](state::Printer &p) { p.can_write = false; });
         CHECK(tap(ui::g_main, "AMS 1  ") && on_card(i18n::tr(i18n::kJobNeedsSigning)) && !on_card(i18n::tr(i18n::kDryStart)));

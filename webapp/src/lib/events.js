@@ -18,6 +18,7 @@ export function eventText(e, t, fmt) {
   if (e.kind === 'job_end') text = known(`ev_job_${text}`, text);
   if (e.kind === 'command' && text === 'success') text = t('ev_command_ok');
   if (e.kind.startsWith('plug_') && text) text = ` ${known(`ev_plug_by_${text}`, text)}`;
-  const line = t(`ev_${e.kind}`, { id: e.spool ?? 0, slot: e.slot ?? '', v, text });
+  const ht = e.kind.startsWith('plug_') && v >= 128;   // plug of an AMS HT
+  const line = t(`ev_${e.kind}${ht ? '_ht' : ''}`, { id: e.spool ?? 0, slot: e.slot ?? '', v: ht ? v - 127 : v, text });
   return e.printer ? `P${e.printer + 1}: ${line}` : line;   // the first printer stays without a number
 }

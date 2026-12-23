@@ -20,6 +20,7 @@
 #include "core/jobctl.hpp"
 #include "core/pick.hpp"
 #include "core/scale.hpp"
+#include "autodry.hpp"
 #include "drying.hpp"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -175,6 +176,8 @@ void open_number_card(lv_event_t *);
 void open_staged_card(lv_event_t *);
 void open_job_card(lv_event_t *);
 void open_dry_card(lv_event_t *);
+void open_auto_card(lv_event_t *);
+bool auto_line(const autodry::Info &a, char *out, size_t cap);
 bool find_spool(uint32_t id, core::Spool &out);
 
 const char *hms_level_text(core::hms::Level l)
@@ -466,6 +469,18 @@ void finish_text(int64_t finish_at, char *out, size_t cap)
     strftime(out, cap, today ? "%H:%M" : (i18n::lang() == i18n::Lang::En ? "%m/%d %H:%M" : "%d.%m. %H:%M"), &b);
 }
 
+// "Off after the print" waits for the drying, too: an AMS heats, or the automatic drying is not done yet.
+bool dry_first(const state::Printer &p, int printer)
+{
+    return plug::view_of(p).drying || autodry::info(printer).more;
+}
+const char *after_text(const plug::Info &socket, const state::Printer &p, int printer)
+{
+    const bool dry = dry_first(p, printer);
+    if (socket.after == plug::After::WaitEnd) return tr(dry ? i18n::kPlugAfterDrySet : i18n::kPlugAfterSet);
+    return tr(dry ? i18n::kPlugDrySet : i18n::kPlugCoolSet);
+}
+
 void build_printer(const state::Snapshot &s)
 {
     const state::Printer &p = s.printer;
@@ -580,8 +595,7 @@ void build_printer(const state::Snapshot &s)
         lv_obj_t *b = button(g_content, text, [](lv_event_t *) { plug::turn(g_shown_printer, true); }, kAccent);
         lv_obj_set_size(b, lv_pct(100), 48);
     } else if (socket.after != plug::After::Off) {
-        lv_obj_t *l = label(g_content, tr(socket.after == plug::After::WaitEnd ? i18n::kPlugAfterSet : i18n::kPlugCoolSet),
-                            &sw_font_14, kAccent);
+        lv_obj_t *l = label(g_content, after_text(socket, p, s.index), &sw_font_14, kAccent);
         one_line(l);
         lv_obj_set_width(l, lv_pct(100));
     }
@@ -620,6 +634,26 @@ void build_printer(const state::Snapshot &s)
         lv_obj_t *l = label(bn, line, &sw_font_14, color);
         one_line(l);
         lv_obj_set_width(l, lv_pct(100));
+    }
+
+    // Automatic drying: which AMS are too damp or drying; tapping opens the card to approve or stop.
+    if (const autodry::Info a = autodry::info(s.index); online && a.on) {
+        char line[96];
+        if (auto_line(a, line, sizeof(line))) {
+            const uint32_t color = a.active() ? kAccent : kWarn;
+            lv_obj_t *bn = plain(g_content);
+            lv_obj_set_size(bn, lv_pct(100), LV_SIZE_CONTENT);
+            lv_obj_set_style_border_width(bn, 1, 0);
+            lv_obj_set_style_border_color(bn, lv_color_hex(color), 0);
+            lv_obj_set_style_radius(bn, 6, 0);
+            lv_obj_set_style_pad_hor(bn, 8, 0);
+            lv_obj_set_style_pad_ver(bn, 6, 0);
+            lv_obj_set_clickable(bn, true);
+            lv_obj_add_event_cb(bn, open_auto_card, LV_EVENT_CLICKED, nullptr);
+            lv_obj_t *l = label(bn, line, &sw_font_14, color);
+            one_line(l);
+            lv_obj_set_width(l, lv_pct(100));
+        }
     }
 
     // Spool in hand (scanned or removed): tappable while it is waiting for a slot.
@@ -680,8 +714,8 @@ void build_printer(const state::Snapshot &s)
         if (u.humidity_pct >= 0) snprintf(title + n, sizeof(title) - n, "  %d %%", u.humidity_pct);
         unit_block(units, title, u.trays, u.tray_count, u.id, online ? &u : nullptr);
     }
-    if (p.external_count > 0) {
-        unit_block(units, tr(i18n::kExternal), p.external, p.external_count, ams::kExternalUnit);
+    if (p.external_shown() > 0) {
+        unit_block(units, tr(i18n::kExternal), p.external, p.external_shown(), ams::kExternalUnit);
     }
 }
 
@@ -1024,7 +1058,7 @@ void build_main()
 
 enum class CardKind : uint8_t {
     None, Tag, Slot, Picker, Weighed, Weight, Calibrate, Location, LocPicker, Stored, Hms, WeighList, BambuPick,
-    SpoolPick, NewSpool, Staged, Job, Number, Spool, Dry
+    SpoolPick, NewSpool, Staged, Job, Number, Spool, Dry, AutoDry
 };
 lv_obj_t *g_card = nullptr;
 lv_obj_t *g_card_body = nullptr;   // text part of a card with fixed buttons (card_body)
@@ -1102,7 +1136,10 @@ void show_printer(int printer)
 {
     if (printer == g_shown_printer || !state::configured(printer)) return;
     // Job and messages belong to the previous printer: never show a button for the other one there.
-    if (g_card_kind == CardKind::Job || g_card_kind == CardKind::Hms || g_card_kind == CardKind::Dry) close_card();
+    if (g_card_kind == CardKind::Job || g_card_kind == CardKind::Hms || g_card_kind == CardKind::Dry ||
+        g_card_kind == CardKind::AutoDry) {
+        close_card();
+    }
     g_shown_printer = printer;
     g_shown_sig = UINT32_MAX;
 }
@@ -1566,12 +1603,12 @@ void pick_rows(lv_obj_t *c, int printer)
             slot_button(row, unit.trays[t], ams::key(printer, unit.id, unit.trays[t].id), n);
         }
     }
-    if (p.external_count > 0) {
+    if (p.external_shown() > 0) {
         lv_obj_t *row = button_row(c);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_t *l = label(row, tr(i18n::kExternal), &sw_font_14, kDim);
         lv_obj_set_width(l, 70);
-        for (int i = 0; i < p.external_count; i++) {
+        for (int i = 0; i < p.external_shown(); i++) {
             char n[12];
             snprintf(n, sizeof(n), "%d", i + 1);
             slot_button(row, p.external[i], ams::key(printer, ams::kExternalUnit, i), n);
@@ -2224,7 +2261,7 @@ void open_new_spool(lv_event_t *)
         for (int u = 0; u < p.unit_count; u++) {
             for (int i = 0; i < p.units[u].tray_count; i++) any_loaded |= p.units[u].trays[i].loaded;
         }
-        for (int i = 0; i < p.external_count; i++) any_loaded |= p.external[i].loaded;
+        for (int i = 0; i < p.external_shown(); i++) any_loaded |= p.external[i].loaded;
     }
     if (any_loaded) {
         lv_obj_t *h = label(c, tr(i18n::kLikeSlot), &sw_font_14, kDim);
@@ -2246,13 +2283,13 @@ void open_new_spool(lv_event_t *)
             }
         }
         bool ext = false;
-        for (int i = 0; i < p.external_count; i++) ext |= p.external[i].loaded;
+        for (int i = 0; i < p.external_shown(); i++) ext |= p.external[i].loaded;
         if (ext) {
             lv_obj_t *row = button_row(c);
             lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_t *l = label(row, tr(i18n::kExternal), &sw_font_14, kDim);
             lv_obj_set_width(l, 70);
-            for (int i = 0; i < p.external_count; i++) {
+            for (int i = 0; i < p.external_shown(); i++) {
                 if (!p.external[i].loaded) continue;
                 char n[12];
                 snprintf(n, sizeof(n), "%d", i + 1);
@@ -3299,6 +3336,20 @@ void sig_plug(uint32_t &h, const plug::Info &i)
     sig_val(h, i.after);
 }
 
+void sig_auto(uint32_t &h, const autodry::Info &a)
+{
+    sig_val(h, a.on);
+    sig_val(h, a.ready);
+    sig_val(h, a.heating);
+    sig_val(h, a.wait_window);
+    sig_val(h, a.more);
+    sig_val(h, a.window.start);
+    for (int i = 0; a.on && i < a.count; i++) {
+        const autodry::UnitInfo &u = a.units[i];
+        for (int v : {u.id, u.rh, u.goal, u.pass, int{u.blocked}, int{u.heating}, static_cast<int>(u.phase)}) sig_val(h, v);
+    }
+}
+
 uint32_t content_sig(const state::Snapshot &s)
 {
     uint32_t h = 2166136261u;
@@ -3336,6 +3387,7 @@ uint32_t content_sig(const state::Snapshot &s)
     sig_val(h, p.finish_at);
     const plug::Info socket = plug::info(s.index);
     sig_plug(h, socket);
+    sig_auto(h, autodry::info(s.index));
     sig_val(h, p.unit_count);
     for (int i = 0; i < p.unit_count; i++) {
         const state::Unit &u = p.units[i];
@@ -3347,8 +3399,8 @@ uint32_t content_sig(const state::Snapshot &s)
         sig_val(h, u.dry_min);
         sig_trays(h, u.trays, u.tray_count);
     }
-    sig_val(h, p.external_count);
-    sig_trays(h, p.external, p.external_count);
+    sig_val(h, p.external_shown());
+    sig_trays(h, p.external, p.external_shown());
     sig_val(h, p.hms_count);
     sig_add(h, p.hms, p.hms_count * sizeof(p.hms[0]));
     sig_val(h, p.print_error);
@@ -3503,8 +3555,10 @@ uint32_t job_sig(const state::Printer &p)
         sig_val(h, i.fault);
         const int watts = static_cast<int>(i.watts + 0.5f), nozzle = plug::view_of(p).nozzle_c;
         const auto block = core::plug::off_block(plug::view_of(p));
+        const bool dry = dry_first(p, g_shown_printer);
         sig_val(h, watts);
         sig_val(h, block);
+        sig_val(h, dry);
         if (block == plug::Block::Hot) sig_val(h, nozzle);
     }
     return h;
@@ -3677,7 +3731,7 @@ void show_job_card(const state::Printer &p, Ask ask)
     if (socket.configured) {
         wrapped_label(socket_text, online && running ? &sw_font_14 : &sw_font_20, socket_color);
         if (socket.after != plug::After::Off) {
-            wrapped_label(tr(socket.after == plug::After::WaitEnd ? i18n::kPlugAfterSet : i18n::kPlugCoolSet), &sw_font_14, kAccent);
+            wrapped_label(after_text(socket, p, g_shown_printer), &sw_font_14, kAccent);
         }
         if (socket.known && socket.on && block != plug::Block::Printing) {
             block_text(block, view.nozzle_c, buf, sizeof(buf));
@@ -3934,6 +3988,159 @@ void refresh_dry_card(const state::Printer &p)
     if (!text.empty()) cmd_feedback(text.c_str(), color);
 }
 
+// ------------------------------------------------------------ Automatic drying
+// Line in the printer view and card with the AMS concerned: approve, stop, desiccant replaced.
+
+uint32_t g_auto_sig = 0;
+
+// Whether an AMS is worth a line; text = what is going on.
+const char *auto_phase(const autodry::UnitInfo &u, uint32_t &color)
+{
+    using autodry::Phase;
+    color = kFg;
+    switch (u.phase) {
+    case Phase::Due: color = kWarn; return tr(i18n::kAutoDue);
+    case Phase::Queued: return tr(u.blocked ? i18n::kAutoBlocked : i18n::kAutoQueued);
+    case Phase::Starting:
+    case Phase::Drying: color = kAccent; return u.heating ? tr(i18n::kAutoDrying) : nullptr;
+    case Phase::Cooling: color = kDim; return u.pass > 0 ? tr(i18n::kAutoCooling) : nullptr;
+    case Phase::Stuck: color = kWarn; return tr(i18n::kAutoStuck);
+    case Phase::Idle: break;
+    }
+    return nullptr;
+}
+
+// Names of the AMS in this phase, or of those being dried (heating): "AMS 1, AMS HT 1".
+void auto_names(const autodry::Info &a, autodry::Phase phase, char *out, size_t cap, bool heating = false)
+{
+    size_t n = 0;
+    out[0] = '\0';
+    for (int i = 0; i < a.count && n + 1 < cap; i++) {
+        if (heating ? !a.units[i].heating : a.units[i].phase != phase) continue;
+        char name[16];
+        ams::unit_name(a.units[i].id, name, sizeof(name));
+        n += snprintf(out + n, cap - n, "%s%s", n > 0 ? ", " : "", name);
+    }
+}
+
+// false = nothing to report. Something running goes first, then what needs the user.
+bool auto_line(const autodry::Info &a, char *out, size_t cap)
+{
+    char names[56], text[88];
+    if (a.heating > 0) {
+        auto_names(a, autodry::Phase::Drying, names, sizeof(names), true);
+        snprintf(text, sizeof(text), tr(i18n::kAutoBannerRun), names);
+    } else if (a.queued > 0) {
+        auto_names(a, autodry::Phase::Queued, names, sizeof(names));
+        snprintf(text, sizeof(text), tr(i18n::kAutoBannerWait), names);
+    } else if (a.due > 0) {
+        auto_names(a, autodry::Phase::Due, names, sizeof(names));
+        snprintf(text, sizeof(text), tr(i18n::kAutoBannerDue), names);
+    } else if (a.stuck > 0) {
+        auto_names(a, autodry::Phase::Stuck, names, sizeof(names));
+        snprintf(text, sizeof(text), tr(i18n::kAutoBannerStuck), names);
+    } else {
+        return false;
+    }
+    snprintf(out, cap, LV_SYMBOL_TINT "  %s", text);
+    return true;
+}
+
+uint32_t auto_sig(const state::Printer &p, const autodry::Info &a)
+{
+    uint32_t h = 2166136261u;
+    sig_val(h, p.link);
+    sig_val(h, p.can_write);
+    sig_auto(h, a);
+    return h;
+}
+
+void show_auto_card(const state::Printer &p, const autodry::Info &a)
+{
+    char buf[96], name[16];
+    if (p.link != state::PrinterLink::Online || !auto_line(a, buf, sizeof(buf))) return close_card();
+    lv_obj_t *card = open_card(CardKind::AutoDry, a.active() ? kAccent : kWarn);
+    lv_obj_t *c = card_body(card);
+    g_auto_sig = auto_sig(p, a);
+    label(c, tr(i18n::kAutoTitle), &sw_font_20);
+    for (int i = 0; i < a.count; i++) {
+        const autodry::UnitInfo &u = a.units[i];
+        uint32_t color;
+        const char *what = auto_phase(u, color);
+        if (what == nullptr) continue;
+        lv_obj_t *row = plain(c);
+        lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+        lv_obj_set_style_pad_column(row, 8, 0);
+        ams::unit_name(u.id, name, sizeof(name));
+        lv_obj_set_width(label(row, name, &sw_font_14), 84);
+        if (u.phase == autodry::Phase::Due || u.phase == autodry::Phase::Queued || u.phase == autodry::Phase::Stuck) {
+            snprintf(buf, sizeof(buf), tr(i18n::kAutoLine), u.rh, u.goal);
+        } else {
+            buf[0] = '\0';   // while it is warm the value says nothing
+        }
+        lv_obj_set_width(label(row, buf, &sw_font_14, kDim), 126);
+        lv_obj_t *l = label(row, what, &sw_font_14, color);
+        one_line(l);
+        lv_obj_set_flex_grow(l, 1);
+    }
+    const auto wrapped = [&](const char *text, uint32_t color) {
+        lv_obj_t *l = label(c, text, &sw_font_14, color);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(l, lv_pct(100));
+        return l;
+    };
+    if (a.queued > 0 && a.heating == 0 && (a.wait_window || !a.ready)) wrapped(tr(a.wait_window ? i18n::kAutoWaitWindow : i18n::kAutoWaitPrinter), kFg);
+    if (a.window.start > 0) {
+        char from[20], to[8];
+        const time_t end = static_cast<time_t>(a.window.end);
+        struct tm tm_end;
+        finish_text(a.window.start, from, sizeof(from));
+        strftime(to, sizeof(to), "%H:%M", localtime_r(&end, &tm_end));
+        snprintf(buf, sizeof(buf), tr(i18n::kAutoWindow), from, to);
+        wrapped(buf, kDim);
+    }
+    if (a.due > 0) wrapped(tr(i18n::kAutoHint), kDim);
+    if (a.due > 0 && !p.can_write) wrapped(tr(i18n::kJobNeedsSigning), kWarn);
+    g_cmd_label = wrapped("", kDim);
+    lv_obj_set_hidden(g_cmd_label, true);
+    ui::Action acts[4];
+    int n = 0;
+    if (a.due > 0 && p.can_write) {
+        acts[n++] = {tr(i18n::kAutoGo), [](lv_event_t *) { autodry::approve(g_shown_printer); }, kAccent};
+    }
+    if (a.active()) {
+        acts[n++] = {tr(i18n::kAutoStop), [](lv_event_t *) {
+            if (!autodry::halt(g_shown_printer)) cmd_feedback(tr(i18n::kAutoNotStopped), kBad);
+        }, kBad};
+    }
+    if (a.stuck > 0) {
+        acts[n++] = {tr(i18n::kAutoRetry), [](lv_event_t *) {
+            const autodry::Info now = autodry::info(g_shown_printer);
+            for (int i = 0; i < now.count; i++) {
+                if (now.units[i].phase == autodry::Phase::Stuck) autodry::retry(g_shown_printer, now.units[i].id);
+            }
+        }};
+    }
+    acts[n++] = {tr(i18n::kClose), on_close_button};
+    card_buttons(card, acts, n);
+}
+
+void open_auto_card(lv_event_t *)
+{
+    static state::Printer p;   // not on the stack of the LVGL task
+    state::read_printer(g_shown_printer, [](const state::Printer &from) { p = from; });
+    show_auto_card(p, autodry::info(g_shown_printer));
+}
+
+// The open card follows what happens; it closes when there is nothing left to say.
+void refresh_auto_card(const state::Printer &p)
+{
+    if (g_card_kind != CardKind::AutoDry || touch_busy()) return;
+    const autodry::Info a = autodry::info(g_shown_printer);
+    if (auto_sig(p, a) != g_auto_sig) show_auto_card(p, a);
+}
+
 // Show the printer's response to "Set at the printer" or to job control while the card is open.
 void handle_cmd()
 {
@@ -3975,6 +4182,7 @@ void on_tick(lv_timer_t *)
     handle_cmd();
     refresh_job_card(s.printer);
     refresh_dry_card(s.printer);
+    refresh_auto_card(s.printer);
     refresh_slot_card();
     handle_bambu();
     handle_staging();

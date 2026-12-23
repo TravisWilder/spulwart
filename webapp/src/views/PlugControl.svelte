@@ -1,16 +1,17 @@
 <script>
-  // The printer's smart plug in the printer tile: state, switch on and off, switch off after
-  // the print. The device decides whether switching off is allowed.
+  // A smart plug in the printer tile: state, switch on and off, switch off after the print. ht: the plug
+  // of an AMS HT (entry of printer.ht_plugs, name: its name), otherwise the printer's. The device decides
+  // whether switching off is allowed.
   import { api } from '../lib/api.svelte.js';
   import { t, fmt } from '../lib/i18n.svelte.js';
-  import { offQuestions, plugActions } from '../lib/plug.js';
+  import { afterNote, offQuestions, plugActions } from '../lib/plug.js';
 
-  let { printer, reload } = $props();
+  let { printer, ht = null, name = '', reload } = $props();
 
   let busy = $state(false);
   let error = $state('');
 
-  const plug = $derived(printer.plug);
+  const plug = $derived(ht ?? printer.plug);
   const actions = $derived(plugActions(plug));
   const text = $derived.by(() => {
     if (plug.busy) return t('plug_busy');
@@ -22,19 +23,19 @@
     if (!plug.known) return '';
     if (plug.fault) return t('plug_fault');
     if (plug.error) return t(plug.error);
-    if (plug.after === 'wait_end') return t('plug_after_set');
-    if (plug.after === 'wait_cool') return t(plug.block === 'drying' ? 'plug_dry_set' : 'plug_cool_set');
+    if (afterNote(plug)) return t(afterNote(plug));
     if (plug.on && plug.block === 'hot') return t('plug_block_hot', { c: printer.nozzle_c ?? '?' });
     return plug.on && ['drying', 'updating', 'unknown'].includes(plug.block) ? t(`plug_block_${plug.block}`) : '';
   });
 
   async function send(action) {
-    if (action === 'off' && !confirm(offQuestions(printer).map((k) => t(k)).join('\n\n'))) return;
+    const ask = ht ? t('plug_ask_ht', { u: name }) : offQuestions(printer).map((k) => t(k)).join('\n\n');
+    if (action === 'off' && !confirm(ask)) return;
     const id = printer.id ?? 0;
     busy = true;
     error = '';
     const r = ['on', 'off'].includes(action)
-      ? await api('/api/plug/switch', { printer: id, on: action === 'on', ...(action === 'off' ? { confirm: true } : {}) })
+      ? await api('/api/plug/switch', { printer: id, ...(ht ? { unit: ht.unit } : {}), on: action === 'on', ...(action === 'off' ? { confirm: true } : {}) })
       : await api('/api/plug/after', { printer: id, on: action !== 'keep' });
     busy = false;
     if (!r.ok) error = t(r.data.error || 'failed', { c: printer.nozzle_c ?? '?' });
@@ -44,10 +45,10 @@
 
 <div class="plug">
   <span class={['lamp', plug.known && plug.on && 'on', (!plug.known && plug.error || plug.fault) && 'bad']}></span>
-  <span class="what">{t('plug_socket')}: {text}</span>
+  <span class="what">{t('plug_socket')}{name ? ` ${name}` : ''}: {text}</span>
   {#if plug.control}
     {#each actions as a (a)}
-      <button type="button" class={['small', a === 'off' ? 'danger' : a !== 'on' && 'sec']} disabled={busy} onclick={() => send(a)}>{t(`plug_do_${a}`)}</button>
+      <button type="button" class={['small', a === 'off' ? 'danger' : a !== 'on' && 'sec']} disabled={busy} onclick={() => send(a)}>{t(`plug_do_${a}${ht ? '_ht' : ''}`, { u: name })}</button>
     {/each}
   {:else if actions.length}
     <span class="hint">{t('ctl_locked')} <a href="#settings/general">{t('ctl_unlock')}</a></span>

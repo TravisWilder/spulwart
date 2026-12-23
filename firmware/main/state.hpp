@@ -82,6 +82,8 @@ struct Printer {
     int64_t tray_reading = 0;      // ams.tray_reading_bits
     int external_count = 0;
     Tray external[kMaxExternal];
+    bool hide_external = false;    // the user's choice; consumption is still counted
+    int external_shown() const { return hide_external ? 0 : external_count; }
     uint32_t reports = 0;
     int64_t last_report_us = 0;
     // Connection diagnostics

@@ -13,6 +13,8 @@ import sys
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -37,7 +39,7 @@ class Device:
         self.cmd_seq = 0
         self.result = "success"
         self.staged = None
-        self.printers = [{"id": 0, "name": "Drucker", "host": "printer.test", "serial": "TEST0001", "code_set": True, "pin": ""}]
+        self.printers = [{"id": 0, "name": "Drucker", "host": "printer.test", "serial": "TEST0001", "code_set": True, "pin": "ab" * 32, "hide_external": False}]
         self.cali_gen = 1
         self.store = {}
         self.nfc = None
@@ -53,6 +55,10 @@ class Device:
         self.prompt = ""         # answer to input prompts
         self.plug = None         # smart plug: {"host", "known", "on", "watts", "after", "block"}
         self.plug_pass = False
+        self.ht = []             # AMS HT with their plugs: {"unit", "name", "host", …}
+        self.plan = {"on": False, "ask": False, "days": 127, "from": 1380, "to": 360, "margin": 15}
+        self.external = []       # external spools as the printer reports them
+        self.history = []        # /api/usage
         self.link = "online"
         self.live = {"version": "0.0.0", "uptime_s": 200000}   # /api/live; plus "update"
         self.gone = False        # does not answer (restart)
@@ -65,6 +71,9 @@ class Device:
         self.sign_need = "signed"   # "open": printer in Developer Mode
         self.control = "ok"     # as in /api/status: ok, locked, no_signing
         self.dry = None         # units[0].dry, None = AMS without heater
+        self.auto = {"on": False}   # printer.dry_auto
+        self.auto_unit = None       # units[0].auto
+        self.goal = 0
 
     def brief(self):   # short form of all printers
         return [{"id": p["id"], "name": p["name"], "link": "online", "job_state": self.job if p["id"] == 0 else "PAUSE", "percent": 40,
@@ -78,13 +87,19 @@ class Device:
         pr = {"link": "online" if online else "connecting", "name": "Drucker", "job_state": self.job, "job_name": "", "percent": -1, "control": self.control,
               "layer": -1, "total_layers": 0, "remaining_min": -1, "reports": 1, "connects": 1, "disconnects": 0, "heartbeat_acks": 1,
               "signing": (self.cfg["slicer_set"] or self.sign_need == "open") and online,
-              "sign_need": self.sign_need if online else "unknown", "hms": [], "external": [], "active_slot": 2,
+              "sign_need": self.sign_need if online else "unknown", "hms": [], "external": [] if self.printers[0]["hide_external"] else self.external, "active_slot": 2,
               "units": [{"id": 0, "temp_c": 29.4, "humidity_pct": 44, "kind": "ams_2_pro" if self.dry else "ams", "trays": trays} | ({"dry": self.dry} if self.dry else {})] if online else []}
+        pr["dry_auto"] = self.auto
+        if self.auto_unit and pr["units"]:
+            pr["units"][0]["auto"] = self.auto_unit
         if self.link != "online":
             pr["link"] = self.link
         if self.plug:
             pr["plug"] = {k: v for k, v in self.plug.items() if k != "host"} | {"control": self.control == "ok"}
             pr["nozzle_c"] = 180
+        ht = [{k: v for k, v in p.items() if k != "host"} | {"control": self.control == "ok"} for p in self.ht if p["host"]]
+        if ht:
+            pr["ht_plugs"] = ht
         if self.cmd_seq:
             pr.update(cmd_seq=self.cmd_seq, last_cmd="ams_filament_setting", last_cmd_result=self.result)
         return {"device": {"version": "0.0.0", "idf": "v6", "uptime_s": 200000, "heap_internal": 150000, "heap_internal_min": 90000,
@@ -127,6 +142,22 @@ class Device:
                 if not body.get("stop"):
                     self.dry_next |= {"left_min": body["hours"] * 60 - 1, "set_temp": body["temp"], "set_hours": body["hours"]}
             return route.fulfill(json={"ok": True})
+        if path == "/api/drying":
+            return route.fulfill(json={"printers": [{"printer": 0, "name": "Drucker", "on": self.auto["on"], "plug": bool(self.plug), "plan": self.plan, "units": [
+                {"id": 0, "name": "AMS 1", "chosen": self.goal, "suggested": 20, "humidity_pct": 44}] if self.dry else []}]})
+        if path == "/api/drying/settings":
+            if "plan" in body:
+                self.plan = body["plan"]
+            elif "on" in body:
+                self.auto = {"on": body["on"]}
+            else:
+                self.goal = body["goal"]
+            return route.fulfill(json={"ok": True})
+        if path == "/api/drying/run":
+            return route.fulfill(json={"ok": True})
+        if path == "/api/drying/history":
+            rh = [44 - i % 3 for i in range(200)] + [12] * 24 + [None] * 4 + [24 + i // 20 for i in range(60)]
+            return route.fulfill(json={"step_s": 1800, "end": 1800000000, "rh": rh, "heating": [0] * 200 + [1] * 24 + [0] * 64})
         if path == "/api/status":
             s = self.status()
             s["printer"]["id"] = nr
@@ -136,15 +167,18 @@ class Device:
                                  "units": [{"id": 0, "trays": trays}]}
             return route.fulfill(json=s)
         if path == "/api/usage":
-            return route.fulfill(json={"printer": nr, "current": {"active": False}, "history": []})
+            return route.fulfill(json={"printer": nr, "current": {"active": False}, "history": self.history})
         if path == "/api/printers":
             return route.fulfill(json={"max": 3, "printers": self.printers})
         if path == "/api/printers/save":
             if any(p["serial"] == body["serial"] and p["id"] != body.get("id") for p in self.printers):
                 return route.fulfill(status=409, json={"error": "printer_exists"})
-            new = {"id": body.get("id", len(self.printers)), "name": body["name"], "host": body["host"], "serial": body["serial"], "code_set": True, "pin": ""}
+            new = {"id": body.get("id", len(self.printers)), "name": body["name"], "host": body["host"], "serial": body["serial"], "code_set": True, "pin": "", "hide_external": False}
             self.printers = [p for p in self.printers if p["id"] != new["id"]] + [new]
             return route.fulfill(json={"ok": True, "id": new["id"]})
+        if path == "/api/printers/options":
+            next(p for p in self.printers if p["id"] == body["id"])["hide_external"] = body["hide_external"]
+            return route.fulfill(json={"ok": True})
         if path == "/api/printers/delete":
             self.printers = [p for p in self.printers if p["id"] != body["id"]]
             return route.fulfill(json={"ok": True})
@@ -213,13 +247,21 @@ class Device:
             self.locations = [l | {k: v for k, v in body.items() if k != "old"} if l["name"] == body.get("old") else l for l in self.locations]
             return route.fulfill(json=body)
         if path == "/api/plug" and req.method == "GET":
-            return route.fulfill(json={"plugs": [{"printer": 0, "name": "Drucker", "host": "", "pass_set": self.plug_pass} | (self.plug or {})]})
+            return route.fulfill(json={"plugs": [{"printer": 0, "name": "Drucker", "host": "", "pass_set": self.plug_pass, "units": self.ht} | (self.plug or {})]
+                                       + [{"printer": p["id"], "name": p["name"], "host": "", "pass_set": False, "units": []} for p in self.printers[1:]]})
         if path == "/api/plug":
             if body["host"].startswith("https"):
                 return route.fulfill(status=400, json={"error": "plug_host_bad"})
+            if "unit" in body:
+                ht = next(p for p in self.ht if p["unit"] == body["unit"])
+                ht |= {"host": body["host"], "known": True, "on": True, "watts": 3.2, "gen": 1, "after": "off", "block": ""}
+                return route.fulfill(json={"ok": True})
             self.plug_pass = body.get("pass", "x" if self.plug_pass else "") != ""
             host = body["host"].removeprefix("http://").strip("/")
             self.plug = {"host": host, "known": True, "on": True, "watts": 21.82, "gen": 1, "after": "off", "block": ""} if host else None
+            return route.fulfill(json={"ok": True})
+        if path == "/api/plug/switch" and "unit" in body:
+            next(p for p in self.ht if p["unit"] == body["unit"])["on"] = body["on"]
             return route.fulfill(json={"ok": True})
         if path == "/api/plug/switch":
             self.plug["on"] = body["on"]
@@ -358,10 +400,21 @@ def test_forms(browser):
     expect(page.get_by_label("Gerätename im Netz")).to_have_value("spulwart")
     page.get_by_label("Gerätename im Netz").fill("spulwart2")
     page.get_by_role("link", name="Drucker").click()
+    tabs = page.get_by_role("navigation", name="Drucker einstellen")
+    mine = tabs.get_by_role("link").nth(1)
+    expect(mine).to_have_text("Drucker")
+    mine.click()
     page.get_by_label("Name", exact=True).fill("H2")
-    page.get_by_role("button", name="Speichern", exact=True).first.click()
+    tabs.get_by_role("link", name="Alle Drucker").click()
+    expect(page.get_by_label("Seriennummer")).to_have_count(0)
+    expect(mine.get_by_title("Nicht gespeicherte Änderungen")).to_be_visible()   # input is kept, the tab says so
+    mine.click()
+    expect(page.get_by_label("Name", exact=True)).to_have_value("H2")
+    page.get_by_role("button", name="Drucker speichern").click()
     expect(page.get_by_text("Gespeichert.")).to_be_visible()
-    assert dev.posts == [("/api/config", {"printer_name": "H2", "printer_host": "printer.test", "printer_serial": "TEST0001"})], dev.posts
+    expect(mine).to_have_text("H2")
+    expect(mine.get_by_title("Nicht gespeicherte Änderungen")).to_have_count(0)
+    assert dev.posts == [("/api/printers/save", {"id": 0, "name": "H2", "host": "printer.test", "serial": "TEST0001"})], dev.posts
     page.get_by_role("link", name="Netzwerk").click()   # input in the other tab was kept
     expect(page.get_by_label("Gerätename im Netz")).to_have_value("spulwart2")
     expect(page.get_by_text("Nicht gespeicherte Änderungen")).to_be_visible()
@@ -905,8 +958,20 @@ def test_printers(browser):
     expect(page.get_by_role("group", name="Drucker wählen")).to_have_count(0)   # with one printer there is nothing to select
     page.get_by_role("button", name="Einstellungen").click()
     page.get_by_role("link", name="Drucker").click()
-    page.get_by_role("button", name="Drucker hinzufügen").click()
-    form = page.locator("section", has=page.get_by_role("heading", name="Weitere Drucker"))
+    # First tab: what applies to all printers. Then one per printer, then the form to add one.
+    tabs = page.get_by_role("navigation", name="Drucker einstellen")
+    expect(tabs.get_by_role("link")).to_have_text(["Alle Drucker", "Drucker", "+ Drucker hinzufügen"])
+    expect(tabs.get_by_role("link", name="Alle Drucker")).to_have_attribute("aria-current", "page")
+    expect(page.get_by_role("heading", name="Drucker-Schreibzugriff")).to_be_visible()
+    expect(page.get_by_label("Seriennummer")).to_have_count(0)
+    page.screenshot(path=f"{OUT}/flow-all-printers.png", full_page=True)
+    tabs.get_by_role("link", name="Drucker hinzufügen").click()
+    form = page.locator("section.one")
+    expect(page.get_by_role("heading", name="Drucker-Schreibzugriff")).to_have_count(0)
+    form.get_by_role("button", name="Abbrechen").click()
+    expect(tabs.get_by_role("link", name="Alle Drucker")).to_have_attribute("aria-current", "page")
+    tabs.get_by_role("link", name="Drucker hinzufügen").click()
+    expect(form.get_by_label("Adresse des Shelly")).to_have_count(0)   # only once the printer exists
     form.get_by_label("Name", exact=True).fill("Zweitdrucker")
     form.get_by_label("Adresse").fill("zwei.test")
     form.get_by_label("Seriennummer").fill("TEST0001")
@@ -917,7 +982,25 @@ def test_printers(browser):
     form.get_by_role("button", name="Drucker speichern").click()
     expect(form.get_by_text("Gespeichert.")).to_be_visible()
     assert dev.posts[-1] == ("/api/printers/save", {"name": "Zweitdrucker", "host": "zwei.test", "serial": "TEST0002", "code": "dummy"}), dev.posts[-1]
+    # The new printer has its own tab, which is open now.
+    expect(tabs.get_by_role("link", name="Zweitdrucker")).to_have_attribute("aria-current", "page")
+    assert page.url.endswith("#settings/printer/1"), page.url
+    expect(form.get_by_role("heading", name="Zweitdrucker")).to_be_visible()
+    hide = form.get_by_label("Externe Spulen ausblenden")
+    hide.check()
+    settle(page, lambda: dev.posts[-1] == ("/api/printers/options", {"id": 1, "hide_external": True}))
     page.screenshot(path=f"{OUT}/flow-printer.png", full_page=True)
+    # On a phone the tabs scroll, the page does not; the open one is in view.
+    page.set_viewport_size({"width": 390, "height": 780})
+    page.reload()
+    expect(tabs.get_by_role("link", name="Zweitdrucker")).to_be_in_viewport(ratio=1)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), "page is wider than the phone"
+    page.screenshot(path=f"{OUT}/flow-printer-phone.png")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    tabs.get_by_role("link", name="Drucker", exact=True).click()
+    expect(form.get_by_label("Seriennummer")).to_have_value("TEST0001")
+    expect(hide).not_to_be_checked()
+    expect(form.get_by_role("button", name="Entfernen …")).to_have_count(0)   # the first one stays
     page.get_by_role("button", name="Status").click()
     group = page.get_by_role("group", name="Drucker wählen")
     group.get_by_role("button", name="Zweitdrucker").click()
@@ -942,17 +1025,28 @@ def test_printers(browser):
     body = [b for p, b in dev.posts if p == "/api/spool/save"][0]
     assert body["k"] == [{"printer": 1, "extruder": 1, "flow": "S", "diameter": "0.4", "k": 0.031, "name": "PETG zwei"}], body["k"]
     page.get_by_role("button", name="Einstellungen").click()
+    expect(tabs.get_by_role("link", name="Drucker", exact=True)).to_have_attribute("aria-current", "page")   # still the tab opened last
+    tabs.get_by_role("link", name="Zweitdrucker").click()
     form.get_by_role("button", name="Entfernen …").click()
     expect(form.get_by_text("Drucker entfernt.")).to_be_visible()
+    expect(tabs.get_by_role("link")).to_have_text(["Alle Drucker", "Drucker", "+ Drucker hinzufügen"])
+    expect(form.get_by_label("Seriennummer")).to_have_value("TEST0001")
     page.get_by_role("button", name="Status").click()
     expect(page.get_by_role("heading", name="Drucker", exact=True)).to_be_visible()   # the first one applies again
     expect(group).to_have_count(0)
+
+    # Nothing set up yet: straight to the form, without "cancel".
+    dev = Device()
+    dev.printers = []
+    page = open_page(browser, dev, "#settings/printer")
+    expect(page.locator("section.one").get_by_label("Seriennummer")).to_have_value("")
+    expect(page.get_by_role("button", name="Abbrechen")).to_have_count(0)
 
 
 # Smart plug of the printer: set up, switch off with confirmation, switch off after the print.
 def test_plug(browser):
     dev = Device()
-    page = open_page(browser, dev, "#settings/printer")
+    page = open_page(browser, dev, "#settings/printer/0")
     page.get_by_label("Adresse des Shelly").fill("https://plug.test")
     page.get_by_role("button", name="Steckdose speichern").click()
     expect(page.get_by_text("ohne https")).to_be_visible()
@@ -981,6 +1075,26 @@ def test_plug(browser):
     page.get_by_role("button", name="Drucker einschalten").click()
     expect(page.get_by_text("Steckdose: an · 22 W")).to_be_visible()
     assert dev.posts[-1] == ("/api/plug/switch", {"printer": 0, "on": True}) and len(asked) == 1, dev.posts[-1]
+    # AMS HT with a plug of its own: set up in the menu, switched on the status page, not while it dries.
+    dev.ht = [{"unit": 128, "name": "AMS HT 1", "host": "", "pass_set": False}]
+    page.get_by_role("button", name="Einstellungen").click()
+    ht = page.locator("form", has=page.get_by_role("heading", name="Steckdose AMS HT 1 (Shelly)"))
+    ht.get_by_label("Adresse des Shelly").fill("ht.test")
+    ht.get_by_role("button", name="Steckdose speichern").click()
+    expect(ht.get_by_text("Shelly der Generation 1, Steckdose an, 3,2 W")).to_be_visible()
+    assert dev.posts[-1] == ("/api/plug", {"printer": 0, "unit": 128, "host": "ht.test"}), dev.posts[-1]
+    page.screenshot(path=f"{OUT}/flow-plug-ht-setup.png", full_page=True)
+    page.get_by_role("button", name="Status", exact=True).click()
+    expect(page.get_by_text("Steckdose AMS HT 1: an · 3,2 W")).to_be_visible()
+    page.get_by_role("button", name="AMS HT 1 ausschalten").click()
+    expect(page.get_by_text("Steckdose AMS HT 1: aus")).to_be_visible()
+    assert dev.posts[-1] == ("/api/plug/switch", {"printer": 0, "unit": 128, "on": False, "confirm": True}), dev.posts[-1]
+    assert asked.pop() == "AMS HT 1 ausschalten? Die Steckdose wird stromlos.", asked
+    page.screenshot(path=f"{OUT}/flow-plug-ht.png")
+    page.get_by_role("button", name="AMS HT 1 einschalten").click()
+    dev.ht[0]["block"] = "drying"
+    expect(page.get_by_text("Das AMS trocknet gerade Filament.")).to_be_visible(timeout=8000)
+    expect(page.get_by_role("button", name="AMS HT 1 ausschalten")).to_have_count(0)
     # Printing: only "after the print", can be undone.
     dev.job, dev.plug["block"] = "RUNNING", "printing"
     expect(page.get_by_role("button", name="Nach dem Druck ausschalten")).to_be_visible(timeout=8000)
@@ -1003,6 +1117,29 @@ def test_plug(browser):
     dev.control = "locked"
     expect(page.get_by_text("Steuern ist gesperrt").first).to_be_visible(timeout=8000)
     expect(page.get_by_role("button", name="Drucker einschalten")).to_have_count(0)
+
+
+# List of the last prints: columns, an entry from before the clock was set, narrow layout; external spools can be hidden.
+def test_usage(browser):
+    dev = Device()
+    dev.external = [{"id": 255, "slot": 4080, "loaded": True, "material": "TPU", "color": "#a03050"}]
+    done = {"source": "gcode", "outcome": "finished", "items": [{"spool": 1, "g": 41.26}]}
+    dev.history = [done | {"name": "Halterung mit einem sehr langen Namen fuer die Werkbank", "source": "layers", "items": [{"spool": 1, "g": 12.0}, {"spool": 2, "g": 3.04}, {"spool": 3, "g": 101.5}]},
+                   done | {"name": "Deckel", "time": 1767600000}, done | {"name": "Wuerfel", "time": 1767500000, "outcome": "failed", "percent": 37, "items": [{"spool": 2, "weigh": True}]}]
+    page = open_page(browser, dev, "#status")
+    rows = page.locator(".usage-hist li")
+    expect(rows).to_have_count(3)
+    expect(rows.first).to_contain_text("Zeit unbekannt")
+    left = [rows.nth(i).locator(".what").bounding_box()["x"] for i in range(3)]
+    assert max(left) - min(left) < 1, left   # one column
+    expect(page.get_by_text("Extern", exact=True)).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-usage.png", full_page=True)
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    rows.first.scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-usage-phone.png")
+    dev.printers[0]["hide_external"] = True
+    expect(page.get_by_text("Extern", exact=True)).to_have_count(0, timeout=8000)
 
 
 # Shelf light: enter the address, LEDs at the location, show a spool on the shelf.
@@ -1053,6 +1190,114 @@ def test_drying(browser):
     expect(page.get_by_role("button", name="trocknet noch 11:59 h")).to_be_visible(timeout=5000)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.screenshot(path=f"{OUT}/flow-drying-phone.png", full_page=True)
+
+
+# Automatic drying: switch and target in the settings, approve and stop in the printer tile, course in the dialog.
+def test_autodry(browser):
+    dev = Device()
+    dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "AMS 1-4", "limit_material": "PLA"}
+    page = open_page(browser, dev, "#settings/printer/0")
+    box = page.get_by_label("Feuchte überwachen und Trocknen vorschlagen")
+    expect(box).not_to_be_checked()
+    box.check()
+    settle(page, lambda: dev.posts[-1] == ("/api/drying/settings", {"printer": 0, "on": True}))
+    goal = page.get_by_label("Ziel für AMS 1")
+    expect(goal.locator("option:checked")).to_have_text("nach Material (20 %)")
+    goal.select_option("25")
+    settle(page, lambda: dev.posts[-1] == ("/api/drying/settings", {"printer": 0, "unit": 0, "goal": 25}))
+    # Schedule: by itself on chosen days, or after an approval; what the device would reject is not sent.
+    page.get_by_label("Nach Zeitplan trocknen").check()
+    expect(page.get_by_text("Ohne Steckdose (Shelly) muss der Drucker")).to_be_visible()
+    expect(page.get_by_text("ohne dass jemand zustimmt")).to_be_visible()
+    page.get_by_label("Bis", exact=True).fill("01:00")
+    page.get_by_role("button", name="Zeitplan speichern").click()
+    expect(page.get_by_text("mindestens drei Stunden")).to_be_visible()
+    page.get_by_label("Bis", exact=True).fill("06:30")
+    expect(page.get_by_text("mindestens drei Stunden")).to_have_count(0)
+    for day in ("Samstag", "Sonntag"):
+        page.get_by_label(day).uncheck()
+    page.get_by_label("Erst ab").select_option(label="20 Prozentpunkten über dem Ziel")
+    page.screenshot(path=f"{OUT}/flow-autodry-settings.png", full_page=True)
+    page.get_by_role("button", name="Zeitplan speichern").click()
+    plan = {"on": True, "ask": False, "days": 31, "from": 1380, "to": 390, "margin": 20}
+    settle(page, lambda: dev.posts[-1] == ("/api/drying/settings", {"printer": 0, "plan": plan}))
+    page.get_by_label("Was trocknet im Zeitfenster?").select_option(label="Nur was ich vorher freigegeben habe")
+    expect(page.get_by_label("Samstag")).to_have_count(0)
+    expect(page.get_by_text("ohne dass jemand zustimmt")).to_have_count(0)
+    page.get_by_role("button", name="Zeitplan speichern").click()
+    settle(page, lambda: dev.posts[-1] == ("/api/drying/settings", {"printer": 0, "plan": plan | {"ask": True}}))
+
+    # Too damp: names the AMS, one tap approves. On, but nothing due: no notice.
+    page = open_page(browser, dev, "#status")
+    expect(page.get_by_role("button", name="Trocknen", exact=True)).to_be_visible(timeout=5000)
+    expect(page.get_by_role("button", name="Trocknen freigeben")).to_have_count(0)
+    # Watching is visible, too: all dry enough, or since when an AMS is too damp.
+    dev.auto_unit = {"phase": "idle", "goal": 25}
+    expect(page.get_by_text("Überwachung läuft, kein AMS ist zu feucht.")).to_be_visible(timeout=5000)
+    dev.auto_unit = {"phase": "idle", "goal": 25, "due_at": 1800000000}
+    expect(page.get_by_text("AMS 1 (44 %, Ziel 25 %): Bleibt es so, kommt der Vorschlag um")).to_be_visible(timeout=5000)
+    page.screenshot(path=f"{OUT}/flow-autodry-pending.png", full_page=True)
+    dev.auto = {"on": True, "due": 1, "queued": 0, "stuck": 0, "cooling": 0, "ready": True}
+    dev.auto_unit = {"phase": "due", "goal": 25, "note": "stopped"}
+    expect(page.get_by_text("AMS 1 (44 %, Ziel 25 %)")).to_be_visible(timeout=5000)
+    expect(page.get_by_text("Das letzte Trocknen wurde vorzeitig beendet.")).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-autodry-due.png", full_page=True)
+    page.get_by_role("button", name="Trocknen freigeben").click()
+    settle(page, lambda: dev.posts[-1] == ("/api/drying/run", {"printer": 0, "go": True}))
+    # Schedule: names the next window; also while the printer is off, then it is switched on for it.
+    night = datetime.now(ZoneInfo("America/New_York")).replace(hour=23, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    window = {"from": int(night.timestamp()), "to": int((night + timedelta(hours=7)).timestamp())}
+    dev.auto = {"on": True, "due": 0, "queued": 1, "stuck": 0, "cooling": 0, "ready": False, "plan": "ask", "margin": 15, "wait_window": True} | window
+    dev.auto_unit = {"phase": "queued", "goal": 25}
+    expect(page.get_by_text("AMS 1 freigegeben. Es geht im nächsten Zeitfenster los.")).to_be_visible(timeout=5000)
+    expect(page.get_by_text("Nächstes Zeitfenster morgen von 23:00 bis 06:00 Uhr. Dann trocknet, was du freigegeben hast.")).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-autodry-window.png", full_page=True)
+    dev.link = "offline"
+    dev.auto |= {"plan": "auto", "queued": 0, "wait_window": False}
+    dev.auto_unit = {"phase": "due", "goal": 25}
+    expect(page.get_by_text("mindestens 15 Prozentpunkte über dem Ziel")).to_be_visible(timeout=5000)
+    expect(page.get_by_role("button", name="Trocknen freigeben")).to_be_visible()
+    dev.auto |= {"powered": True, "from": int(time.time()) - 60}
+    expect(page.get_by_text("Spulwart hat den Drucker dafür eingeschaltet")).to_be_visible(timeout=5000)
+    page.screenshot(path=f"{OUT}/flow-autodry-offline.png", full_page=True)
+    dev.link = "online"
+    # Waiting for the printer, then drying; stopping works in both.
+    dev.auto = {"on": True, "due": 0, "queued": 1, "stuck": 0, "cooling": 0, "ready": False}
+    dev.auto_unit = {"phase": "queued", "goal": 25}
+    expect(page.get_by_text("sobald der Drucker frei ist")).to_be_visible(timeout=5000)
+    dev.auto = {"on": True, "due": 0, "queued": 0, "stuck": 0, "cooling": 0, "ready": True}
+    dev.auto_unit = {"phase": "drying", "goal": 25, "heating": True}
+    dev.dry |= {"left_min": 719}
+    expect(page.get_by_text("AMS 1 trocknet.")).to_be_visible(timeout=5000)
+    page.get_by_role("button", name="Automatik anhalten").click()
+    settle(page, lambda: dev.posts[-1] == ("/api/drying/run", {"printer": 0, "go": False}))
+    # Target missed in every stage: advice instead of more heating.
+    dev.dry.pop("left_min")
+    dev.auto = {"on": True, "due": 0, "queued": 0, "stuck": 1, "cooling": 0, "ready": True}
+    dev.auto_unit = {"phase": "stuck", "goal": 25, "pass": 4}
+    expect(page.get_by_text("Trockenmittel tauschen")).to_be_visible(timeout=5000)
+    page.get_by_role("button", name="Erledigt").click()
+    settle(page, lambda: dev.posts[-1] == ("/api/drying/run", {"printer": 0, "unit": 0, "retry": True}))
+    # Control locked: the way to unlock it instead of the button.
+    dev.auto_unit = {"phase": "due", "goal": 25}
+    dev.control = "locked"
+    expect(page.get_by_text("Zu feucht:")).to_be_visible(timeout=5000)
+    expect(page.get_by_role("button", name="Trocknen freigeben")).to_have_count(0)
+    # Course in the dialog, single values with the pointer or the arrow keys; fits on the phone.
+    page.get_by_role("button", name="Trocknen", exact=True).click()
+    chart = page.get_by_role("dialog").get_by_role("img", name="Luftfeuchte der letzten Tage")
+    expect(chart).to_be_visible(timeout=5000)
+    chart.hover(position={"x": 100, "y": 50})
+    expect(page.get_by_role("dialog").locator("output")).to_contain_text("%")
+    page.screenshot(path=f"{OUT}/flow-autodry-chart.png")
+    page.mouse.move(0, 0)   # otherwise the resized chart moves away below the pointer and clears the value at some point
+    expect(page.get_by_role("dialog").locator("output")).to_have_text("")
+    page.set_viewport_size({"width": 390, "height": 844})
+    chart.focus()
+    page.keyboard.press("ArrowLeft")
+    expect(page.get_by_role("dialog").locator("output")).to_contain_text("26 %")
+    page.screenshot(path=f"{OUT}/flow-autodry-phone.png")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
 def test_light(browser):
@@ -1199,7 +1444,7 @@ def test_first_setup(browser):
     assert "web_open" not in body and "screen_off" not in body, sorted(body)
 
 
-TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_profile, test_spool_fields, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_update_source, test_printers, test_plug, test_drying, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup)
+TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_profile, test_spool_fields, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_update_source, test_printers, test_plug, test_usage, test_drying, test_autodry, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup)
 
 
 def run(test):

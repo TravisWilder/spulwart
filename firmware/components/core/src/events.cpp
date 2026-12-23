@@ -9,7 +9,8 @@ const char *kind_name(Kind k)
     static const char *const kNames[] = {"boot", "wifi_up", "wifi_down", "printer_up", "printer_down", "job_start", "job_end",
                                          "used", "weigh_needed", "assigned", "unassigned", "command", "weighed", "tag_written",
                                          "tag_erased", "empty", "hms", "login_failed", "settings", "update_ok", "update_failed", "crash",
-                                         "wifi_roam", "plug_on", "plug_off", "dry_start", "dry_end"};
+                                         "wifi_roam", "plug_on", "plug_off", "dry_start", "dry_end",
+                                         "dry_due", "dry_done", "dry_stuck", "dry_stopped", "dry_failed"};
     static_assert(sizeof(kNames) / sizeof(kNames[0]) == static_cast<size_t>(Kind::kCount));
     return k < Kind::kCount ? kNames[static_cast<size_t>(k)] : "?";
 }

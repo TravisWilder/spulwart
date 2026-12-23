@@ -1,5 +1,6 @@
 // Tests plug.cpp against mock Shellys: both generations, with and without password,
 // faults, the block and "switch off after the print". All data is made up.
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -8,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "autodry.hpp"
 #include "esp_event.h"
 #include "events.hpp"
 #include "freertos/idf_additions.h"
@@ -20,6 +22,7 @@ std::map<std::string, std::string> g_nvs;
 std::mutex g_mu;
 std::vector<std::string> g_log;      // events and notifications to the printer
 int g_checks = 0, g_fail = 0;
+std::atomic<bool> g_dry_more{false};   // automatic drying is not done yet
 void note(const std::string &s)
 {
     std::lock_guard<std::mutex> lock(g_mu);
@@ -42,7 +45,19 @@ esp_err_t set_str(const char *k, const std::string &v) { g_nvs[k] = v; return ES
 esp_err_t erase(const char *k) { g_nvs.erase(k); return ESP_OK; }
 }  // namespace settings
 namespace events {
-void add(Kind k, const With &w) { note(std::string(core::events::kind_name(k)) + (w.text[0] ? ":" : "") + w.text); }
+void add(Kind k, const With &w)
+{
+    note(std::string(core::events::kind_name(k)) + (w.value != 0 ? "@" + std::to_string(w.value) : "") + (w.text[0] ? ":" : "") + w.text);
+}
+}
+namespace autodry {
+Info info(int)
+{
+    Info i;
+    i.more = g_dry_more;
+    plug::info(0);   // like the real one, which calls plug with its own lock held
+    return i;
+}
 }
 namespace printer { void power_changed(int, bool on) { note(on ? "strom" : "stromlos"); } }
 
@@ -123,7 +138,11 @@ extern "C" void app_main()
     CHECK(until([] { return plug::info(0).after == plug::After::WaitCool; }));
     vTaskDelay(pdMS_TO_TICKS(4000));   // 80 s hot: stays on
     CHECK(plug::info(0).on && joined().empty());
+    g_dry_more = true;
     set_printer("FINISH", 45);
+    vTaskDelay(pdMS_TO_TICKS(4500));   // 90 s cold between two drying stages: stays on
+    CHECK(plug::info(0).on && plug::info(0).after == plug::After::WaitCool && joined().empty());
+    g_dry_more = false;
     vTaskDelay(pdMS_TO_TICKS(1500));   // 30 s cold: still too short
     CHECK(plug::info(0).on);
     CHECK(until([] { return plug::info(0).known && !plug::info(0).on; }));
@@ -168,6 +187,43 @@ extern "C" void app_main()
     CHECK(shows(true) && plug::password_set(0) && g_nvs.count("plug_pass"));
     plug::configure(0, "", nullptr);
     CHECK(!plug::info(0).configured && !plug::password_set(0) && g_nvs.empty());
+
+    // Plug of an AMS HT: independent of the printer's, only its own drying stands in the way, no "after the print".
+    const auto ht_shows = [](bool on) { return until([&] { const auto i = plug::info(0, 128); return i.known && !i.busy && i.on == on; }); };
+    joined();
+    CHECK(plug::turn(0, true, nullptr, 128) == plug::Result::NotConfigured && plug::units(0).empty());
+    plug::configure(0, "127.0.0.1:8001", nullptr);
+    CHECK(plug::configure(0, "127.0.0.1:8002", &pass, 128) && plug::units(0) == std::vector<int>{128});
+    CHECK(shows(true) && ht_shows(true) && plug::password_set(0, 128) && !plug::password_set(0));
+    CHECK(g_nvs["ht_plug1"] == "0:128:127.0.0.1:8002");
+    set_printer("RUNNING", 220);   // the AMS HT may go off during a print
+    CHECK(plug::turn(0, false, nullptr, 128, "dry") == plug::Result::Sent && ht_shows(false));
+    CHECK(joined() == "plug_off@128:dry" && plug::info(0).on);
+    CHECK(plug::turn(0, true, nullptr, 128) == plug::Result::Sent && ht_shows(true) && joined() == "plug_on@128");
+    state::update_printer(0, [](state::Printer &p) {
+        p.unit_count = 2;
+        p.units[0].id = 0;
+        p.units[1].id = 128;
+        p.units[0].dry_min = 60;
+    });
+    CHECK(plug::block(0, 128) == plug::Block::None);   // another AMS is drying
+    state::update_printer(0, [](state::Printer &p) { p.units[1].dry_min = 60; });
+    CHECK(plug::turn(0, false, &b, 128) == plug::Result::Blocked && b == plug::Block::Drying);
+    state::update_printer(0, [](state::Printer &p) { p.unit_count = 0; });
+    set_printer("IDLE", 25);
+    // Restart: read from the settings again. Every place taken: no further one, but an existing one can change.
+    plug::start();
+    CHECK(ht_shows(true) && plug::host(0, 128) == "127.0.0.1:8002");
+    for (int i = 1; i < plug::kMaxUnitPlugs; i++) CHECK(plug::configure(1 + i % 2, "127.0.0.1:8003", nullptr, 128 + i));
+    CHECK(!plug::configure(1, "127.0.0.1:8003", nullptr, 128) && plug::configure(0, "127.0.0.1:8003", nullptr, 128));
+    CHECK(ht_shows(true) && plug::info(0, 128).gen == 2);
+    CHECK((plug::units(1) == std::vector<int>{130, 132, 134}));
+    // Removing a printer takes its AMS HT along, the others stay.
+    plug::forget_printer(0);
+    CHECK(!plug::info(0).configured && plug::units(0).empty() && !g_nvs.count("ht_plug1") && !g_nvs.count("ht_pass1") && plug::units(1).size() == 3);
+    plug::forget_printer(1);
+    plug::forget_printer(2);
+    CHECK(g_nvs.empty());
 
     printf("%d checks, %d failed\n", g_checks, g_fail);
     fflush(stdout);

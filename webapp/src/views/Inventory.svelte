@@ -237,7 +237,7 @@
             <Swatches spool={scanned.ndef} />
             {tagText(scanned.ndef)}</span>
         {:else if scanned.ndef.format === 'no_key'}
-          <span class="hint">{t('tag_no_key')} <a href="#settings/printer">{t('tag_key_link')}</a></span>
+          <span class="hint">{t('tag_no_key')} <a href="#settings/printer/all">{t('tag_key_link')}</a></span>
         {:else if scanned.ndef.format === 'locked'}
           <span class="hint">{t('tag_locked')}</span>
         {/if}

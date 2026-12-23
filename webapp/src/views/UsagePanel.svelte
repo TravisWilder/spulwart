@@ -12,7 +12,7 @@
   $effect(() => { void printers.id; return poll(load, 5000); });
 
   const g1 = (v) => (Math.round(v * 10) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 });
-  const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : '');
+  const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : t('usage_no_time'));
   const c = $derived(u?.current);
   let busy = $state(false);
   async function refetch() {
@@ -62,10 +62,14 @@
       <ul class="usage-hist">
         {#each u.history as h, i (i)}
           <li>
-            <span class="hint">{when(h.time)}</span> {h.name} · {outcome(h)}{#if h.source === 'layers'} · {t('usage_exact')}{/if}
-            {#each h.items as it (it.spool)}
-              <span class="badge gap">#{it.spool} {it.weigh ? t('usage_weigh') : `−${g1(it.g)} g`}</span>
-            {/each}
+            <span class="hint when">{when(h.time)}</span>
+            <span class="what"><span>{h.name}</span>
+              {#each h.items as it (it.spool)}
+                <span class="badge">#{it.spool} {it.weigh ? t('usage_weigh') : `−${g1(it.g)} g`}</span>
+              {/each}
+              {#if h.source === 'layers'}<span class="hint">{t('usage_exact')}</span>{/if}
+            </span>
+            <span class={['out', h.outcome]}>{outcome(h)}</span>
           </li>
         {/each}
       </ul>
@@ -76,7 +80,17 @@
 {/if}
 
 <style>
-  .usage-hist { list-style: none; padding: 0; margin: 0; }
-  .usage-hist li { padding: 4px 0; border-bottom: 1px solid var(--line); }
+  .usage-hist { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content; }
+  .usage-hist li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; column-gap: 16px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .usage-hist li:last-child { border-bottom: 0; }
+  .when { font-variant-numeric: tabular-nums; }
+  .what { display: flex; flex-wrap: wrap; gap: 3px 6px; align-items: baseline; overflow-wrap: anywhere; }
+  .out { font-size: 13px; color: var(--dim); text-align: right; }
+  .out.finished { color: var(--ok); }
+  .out.failed { color: var(--warn); }
+  @media (max-width: 600px) {
+    .usage-hist { grid-template-columns: minmax(0, 1fr) max-content; }
+    .what { grid-column: 1 / -1; grid-row: 1; }
+  }
   h3 { font-size: 15px; margin: 12px 0 4px; }
 </style>

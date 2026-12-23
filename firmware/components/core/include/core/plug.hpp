@@ -51,6 +51,7 @@ struct View {                // the printer as it last reported
     int nozzle_c = kUnknownC;   // hottest nozzle
     bool updating = false;   // firmware update in progress
     bool drying = false;     // an AMS is drying filament
+    bool dry_more = false;   // the automatic drying goes on: next stage or measurement. Only holds AutoOff back
 };
 enum class Block : uint8_t {
     None,
@@ -75,7 +76,7 @@ public:
     State state() const { return state_; }
     void restore(State s) { *this = {}; state_ = s; }   // after a restart of the device
     void disarm() { *this = {}; }
-    // For the running print, or after it has ended: as soon as it has cooled down.
+    // For the running print, or after it has ended: as soon as it has cooled down and no drying is left.
     void arm(const View &v);
     // Call on every poll. true = switch off now; stays true until the plug is off
     // (then done). A new print during cooldown cancels it.

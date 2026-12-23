@@ -19,12 +19,14 @@
 #include "core/inventory.hpp"
 #include "core/job.hpp"
 #include "core/jobctl.hpp"
+#include "core/autodry.hpp"
 #include "core/dry.hpp"
 #include "core/plug.hpp"
 #include "core/json_text.hpp"
 #include "core/light.hpp"
 #include "core/location.hpp"
 #include "core/ndef.hpp"
+#include "core/night.hpp"
 #include "core/bambu_rfid.hpp"
 #include "core/events.hpp"
 #include "core/openprinttag.hpp"
@@ -1226,6 +1228,12 @@ static void test_plug()
     dry.drying = true;
     a.arm(run);
     CHECK(!a.step(dry, true, 0) && !a.step(dry, true, 600) && a.state() == S::WaitCool && !a.step(cold, true, 610) && a.step(cold, true, 670));
+    // Between two stages nothing heats, but the automatic drying is not done: wait. By hand it may go off.
+    View stage = cold;
+    stage.dry_more = true;
+    a.arm(run);
+    CHECK(!a.step(dry, true, 0) && !a.step(stage, true, 60) && !a.step(stage, true, 7200) && off_block(stage) == Block::None);
+    CHECK(!a.step(dry, true, 7260) && !a.step(cold, true, 7300) && a.step(cold, true, 7360));
     // A pause is part of the print; if armed without a connection, it waits for the end.
     a.arm(gone);
     CHECK(a.state() == S::WaitEnd && !a.step({.online = true, .job = "PAUSE", .nozzle_c = 30}, true, 0) && a.state() == S::WaitEnd);
@@ -3110,6 +3118,661 @@ void test_dry()
     CHECK(!running.feed(true, 0) && !running.feed(true, 60 * s) && !running.feed(false, 61 * s) && running.feed(false, 71 * s));
 }
 
+// Automatic drying: target by material, approval, one AMS at a time, judged only when cold.
+void test_autodry()
+{
+    using namespace core::autodry;
+    using core::dry::Loaded;
+    const Loaded pla[] = {{0, "PLA+"}, {1, "ABS"}}, mixed[] = {{0, "ABS"}, {1, "PETG"}}, unknown[] = {{0, "PLA"}, {1, ""}};
+    CHECK(goal_for(pla, 2) == 30 && goal_for(mixed, 2) == 20 && goal_for(unknown, 2) == 20 && goal_for(nullptr, 0) == 0);
+    CHECK(valid_goal(25) && valid_goal(kNever) && valid_goal(kByMaterial) && !valid_goal(5) && !valid_goal(65) && !valid_goal(22));
+
+    // Settings as text
+    Goals g;
+    CHECK(g.set(0, 25) && g.set(128, kNever) && !g.set(1, 7) && !g.set(-1, 20) && g.text() == "0=25,128=off");
+    Goals h;
+    h.parse(g.text());
+    CHECK(h.get(0) == 25 && h.get(128) == kNever && h.get(1) == kByMaterial);
+    CHECK(h.set(0, kByMaterial) && h.text() == "128=off");
+    h.parse("x,3=,4=99,5=20,=7,6=0");
+    CHECK(h.text() == "5=20");
+    for (int i = 0; i < kMaxUnits; i++) h.set(i, 20);
+    CHECK(!h.set(100, 20) && h.set(100, kByMaterial));
+
+    const int64_t t0 = 1'800'000'000, hour = 3600;
+    int64_t now = t0;
+    View v{.fresh = true, .ready = true, .count = 3, .units = {}};
+    const auto fill = [&] {
+        v.count = 3;
+        v.units[0] = {.id = 0, .can_dry = true, .goal = 20, .rh = 43, .temp = 25};
+        v.units[1] = {.id = 1, .can_dry = true, .goal = 30, .rh = 43, .temp = 25};
+        v.units[2] = {.id = 128, .can_dry = true, .goal = 30, .rh = 25, .temp = 23};
+    };
+    fill();
+    const auto phase = [](const Auto &a, int unit) { return a.find(unit) != nullptr ? a.find(unit)->phase : Phase::Idle; };
+    const auto has = [](const Step &s, What w, int unit) {
+        for (int i = 0; i < s.events; i++) {
+            if (s.event[i].what == w && s.event[i].unit == unit) return true;
+        }
+        return false;
+    };
+    // The printer's report: while one of the first two AMS heats, there is not enough power for the other one.
+    bool adapters = false;   // every AMS has its own power supply
+    const auto reported = [&] {
+        View w = v;
+        for (int i = 0; i < 2 && !adapters; i++) {
+            if (v.units[1 - i].left_min > 0 && v.units[i].left_min == 0) w.units[i].blocked = w.units[i].power = true;
+        }
+        return w;
+    };
+    // Runs in 30 s steps; returns the last step in which something was to be started or reported.
+    const auto run = [&](Auto &a, int64_t seconds) {
+        Step last;
+        for (const int64_t end = now + seconds; now < end;) {
+            now += 30;
+            const Step s = a.step(reported(), now);
+            if (s.start >= 0 || s.events > 0) last = s;
+        }
+        return last;
+    };
+    // A drying from the start to the end: minutes are reported as by the printer.
+    const auto dry_for = [&](Auto &a, int i, int minutes, int stop_after) {
+        Step last;
+        for (int m = 0; m < stop_after; m++) {
+            v.units[i].left_min = minutes - m;
+            v.units[i].temp = 45;
+            v.units[i].rh = 11;   // warm air: looks dry
+            const Step s = run(a, 60);
+            if (s.start >= 0 || s.events > 0) last = s;
+        }
+        v.units[i].left_min = 0;
+        return last;
+    };
+
+    // Damp for an hour: due. A short peak (lid opened) is not enough, a dry AMS stays out.
+    Auto a;
+    run(a, 1800);
+    CHECK(phase(a, 0) == Phase::Idle);
+    v.units[0].rh = 25;
+    run(a, 60);
+    v.units[0].rh = 43;
+    Step s = run(a, 2400);
+    CHECK(phase(a, 0) == Phase::Idle && phase(a, 1) == Phase::Due && has(s, What::Due, 1));
+    run(a, hour);
+    CHECK(phase(a, 0) == Phase::Due && phase(a, 128) == Phase::Idle);
+    // Nothing starts without an approval.
+    s = run(a, 24 * hour);
+    CHECK(s.start < 0 && phase(a, 0) == Phase::Due);
+
+    // Switched on: judged right away, once. Afterwards the hour applies again.
+    {
+        Auto fresh;
+        fresh.judge_now();
+        View off = v;
+        off.fresh = false;
+        CHECK(!fresh.step(off, now).changed);   // no report yet: does not use it up
+        View later = v;
+        later.units[1].rh = 35;
+        s = fresh.step(later, now);
+        CHECK(phase(fresh, 0) == Phase::Due && has(s, What::Due, 0) && phase(fresh, 1) == Phase::Idle && s.start < 0);
+        s = fresh.step(v, now + 30);
+        CHECK(phase(fresh, 1) == Phase::Idle && fresh.find(1)->above_since == now + 30 && s.changed);
+        // The waiting time goes on after a restart; slightly below the threshold does not end it, clearly below does.
+        Auto again;
+        again.restore(fresh.tracks());
+        later.units[1].rh = 38;
+        CHECK(!again.step(later, now + 1800).changed && again.find(1)->above_since == now + 30);
+        later.units[1].rh = 36;
+        again.step(later, now + 1830);
+        CHECK(again.find(1)->above_since == 0);
+        later.units[1].rh = 38;
+        again.step(later, now + 1860);
+        CHECK(again.find(1)->above_since == 0);
+        fresh.step(v, now + 30 + 3600);
+        CHECK(phase(fresh, 1) == Phase::Due);
+    }
+
+    // Approval: one after another. While the printer works or an obstacle is reported, nothing starts.
+    v.ready = false;
+    CHECK(a.approve(now) == 2 && a.approve(now) == 0 && phase(a, 0) == Phase::Queued);
+    CHECK(run(a, hour).start < 0);
+    // Cutting the power: only what can go on counts. Not an AMS the printer refuses, unless others use the power.
+    {
+        View w = v;
+        CHECK(!a.more(w, now));               // no commands possible
+        w.ready = true;
+        CHECK(a.more(w, now) && !a.more(w, now + Auto::kApprovalS));
+        w.units[0].blocked = w.units[1].blocked = true;
+        CHECK(!a.more(w, now));
+        w.units[0].power = true;
+        CHECK(!a.more(w, now));
+        w.units[2].left_min = 60;
+        CHECK(a.more(w, now));
+        w = v;
+        w.ready = w.only_window = true;       // approved for the night: the schedule switches on again
+        CHECK(!a.more(w, now));
+        w.window_start = now - 60;
+        w.window_end = now + 5 * hour;
+        CHECK(a.more(w, now));
+    }
+    v.ready = true;
+    v.units[0].blocked = true;
+    CHECK(a.step(v, now += 30).start == 1 && phase(a, 1) == Phase::Starting && a.more(v, now));
+    CHECK(a.step(v, now += 30).start < 0);   // not twice
+    v.units[0].blocked = false;
+    s = dry_for(a, 1, 720, 720);
+    CHECK(s.start < 0 && phase(a, 1) == Phase::Drying && phase(a, 0) == Phase::Queued);
+    // The end is certain after a minute; then the next one starts while the first one cools down.
+    CHECK(a.step(v, now += 30).start < 0);
+    CHECK(run(a, 90).start == 0 && phase(a, 1) == Phase::Cooling && a.find(1)->pass == 1);
+    // Still warm: 11 % does not count, neither does two hours alone.
+    dry_for(a, 0, 720, 150);
+    CHECK(phase(a, 1) == Phase::Cooling);
+    {
+        // Nothing heats, one AMS waits for its measurement: not done. After a halt it is.
+        Auto rest;
+        Track only[kMaxUnits];
+        only[0] = *a.find(1);
+        rest.restore(only);
+        int units[kMaxUnits];
+        CHECK(rest.more(v, now) && rest.halt(units) == 0 && phase(rest, 1) == Phase::Cooling && !rest.more(v, now));
+    }
+    v.units[1].temp = 27;
+    v.units[1].rh = 28;
+    s = run(a, 60);
+    CHECK(phase(a, 1) == Phase::Idle && has(s, What::Done, 1));
+
+    // Stages: half the usual duration, rounded up.
+    CHECK(stage_hours(12) == 6 && stage_hours(8) == 4 && stage_hours(9) == 5 && stage_hours(1) == 1);
+    // Target missed: the next stage by itself, after the last one set aside until the humidity is right or the user says so.
+    dry_for(a, 0, 210, 210);
+    for (int stage = 1; stage < Auto::kMaxPasses; stage++) {
+        v.units[0].temp = 26;
+        v.units[0].rh = 35;
+        s = run(a, 2 * hour + 120);
+        CHECK(s.start == 0 && a.find(0)->pass == stage);
+        dry_for(a, 0, 360, 360);
+    }
+    v.units[0].temp = 26;
+    v.units[0].rh = 35;
+    s = run(a, 2 * hour + 120);
+    CHECK(phase(a, 0) == Phase::Stuck && has(s, What::Stuck, 0));
+    CHECK(run(a, 48 * hour).start < 0 && a.approve(now) == 0 && !a.retry(1) && a.retry(0) && phase(a, 0) == Phase::Due);
+    CHECK(a.approve(now) == 1);
+
+    // Stopped before its time: nothing else starts, neither this AMS nor the others.
+    fill();
+    Auto b;
+    run(b, 2 * hour);
+    CHECK(b.approve(now) == 2 && b.step(v, now += 30).start == 0);
+    dry_for(b, 0, 720, 30);
+    v.units[0].temp = 40;
+    s = run(b, 300);
+    CHECK(s.start < 0 && has(s, What::Stopped, 0) && phase(b, 0) == Phase::Cooling && phase(b, 1) == Phase::Due && b.find(0)->note == Note::Stopped);
+    v.units[0].temp = 25;
+    v.units[0].rh = 43;
+    CHECK(run(b, 24 * hour).start < 0 && phase(b, 0) == Phase::Due);
+    // The report flickers briefly: that is not an end.
+    CHECK(b.approve(now) == 2 && b.step(v, now += 30).start == 0);
+    dry_for(b, 0, 720, 20);
+    b.step(v, now += 30);
+    v.units[0].left_min = 700;
+    b.step(v, now += 10);
+    CHECK(phase(b, 0) == Phase::Drying);
+    // Connection lost until after the end: it counts as completed.
+    v.fresh = false;
+    run(b, 13 * hour);
+    CHECK(phase(b, 0) == Phase::Drying);
+    v.fresh = true;
+    v.units[0].left_min = 0;
+    v.units[0].temp = 25;
+    v.units[0].rh = 18;
+    run(b, 120);
+    CHECK(phase(b, 0) == Phase::Cooling && b.find(0)->pass == 1);
+
+    // Halt: names the AMS that is heating, withdraws everything.
+    fill();
+    Auto c;
+    run(c, 2 * hour);
+    c.approve(now);
+    int stop[kMaxUnits];
+    CHECK(c.halt(stop) == 0 && phase(c, 0) == Phase::Due);
+    c.approve(now);
+    CHECK(c.step(v, now += 30).start == 0 && c.halt(stop) == 1 && stop[0] == 0 && phase(c, 0) == Phase::Due && run(c, 5 * hour).start < 0);
+    // The AMS never starts: three attempts, ten minutes apart, then the approval is gone.
+    c.approve(now);
+    v.units[1].blocked = true;
+    int starts = 0;
+    bool failed = false;
+    for (int i = 0; i < 200; i++) {
+        s = c.step(v, now += 30);
+        starts += s.start == 0;
+        failed = failed || has(s, What::StartFailed, 0);
+    }
+    CHECK(starts == 3 && failed && phase(c, 0) == Phase::Due && c.find(0)->note == Note::StartFailed && phase(c, 1) == Phase::Queued);
+    // The AMS reports the start late: still ours, the pass counts.
+    Auto late;
+    fill();
+    run(late, 2 * hour);
+    late.approve(now);
+    CHECK(late.step(v, now += 30).start == 0);
+    run(late, 120);
+    CHECK(phase(late, 0) == Phase::Queued && late.find(0)->tries == 1);
+    dry_for(late, 0, 720, 720);
+    CHECK(phase(late, 0) == Phase::Drying && late.find(0)->own);
+    run(late, 90);
+    CHECK(late.find(0)->pass == 1);
+    fill();
+    v.units[1].blocked = true;
+    // An approval lasts three days.
+    run(c, 73 * hour);
+    CHECK(phase(c, 1) == Phase::Due && c.find(1)->note == Note::Expired);
+
+    // Started by hand: respected, does not count as a pass, does not end other approvals.
+    fill();
+    Auto d;
+    run(d, 2 * hour);
+    d.approve(now);
+    v.units[2].left_min = 100;
+    CHECK(run(d, 90).start < 0 && phase(d, 128) == Phase::Drying);
+    v.units[2].left_min = 0;
+    CHECK(run(d, 120).start == 0 && phase(d, 128) == Phase::Cooling && d.find(128)->pass == 0);
+    // Several at the same time: whoever has power joins, one start at a time, each after a look at new reports.
+    {
+        fill();
+        v.units[2].rh = 43;
+        Auto p;
+        run(p, 2 * hour);
+        CHECK(p.approve(now) == 3 && p.step(v, now += 30).start == 0);
+        CHECK(p.step(v, now += 30).start < 0);         // the first one has not reported yet
+        v.units[0].left_min = 360;
+        CHECK(p.step(reported(), now += 30).start < 0 && p.step(reported(), now += 60).start < 0);
+        CHECK(p.step(reported(), now += 60).start == 128);   // AMS 2 has no power, the AMS HT has its own
+        v.units[2].left_min = 240;
+        CHECK(run(p, hour).start < 0 && phase(p, 1) == Phase::Queued && phase(p, 128) == Phase::Drying);
+        CHECK(p.halt(stop) == 2 && stop[0] + stop[1] == 128);
+        p.approve(now);
+        // Power according to the report, but it does not start: no failure, waits until one of the others is done.
+        adapters = true;
+        CHECK(run(p, 60).start == 1);
+        s = run(p, 3 * hour);
+        CHECK(s.start < 0 && s.events == 0 && phase(p, 1) == Phase::Queued && p.find(1)->tries == 0 && p.find(1)->approved_until > 0);
+        v.units[2].left_min = 5;
+        run(p, 60);
+        v.units[2].left_min = 0;
+        CHECK(run(p, 300).start == 1);
+        v.units[1].left_min = 360;
+        run(p, 60);
+        CHECK(phase(p, 1) == Phase::Drying && p.find(1)->own);
+        adapters = false;
+    }
+    // During a print: only AMS the print does not need, and only once that is known for certain.
+    {
+        fill();
+        v.units[2].rh = 43;
+        Auto p;
+        run(p, 2 * hour);
+        p.approve(now);
+        v.busy = true;
+        CHECK(run(p, hour).start < 0);                 // unknown: nothing starts
+        v.use_known = v.units[0].in_use = true;
+        CHECK(v.held(v.units[0]) && !v.held(v.units[1]) && p.step(v, now += 30).start == 1);
+        v.units[1].left_min = 360;
+        CHECK(run(p, 600).start == 128);
+        v.units[2].left_min = 240;
+        run(p, 60);
+        // The next print needs AMS 2: its drying is stopped, once; no AMS loses its approval.
+        v.busy = v.units[0].in_use = false;
+        v.units[0].blocked = true;
+        run(p, 60);
+        v.busy = v.units[1].in_use = true;
+        CHECK(p.step(v, now += 30).stop < 0 && p.step(v, now += 60).stop < 0 && p.step(v, now += 60).stop == 1);
+        CHECK(p.step(v, now += 30).stop < 0);
+        v.units[1].left_min = 0;
+        s = run(p, 90);
+        CHECK(!has(s, What::Stopped, 1) && phase(p, 1) == Phase::Cooling && p.find(1)->pass == 0 && p.find(1)->approved_until > 0);
+        // Cooled down, still too damp, the print goes on: waits; afterwards the drying continues.
+        CHECK(run(p, 5 * hour).start < 0 && phase(p, 1) == Phase::Queued);
+        v.busy = v.units[1].in_use = false;
+        CHECK(run(p, 60).start == 1);
+        // The printer itself ends a drying when a print starts: not an intervention either.
+        v.units[1].left_min = 360;
+        run(p, 600);
+        v.busy = true;
+        run(p, 30);
+        v.units[1].left_min = 0;
+        s = run(p, 90);
+        CHECK(!has(s, What::Stopped, 1) && phase(p, 1) == Phase::Cooling && p.find(1)->approved_until > 0);
+        // Much later in the print, someone stops it: approval gone.
+        CHECK(run(p, 5 * hour).start == 1);
+        v.units[1].left_min = 360;
+        run(p, hour);
+        v.units[1].left_min = 0;
+        s = run(p, 90);
+        CHECK(has(s, What::Stopped, 1) && p.find(1)->approved_until == 0);
+        v.busy = v.use_known = false;
+    }
+    fill();
+    // Restart: saved and restored. After a power failure the approval is gone.
+    Auto e;
+    e.restore(d.tracks());
+    CHECK(phase(e, 0) == Phase::Starting && phase(e, 1) == Phase::Queued);
+    e.drop_approvals();
+    CHECK(phase(e, 0) == Phase::Due && phase(e, 1) == Phase::Due && run(e, hour).start < 0);
+    // Spools removed, not watched any more or AMS gone: nothing is left over.
+    e.approve(now);
+    v.units[0].goal = 0;
+    v.ready = false;
+    run(e, 60);
+    CHECK(phase(e, 0) == Phase::Idle && phase(e, 1) == Phase::Queued);
+    v.count = 1;
+    run(e, 60);
+    CHECK(e.find(1) == nullptr);
+
+    // Course: one value per half hour, gaps stay visible, at most seven days.
+    History r;
+    CHECK(r.add(t0, 43, false) && !r.add(t0 + 60, 44, false) && r.add(t0 + 1800, 11, true) && r.size() == 2);
+    CHECK(r.rh(0) == 43 && !r.heating(0) && r.rh(1) == 11 && r.heating(1) && r.rh(2) == -1);
+    CHECK(r.add(t0 + 4 * 1800, -1, false) && r.size() == 5 && r.rh(2) == -1 && r.rh(4) == -1 && r.end() == t0 + 4 * 1800);
+    for (int i = 5; i < 400; i++) r.add(t0 + i * 1800, i % 100, false);
+    CHECK(r.size() == History::kSize && r.rh(History::kSize - 1) == 99 && r.rh(0) == (400 - History::kSize) % 100 && r.plausible());
+    CHECK(r.add(t0 + 5000 * 1800LL, 50, false) && r.size() == 1);
+    CHECK(r.add(t0, 40, false) && r.size() == 1 && r.end() == t0);   // the clock was wrong before
+}
+// Schedule for automatic drying: time window, power, approvals by itself.
+void test_night()
+{
+    using namespace core::night;
+    namespace ad = core::autodry;
+    using ad::Phase;
+    const char *old = getenv("TZ");
+    const std::string before = old != nullptr ? old : "";
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
+    const auto at = [](int y, int mo, int d, int h, int mi) {
+        struct tm t = {};
+        t.tm_year = y - 1900, t.tm_mon = mo - 1, t.tm_mday = d, t.tm_hour = h, t.tm_min = mi, t.tm_isdst = -1;
+        return static_cast<int64_t>(mktime(&t));
+    };
+
+    // Settings: stored as text, nonsense switches off.
+    Plan p;
+    CHECK(!p.on && p.valid() && p.length() == 7 * 60 && window(p, at(2026, 12, 23, 23, 30)).start == 0);
+    p.on = true;
+    p.days = 0x1F;   // Monday to Friday
+    p.margin = 12;
+    Plan q;
+    q.parse(p.text());
+    CHECK(q.on && !q.ask && q.days == 0x1F && q.from == 1380 && q.to == 360 && q.margin == 12);
+    for (const char *bad : {"", "1", "1 auto 127 1380 360", "1 auto 0 1380 360 15", "1 auto 127 1440 360 15", "1 auto 127 60 120 15", "1 auto 127 60 60 15", "1 auto 127 1380 360 99", "1 auto 300 1380 360 15"}) {
+        q.on = true;
+        q.parse(bad);
+        CHECK(!q.on && q.valid() && q.from == 1380);
+    }
+
+    // 2026-12-23 is a Wednesday. The evening counts on which the window begins.
+    Window w = window(p, at(2026, 12, 23, 12, 0));
+    CHECK(w.start == at(2026, 12, 23, 23, 0) && w.end == at(2026, 12, 24, 6, 0) && !w.open(at(2026, 12, 23, 12, 0)));
+    w = window(p, at(2026, 12, 26, 3, 0));      // Saturday morning belongs to Friday
+    CHECK(w.open(at(2026, 12, 26, 3, 0)) && w.start == at(2026, 12, 25, 23, 0));
+    w = window(p, at(2026, 12, 26, 6, 0));      // over: next one on Monday
+    CHECK(w.start == at(2026, 12, 28, 23, 0));
+    p.ask = true;                               // with an approval every evening counts
+    CHECK(window(p, at(2026, 12, 26, 12, 0)).start == at(2026, 12, 26, 23, 0));
+    p.ask = false;
+    p.days = 1 << 2;                            // only Wednesday, already over: in a week
+    CHECK(window(p, at(2026, 12, 24, 7, 0)).start == at(2026, 12, 30, 23, 0));
+    p.days = 0x7F;
+    p.from = 9 * 60, p.to = 16 * 60;            // during the day
+    CHECK(window(p, at(2026, 12, 23, 10, 0)).end == at(2026, 12, 23, 16, 0));
+    p.from = 23 * 60, p.to = 6 * 60;            // the night the clocks change is an hour longer or shorter
+    w = window(p, at(2026, 10, 24, 23, 30));
+    CHECK(w.end - w.start == 8 * 3600);
+    w = window(p, at(2027, 3, 27, 23, 30));
+    CHECK(w.end - w.start == 6 * 3600);
+
+    // Power: 20 s steps.
+    const Window night{at(2026, 12, 23, 23, 0), at(2026, 12, 24, 6, 0)};
+    int64_t now = night.start - 3600;
+    View v;
+    v.window = night;
+    v.automatic = true;
+    v.printer = {.set = true, .known = true};
+    v.count = 2;
+    v.units[0] = {.id = 0, .damp = true};
+    v.units[1] = {.id = 128, .damp = true, .socket = {.set = true, .known = true}};
+    std::string log;
+    // Carries out what is wanted; returns what was switched.
+    const auto run = [&](Power &pw, int64_t seconds) {
+        log.clear();
+        for (const int64_t end = now + seconds; now < end;) {
+            now += 20;
+            const Step s = pw.step(v, now);
+            if (s.printer >= 0) {
+                log += s.printer ? "P+" : "P-";
+                v.printer.on = s.printer == 1;
+                if (!v.printer.on) v.online = false;
+            }
+            if (s.unit >= 0) {
+                log += s.unit_on ? "H+" : "H-";
+                for (Unit &u : v.units) {
+                    if (u.id == s.unit) u.socket.on = s.unit_on;
+                }
+            }
+        }
+        return log;
+    };
+    const auto report = [&](int temp) {
+        v.online = true;
+        for (int i = 0; i < v.count; i++) v.units[i].reported = true, v.units[i].temp = temp;
+    };
+    Power pw;
+    CHECK(run(pw, 3500).empty());                       // before the window
+    CHECK(run(pw, 200) == "P+" && pw.own().printer == 1);
+    report(25);
+    v.units[0].wants = v.units[1].wants = true;
+    CHECK(run(pw, 60) == "H+" && pw.owns(128));
+    v.units[0].wants = v.units[1].wants = false;
+    v.units[0].active = v.units[1].active = true;
+    CHECK(run(pw, 4 * 3600).empty());
+    v.units[1].active = false;
+    v.units[1].temp = 78;
+    CHECK(run(pw, 1800).empty());                       // still hot
+    v.units[1].temp = 40;
+    CHECK(run(pw, 60) == "H-");
+    CHECK(run(pw, 1200).empty() && !pw.owns(128));      // AMS 1 is still drying: the printer stays on
+    v.units[0].active = false;
+    v.units[0].temp = 60;
+    CHECK(run(pw, 1800).empty());
+    v.units[0].temp = 44;
+    CHECK(run(pw, 60) == "P-");
+    CHECK(run(pw, 3600).empty() && pw.own().printer == 0);
+    // Still damp according to the last value: only once per window by itself.
+    now = night.start + 3600 * 2;
+    CHECK(run(pw, 600).empty());
+
+    // Switched on, but dry after all: off again after 15 minutes. Too little time left: not at all.
+    now = night.start;
+    Power dry;
+    CHECK(run(dry, 60) == "P+");
+    report(22);
+    v.units[0].damp = v.units[1].damp = false;
+    CHECK(run(dry, 700).empty() && run(dry, 300) == "P-");
+    v.units[0].damp = true;
+    now = night.end - 2 * 3600;
+    Power late;
+    CHECK(run(late, 3600).empty());
+
+    // Was on already: stays on. Without a plug or without an answer from it nothing is switched.
+    now = night.start;
+    v.printer.on = true;
+    report(22);
+    Power other;
+    CHECK(run(other, 7 * 3600).empty());
+    v.printer = {.set = true};
+    now = night.start;
+    CHECK(run(other, 600).empty());
+    v.printer = {};
+    CHECK(run(other, 600).empty());
+
+    // Someone prints: the printer now belongs to them. Someone switches it off: stays off until the next window.
+    v.printer = {.set = true, .known = true};
+    now = night.start;
+    Power used;
+    CHECK(run(used, 60) == "P+");
+    v.busy = true;
+    run(used, 60);
+    v.busy = v.units[0].damp = false;
+    CHECK(used.own().printer == 0 && run(used, 7 * 3600).empty() && v.printer.on);
+    v.printer.on = v.online = false;
+    v.units[0].damp = true;
+    now = night.start;
+    Power off;
+    CHECK(run(off, 60) == "P+");
+    v.printer.on = false;
+    v.units[0].wants = true;                            // even with an approval
+    CHECK(run(off, 3600).empty());
+    v.window = {night.start + 86400, night.end + 86400};
+    CHECK(run(off, 86400) == "P+");
+    // Restart of the device: it still knows what it switched on.
+    Power again;
+    again.restore(off.own());
+    v.units[0].wants = v.units[0].damp = false;
+    report(22);
+    CHECK(run(again, 1200) == "P-");
+    // … and if the plug was switched off meanwhile, a later switch-on is not ours.
+    again.restore({.printer = 1});
+    run(again, 60);
+    v.printer.on = true;
+    CHECK(again.own().printer == 0 && run(again, 3600).empty());
+
+    // AMS HT approved during the day: gets its power without a window, too. Switched off by hand: not on again.
+    v.window = {};
+    v.automatic = false;
+    report(22);
+    v.units[1].wants = true;
+    Power day;
+    CHECK(run(day, 60) == "H+");
+    v.units[1].socket.on = false;
+    CHECK(run(day, 600).empty());
+    v.units[1].wants = false;
+    run(day, 60);
+    v.units[1].wants = true;
+    CHECK(run(day, 60) == "H+");
+    v.units[1].socket = {};                             // plug removed in the settings
+    run(day, 60);
+    CHECK(!day.owns(128));
+
+    // Without a connection the load decides: maybe someone started a print at the printer.
+    Power gone;
+    now = night.start;
+    v.window = night;
+    v.printer = {.set = true, .known = true};
+    v.units[0].wants = v.units[1].wants = false;
+    v.units[0].damp = true;
+    v.busy = v.online = v.units[0].active = v.units[1].active = false;
+    v.automatic = true;
+    v.units[1].socket = {};
+    CHECK(run(gone, 60) == "P+");
+    v.units[0].damp = false;
+    v.online = false;
+    v.load = true;
+    CHECK(run(gone, 8 * 3600).empty() && gone.own().printer == 1);
+    v.load = false;
+    CHECK(run(gone, 60) == "P-");
+    v.load = false;
+
+    // Approvals by the schedule: threshold, end of the window, stages across several nights.
+    ad::View a;
+    a.fresh = a.ready = true;
+    a.count = 2;
+    a.units[0] = {.id = 0, .can_dry = true, .goal = 30, .rh = 46, .temp = 25};
+    a.units[1] = {.id = 1, .can_dry = true, .goal = 30, .rh = 43, .temp = 25};
+    ad::Auto x;
+    const auto steps = [&](int64_t seconds) {
+        ad::Step last;
+        for (const int64_t end = now + seconds; now < end;) {
+            now += 30;
+            const ad::Step s = x.step(a, now);
+            if (s.start >= 0 || s.events > 0) last = s;
+        }
+        return last;
+    };
+    const auto stage = [&] {   // six hours of drying as reported by the printer
+        for (int m = 360; m > 0; m -= 5) {
+            a.units[0].left_min = m;
+            steps(300);
+        }
+        a.units[0].left_min = 0;
+    };
+    now = night.start - 2 * 3600;
+    CHECK(steps(7200 - 60).start < 0 && x.find(0)->phase == Phase::Due);
+    a.window_start = night.start, a.window_end = night.end, a.night_margin = 15;
+    ad::Step s = steps(300);
+    CHECK(s.start == 0 && s.until == night.end && x.find(1)->phase == Phase::Due && x.find(0)->night == 1);
+    stage();
+    a.units[0].temp = 26;
+    steps(3600);
+    a.window_start = a.window_end = 0;
+    CHECK(x.find(0)->pass == 1);
+    steps(3 * 3600);                                    // not dry yet, but the window is over: waits, without a complaint
+    CHECK(x.find(0)->phase == Phase::Due && x.find(0)->note == ad::Note::None && x.find(0)->night == 0);
+    for (int n = 1; n < ad::Auto::kMaxPasses; n++) {    // the following nights; the last one ends with the desiccant
+        now = night.start + n * 86400;
+        a.window_start = now, a.window_end = now + 7 * 3600;
+        CHECK(steps(300).start == 0);
+        stage();
+        steps(3000);
+        a.window_start = a.window_end = 0;
+        steps(3 * 3600);
+    }
+    CHECK(x.find(0)->phase == Phase::Stuck && x.find(0)->pass == ad::Auto::kMaxPasses);
+    // Someone stops it: nothing more by itself in this window, but in the next one.
+    x = {};
+    now = night.start - 7200;
+    steps(7200 - 60);
+    a.window_start = night.start, a.window_end = night.end;
+    CHECK(steps(300).start == 0);
+    int stop[ad::kMaxUnits];
+    a.units[0].left_min = 355;
+    steps(60);
+    CHECK(x.halt(stop) == 1 && stop[0] == 0);
+    a.units[0].left_min = 0;
+    CHECK(steps(6 * 3600).start < 0 && x.find(0)->phase == Phase::Due);
+    a.window_start = a.window_end = 0;
+    steps(3600);
+    a.window_start = night.start + 86400, a.window_end = night.end + 86400;
+    now = a.window_start;
+    CHECK(steps(300).start == 0);
+    // Only after an approval: it waits for the window, nothing starts by itself.
+    x = {};
+    a.night_margin = 0;
+    a.only_window = true;
+    a.window_start = a.window_end = 0;
+    now = night.start - 5 * 3600;
+    steps(7200);
+    CHECK(x.approve(now) == 2 && !x.wants(a, 0, now) && steps(2 * 3600).start < 0);
+    now = night.start;
+    a.window_start = night.start, a.window_end = night.end;
+    CHECK(x.wants(a, 0, now));
+    s = steps(60);
+    CHECK(s.start == 0 && s.until == night.end);
+    // Too late for a useful stage: waits for the next window, the approval stays.
+    x = {};
+    a.window_start = a.window_end = 0;
+    now = night.end - 5 * 3600;
+    steps(2 * 3600);
+    x.approve(now);
+    a.window_start = night.start, a.window_end = night.end;
+    now = night.end - 7000;
+    CHECK(steps(6900).start < 0 && x.find(0)->phase == Phase::Queued);
+
+    if (before.empty()) unsetenv("TZ");
+    else setenv("TZ", before.c_str(), 1);
+    tzset();
+}
+
+
 int main()
 {
     test_roam();
@@ -3134,6 +3797,8 @@ int main()
     test_light();
     test_plug();
     test_dry();
+    test_autodry();
+    test_night();
     test_signing();
     test_json_copies_text();
     test_hms();

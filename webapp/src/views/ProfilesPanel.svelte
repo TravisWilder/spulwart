@@ -34,9 +34,9 @@
 </script>
 
 <section>
+  <h2>{t('profiles_title')}</h2>
   <div class="group">
     <div class="group-head">
-      <h3>{t('profiles_title')}</h3>
       <p class="hint">{t('profiles_desc')}</p>
     </div>
     <div class="fields"><div class="wide">

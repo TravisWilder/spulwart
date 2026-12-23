@@ -91,6 +91,9 @@ struct Current {
     bool live_exact[kMaxLines] = {};
 };
 Current current(int printer);
+// AMS (printer's identifiers) from which the running job takes filament, possibly several times the same one;
+// returns their number, 0 = only the external spool, -1 = no job or not known (yet).
+int used_units(int printer, int (&units)[core::job::kMaxFilaments]);
 // Search again for the print file of the running job (e.g. after it was uploaded).
 bool refetch(int printer);
 
@@ -100,7 +103,7 @@ struct Item {
 };
 
 struct Record {
-    int64_t time = 0;       // Unix time, 0 = clock not set
+    int64_t time = 0;       // Unix time, 0 = unknown, < 0 = recorded before the clock was set
     char name[48] = {};
     Outcome outcome = Outcome::Unknown;
     Source source = Source::Pending;

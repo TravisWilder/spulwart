@@ -25,7 +25,7 @@ void reload(int printer = -1);
 // after switching on, try more often for a while.
 void power_changed(int printer, bool on);
 
-// Wakes the printer task for usage::poll() (follow-up work that needs an internal stack).
+// Wakes the printer task for usage::poll() and autodry::poll() (work that needs an internal stack).
 void notify_usage(int printer);
 
 // Discard the stored certificate fingerprint; on the next connection

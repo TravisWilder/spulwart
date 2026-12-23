@@ -46,7 +46,7 @@
     {:else if printer.control === 'locked'}
       <span class="hint">{t('ctl_locked')} <a href="#settings/general">{t('ctl_unlock')}</a></span>
     {:else}
-      <span class="hint">{t('ctl_no_signing')} <a href="#settings/printer">{t('ctl_setup')}</a></span>
+      <span class="hint">{t('ctl_no_signing')} <a href="#settings/printer/all">{t('ctl_setup')}</a></span>
     {/if}
     <span role="status">
       {#if error}<span class="msg err">{error}</span>

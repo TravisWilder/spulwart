@@ -134,14 +134,14 @@ When the display is dark, the first tap only wakes it up and does nothing else.
 ## 4 Connect the printer
 
 1. Find the serial number, access code and network address in the printer's settings. It is best to give the printer a fixed address in your router.
-2. Enter everything under **Settings → Printer** and save.
+2. Enter everything under **Settings → Printer → Add printer** and save.
 3. The dot next to “Spulwart” turns green, and the **Status** page shows the printer and its AMS.
 
 On the first connection Spulwart remembers the printer's certificate. If it later reports “certificate changed”, first check whether there is a reason, such as a factory reset of the printer. Then use **Re-learn**.
 
 ### Write access, if you want it
 
-The access code is enough for reading. For Spulwart to set slots, dry filament and control the print, there are two ways. **Settings → Printer → Printer write access** tells you what your printer requires.
+The access code is enough for reading. For Spulwart to set slots, dry filament and control the print, there are two ways. Under **Settings → Printer → All printers**, the section **Printer write access** tells you what your printer requires.
 
 - **Developer Mode:** the way Bambu Lab provides. On the printer, under **Settings → LAN Only**, turn on LAN Only first and then Developer Mode. Spulwart detects it by itself and needs no certificate. In return you lose Bambu Cloud and the phone app, and protecting your network is up to you. _(not yet tested on the device)_
 - **Certificate:** the printer stays connected to the cloud and only accepts signed commands. For this you enter the certificate, the key and, if you like, the revocation list of your own Bambu Studio. Spulwart does not include a key and never shows a stored one again.
@@ -235,6 +235,42 @@ Only the AMS 2 Pro and AMS HT can do this, some models only with their own power
 > [!WARNING]
 > **Safety:** printer and AMS heat up. Do not leave printing or drying unattended, even though you can start and stop both remotely or cut the power with the smart plug. Spulwart does not replace any safety device and comes without warranty.
 
+### Automatic drying
+
+Spulwart can watch the humidity in the AMS units and dry the damp ones. Without a schedule it only heats after you approve.
+
+1. Under **Settings → Printer**, open your printer's tab and switch on the monitoring at **Automatic drying**. The target depends on the material: 30 % for PLA, ABS and ASA, 20 % for everything else. You can change it for each AMS or leave an AMS out.
+2. Spulwart judges right away when you switch this on: every AMS at least 10 percentage points above its target is shown as too damp on the display and on the **Status** page. After that, it has to stay that way for an hour, so that a briefly opened lid triggers nothing. **Status** names the time at which the suggestion will come.
+3. Tap the notice, then **Approve**. Spulwart starts one AMS after another and lets several dry at the same time if the printer reports enough power. The AMS HT always has its own power supply; the printer powers one AMS 2 Pro, and according to Bambu Lab every further one needs its own adapter.
+4. Drying goes in stages, so that no AMS heats longer than needed: a stage takes half as long as manual drying suggests, usually 6 hours instead of 12. Then the AMS cools down for at least two hours, and Spulwart measures. Only if the target is not reached yet does the next stage follow. Meanwhile it is already the next AMS's turn if there is not enough power for all of them.
+5. If the target is not reached after four stages, more heating does not help: replace the desiccant and check the lid.
+
+**During a print** Spulwart only dries AMS units from which that print takes no filament. If a print needs an AMS that Spulwart is drying, Spulwart ends the drying there and continues it after the print. Whether an AMS can heat during a print depends on the printer and its firmware (H2C from 01.02.00.00 according to Bambu Lab); if it cannot, Spulwart waits until the end. _(not yet tested on the device)_
+
+The approval lasts three days. It ends at once if you tap **Stop**, if someone ends the drying early, or if the power fails. In the browser, the **Dry** button at the AMS shows the last seven days.
+
+![Two AMS units are too damp and wait for approval.](img/d-autodry.png)
+
+> [!NOTE]
+> Right after heating, the AMS shows very low values. That comes from the warm air and does not mean the filament is dry.
+
+### Drying on a schedule
+
+_(not yet tested on the device)_
+
+This dries within a fixed time window, for example from 11 pm to 6 am. You find it under **Settings → Printer** in your printer's tab at **Schedule** once automatic drying is switched on.
+
+1. Choose the beginning and the end. It has to be at least three hours; a stage usually takes six.
+2. Decide what dries:
+   - **By itself, whatever is clearly too damp:** You choose the days of the week and how far above the target it starts, 15 percentage points by default.
+   - **Only what I approved before:** The suggestion appears as usual. Once you approve it, it waits for the time window.
+3. If the printer and the AMS HT are powered through a [Shelly plug](#switching-the-printer-on-and-off), Spulwart switches them on for this, and off again after they have cooled down. Whatever was on before or is used for printing stays on. While the printer is off, the last value measured cold counts.
+
+Drying ends with the time window at the latest, even if Spulwart fails, because the printer is given the right duration from the start. If an AMS is still too damp then, it continues in the next window. If you end a drying early or tap **Stop**, nothing more starts by itself in that window.
+
+> [!WARNING]
+> **Safety:** When Spulwart dries by itself, an AMS heats without anyone approving or watching. Only switch this on if you can justify it, for example with a smoke detector and nothing flammable nearby.
+
 ### Pausing or cancelling a print
 
 Tap the line with the printer's name. The card of the print job has **Pause** and **Stop**; Stop asks for confirmation. In the browser the same buttons are on the **Status** page. This needs the write access from step 4.
@@ -252,7 +288,15 @@ If Spulwart finds no file, it marks the spools involved with “please weigh”.
 
 ### Switching the printer on and off
 
-If the printer is powered through a Shelly plug, enter the plug's address under **Settings → Printer → Socket (Shelly)**. Switching off only works when nothing is printing, the nozzle is below 50 °C and no AMS is drying. **Off after print** on the card of the print job only applies to that one print.
+If the printer is powered through a Shelly plug, enter the plug's address under **Settings → Printer** in the printer's tab at **Socket (Shelly)**. Switching off only works when nothing is printing, the nozzle is below 50 °C and no AMS is drying. **Off after print** on the card of the print job only applies to that one print. If an AMS is still drying, switching off waits for it; with automatic drying also for the measurement after the last stage (two to six hours).
+
+The AMS HT has its own power adapter. If that is on a second Shelly, enter its address right below, one for each AMS HT. You can then switch it on the **Status** page, and automatic drying switches it by itself when needed. _(not yet tested on the device)_
+
+### Several printers, external spools
+
+**Settings → Printer** has tabs. **All printers** holds what applies to every printer: write access, filament profiles and Bambu tags. After that, each printer has its own tab with connection, display options, sockets and automatic drying. **Add printer** adds another one.
+
+If you do not use the external spool holders, **Hide external spools** hides them for this printer, in the browser and on the display.
 
 ### Home Assistant
 

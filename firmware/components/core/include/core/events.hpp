@@ -36,6 +36,12 @@ enum class Kind : uint8_t {
     PlugOff,
     DryStart,     // AMS is drying; text: AMS, value: temperature (0 = not reported)
     DryEnd,       // text: AMS
+    // Automatic drying; text: AMS, value: humidity in percent
+    DryDue,       // too damp, waits for the approval
+    DryDone,      // target reached
+    DryStuck,     // target not reached in several passes
+    DryStopped,   // ended before its time, approval withdrawn
+    DryFailed,    // the AMS does not start
     kCount
 };
 const char *kind_name(Kind k);

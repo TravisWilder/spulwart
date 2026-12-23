@@ -27,6 +27,14 @@ inline constexpr const char *kPrinterPin = "p_pin";   // SHA-256 of the printer 
 // Smart plug (Shelly) of the printer, plug.cpp; the password is never returned.
 inline constexpr const char *kPlugHost = "plug_host";
 inline constexpr const char *kPlugPass = "plug_pass";
+// Plugs of AMS HT units, numbered 1 to plug::kMaxUnitPlugs: "printer:unit:host" and password.
+inline constexpr const char *kUnitPlug = "ht_plug";
+inline constexpr const char *kUnitPlugPass = "ht_pass";
+// Automatic drying of the printer's AMS (autodry.cpp): "1" = on; targets as in core::autodry::Goals.
+inline constexpr const char *kHideExternal = "hide_ext";   // "1": external spools are not shown
+inline constexpr const char *kDryAuto = "dry_auto";
+inline constexpr const char *kDryGoals = "dry_goal";
+inline constexpr const char *kDryPlan = "dry_plan";   // schedule: core::night::Plan
 // Name of one of these values for printer number i (from 0): "p_host", then "p_host2" …
 std::string printer_key(const char *key, int i);
 inline constexpr const char *kWebOpen = "web_open";   // "1" = web access without a password

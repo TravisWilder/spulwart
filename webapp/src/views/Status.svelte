@@ -5,6 +5,7 @@
   import { leftText } from '../lib/dry.js';
   import { finishText } from '../lib/jobctl.js';
   import { at, printers, setList } from '../lib/printers.svelte.js';
+  import AutoDry from './AutoDry.svelte';
   import DryDialog from './DryDialog.svelte';
   import JobControl from './JobControl.svelte';
   import PlugControl from './PlugControl.svelte';
@@ -188,6 +189,7 @@
       </div>
     {/if}
     {#if s.printer.plug}{#key s.printer.id}<PlugControl printer={s.printer} reload={load} />{/key}{/if}
+    {#each s.printer.ht_plugs ?? [] as ht (`${s.printer.id} ${ht.unit}`)}<PlugControl printer={s.printer} {ht} name={unitName(ht.unit)} reload={load} />{/each}
     {#if s.printer.job_state}
       <div class="job">
         <div class="job-line">
@@ -206,6 +208,7 @@
         {#key s.printer.id}<JobControl printer={s.printer} reload={load} />{/key}
       </div>
     {/if}
+    {#key s.printer.id}<AutoDry printer={s.printer} {unitName} reload={load} />{/key}
     <div class="units">
       {#each s.printer.units as u (u.id)}
         <div class="unit">

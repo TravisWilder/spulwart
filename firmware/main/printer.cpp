@@ -37,6 +37,7 @@
 #include "core/plug.hpp"
 #include "core/signing.hpp"
 #include "cali.hpp"
+#include "autodry.hpp"
 #include "drying.hpp"
 #include "events.hpp"
 #include "slotset.hpp"
@@ -979,6 +980,7 @@ void run_connection(Conn &cn, const Config &c)
         uint32_t bits = 0;
         if (xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(kHeartbeatS * 1000)) != pdTRUE) {
             usage::poll(cn.index);
+            autodry::poll(cn.index);
             // Time for a heartbeat
             if (cn.connected) {
                 if (esp_timer_get_time() - cn.last_rx_us > kSilenceLimitUs) {
@@ -991,7 +993,10 @@ void run_connection(Conn &cn, const Config &c)
             }
             continue;
         }
-        if (bits & kNotifyUsage) usage::poll(cn.index);
+        if (bits & kNotifyUsage) {
+            usage::poll(cn.index);
+            autodry::poll(cn.index);
+        }
         if (bits & kNotifyReload) break;
         if ((bits & kNotifyPowerOff) && cn.connected) {
             // Without power the printer does not sign off: don't wait for the silence timeout.
@@ -1011,7 +1016,10 @@ void run_connection(Conn &cn, const Config &c)
             ESP_LOGW(TAG, "Printer certificate differs from the stored one");
             set_link(cn, state::PrinterLink::TrustMismatch);
             uint32_t b = 0;
-            while (!(b & kNotifyReload)) xTaskNotifyWait(0, UINT32_MAX, &b, portMAX_DELAY);
+            while (!(b & kNotifyReload)) {
+                b = 0;
+                if (xTaskNotifyWait(0, UINT32_MAX, &b, pdMS_TO_TICKS(60000)) != pdTRUE) autodry::poll(cn.index);   // switches off what it switched on
+            }
             break;
         }
         if (cn.auth_failed) {
@@ -1021,6 +1029,9 @@ void run_connection(Conn &cn, const Config &c)
             set_link(cn, net::connected() ? state::PrinterLink::Offline : state::PrinterLink::WaitingForNetwork);
             backoff = std::min(backoff * 2, kMaxBackoffS);
         }
+        // Also while the printer is off: the schedule for drying may switch it on.
+        usage::poll(cn.index);
+        autodry::poll(cn.index);
         // Just switched on: the printer needs about a minute, then it should connect quickly.
         if (esp_timer_get_time() < cn.hurry_until_us) wait_s = std::min(wait_s, kHurryS);
         if (sleep_or_reload(wait_s)) break;
@@ -1052,12 +1063,14 @@ void task(void *arg)
         }
         cn.sign.reset();
         state::set_configured(cn.index, cn.config.complete());
+        const bool hide = settings::get_str(settings::printer_key(settings::kHideExternal, cn.index).c_str()) == "1";
         static const state::Printer empty;   // about 2 KB: not on the stack
         state::update_printer(cn.index, [&](state::Printer &p) {
             p = empty;
             const std::string &n = cn.config.name.empty() ? cn.config.serial : cn.config.name;
             strlcpy(p.name, n.c_str(), sizeof(p.name));
             p.can_write = g_have_key;
+            p.hide_external = hide;
         });
         if (!cn.config.complete()) {
             if (cn.index > 0) {
@@ -1066,6 +1079,7 @@ void task(void *arg)
                 bambu::forget_printer(cn.index);
                 cali::forget_printer(cn.index);
                 usage::forget_printer(cn.index);
+                autodry::forget_printer(cn.index);
             }
             set_link(cn, state::PrinterLink::NotConfigured);
             uint32_t bits = 0;

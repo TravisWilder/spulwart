@@ -1,9 +1,12 @@
 #include "plug.hpp"
 
+#include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 
+#include "autodry.hpp"
 #include "core/light.hpp"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -33,18 +36,21 @@ constexpr int64_t kSettleUs = 3'000'000; // after switching: the power reading t
 enum class Want : uint8_t { None, On, Off, AutoOff };   // AutoOff: after the print
 
 struct Plug {
+    int printer = -1, unit = kPrinterPlug;   // whom it supplies; printer -1 = free (AMS HT only)
     std::string host, password;
     uint32_t version = 0;      // increases with every change of the settings
     Info info;
     cp::Device device;
     cp::AutoOff after;
     Want want = Want::None;
+    const char *by = "";       // who wants it (constant text)
     int64_t next_us = 0;
 };
 
 // Only for short accesses, never during a request. Lock order: this one first, then the state lock.
 std::mutex g_mutex;
-Plug g_plugs[state::kMaxPrinters];
+constexpr int kPlugs = state::kMaxPrinters + kMaxUnitPlugs;   // first those of the printers
+Plug g_plugs[kPlugs];
 std::atomic<TaskHandle_t> g_task{nullptr};
 
 // Survives restart and update (but not a power loss) without writing to the flash.
@@ -71,9 +77,15 @@ void keep_after()
     g_rtc_after.check = checksum(g_rtc_after);
 }
 
-Block block_now(int printer)
+// Index of a plug, -1 = none. Call with g_mutex held.
+int find(int printer, int unit)
 {
-    return state::read_printer(printer, [](const state::Printer &p) { return cp::off_block(view_of(p)); });
+    if (!state::valid_printer(printer)) return -1;
+    if (unit == kPrinterPlug) return printer;
+    for (int i = state::kMaxPrinters; i < kPlugs; i++) {
+        if (g_plugs[i].printer == printer && g_plugs[i].unit == unit) return i;
+    }
+    return -1;
 }
 
 struct Access {
@@ -142,10 +154,11 @@ const char *read_status(Access &a, cp::Reading &r)
     return "";
 }
 
-// One round for one printer: optionally switch, then read the state.
-void serve(int i, Want want)
+// One round for one plug: optionally switch, then read the state.
+void serve(int i, Want want, const char *by)
 {
     Access a;
+    int printer, unit;
     uint32_t version;
     bool was_known, was_on;
     {
@@ -153,6 +166,8 @@ void serve(int i, Want want)
         const Plug &p = g_plugs[i];
         a = {p.host, p.password, p.device};
         version = p.version;
+        printer = i < state::kMaxPrinters ? i : p.printer;
+        unit = p.unit;
         was_known = p.info.known;
         was_on = p.info.on;
     }
@@ -163,7 +178,7 @@ void serve(int i, Want want)
     const char *error = read_status(a, r);
     if (want != Want::None && error[0] == '\0' && r.on != (want == Want::On)) {
         const bool on = want == Want::On;
-        if (!on && block_now(i) != Block::None) {
+        if (!on && plug::block(printer, unit) != Block::None) {
             switch_error = "plug_blocked";
         } else {
             std::string answer;
@@ -176,6 +191,8 @@ void serve(int i, Want want)
 
     const int64_t now = esp_timer_get_time();
     const bool ok = error[0] == '\0';
+    // Before the lock: autodry calls plug::info and plug::turn with its own lock held.
+    const bool dry_more = unit == kPrinterPlug && autodry::info(printer).more;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         Plug &p = g_plugs[i];
@@ -191,8 +208,10 @@ void serve(int i, Want want)
             p.info.fault = r.fault;
         }
         // Keep tracking the printer even without an answer from the plug, but don't switch anything then.
-        const bool due = state::read_printer(i, [&](const state::Printer &pr) {
-            return p.after.step(view_of(pr), !ok || r.on, now / 1000000);
+        const bool due = unit == kPrinterPlug && state::read_printer(printer, [&](const state::Printer &pr) {
+            cp::View v = view_of(pr);
+            v.dry_more = dry_more;
+            return p.after.step(v, !ok || r.on, now / 1000000);
         });
         p.next_us = now + (!ok ? kRetryUs : switched ? kSettleUs : kPollUs);
         if (due && ok && want == Want::None && p.want == Want::None) p.want = Want::AutoOff;   // right away, with a new check
@@ -201,10 +220,12 @@ void serve(int i, Want want)
     const bool changed = ok && was_known && was_on != r.on;
     if (switched || changed) {
         const bool on = ok ? r.on : want == Want::On;
-        const char *by = !switched ? "extern" : want == Want::AutoOff ? "auto" : "";
-        ESP_LOGI(TAG, "Printer %d: smart plug %s %s", i + 1, on ? "on" : "off", by);
-        events::add(on ? events::Kind::PlugOn : events::Kind::PlugOff, {.printer = i, .text = by});
-        printer::power_changed(i, on);
+        if (!switched) by = "extern";
+        else if (want == Want::AutoOff) by = "auto";
+        ESP_LOGI(TAG, "Printer %d, AMS %d: smart plug %s %s", printer + 1, unit, on ? "on" : "off", by);
+        events::add(on ? events::Kind::PlugOn : events::Kind::PlugOff,
+                    {.value = unit == kPrinterPlug ? 0 : unit, .printer = printer, .text = by});
+        if (unit == kPrinterPlug) printer::power_changed(printer, on);
     }
 }
 
@@ -213,20 +234,23 @@ void task(void *)
 {
     for (;;) {
         int64_t next = esp_timer_get_time() + 60'000'000;
-        for (int i = 0; i < state::kMaxPrinters; i++) {
+        for (int i = 0; i < kPlugs; i++) {
             Want want;
+            const char *by;
             {
                 std::lock_guard<std::mutex> lock(g_mutex);
                 Plug &p = g_plugs[i];
                 if (p.host.empty()) continue;
                 want = p.want;
+                by = p.by;
                 if (want == Want::None && esp_timer_get_time() < p.next_us) {
                     next = std::min(next, p.next_us);
                     continue;
                 }
                 p.want = Want::None;
+                p.by = "";
             }
-            serve(i, want);
+            serve(i, want, by);
             std::lock_guard<std::mutex> lock(g_mutex);
             next = std::min(next, g_plugs[i].want != Want::None ? 0 : g_plugs[i].next_us);
         }
@@ -252,7 +276,17 @@ void wake()
     xTaskNotifyGive(g_task.load());
 }
 
-std::string key(const char *name, int printer) { return settings::printer_key(name, printer); }
+// Names of the two settings of a plug.
+std::string host_key(int i)
+{
+    return i < state::kMaxPrinters ? settings::printer_key(settings::kPlugHost, i)
+                                   : settings::kUnitPlug + std::to_string(i - state::kMaxPrinters + 1);
+}
+std::string pass_key(int i)
+{
+    return i < state::kMaxPrinters ? settings::printer_key(settings::kPlugPass, i)
+                                   : settings::kUnitPlugPass + std::to_string(i - state::kMaxPrinters + 1);
+}
 
 }  // namespace
 
@@ -264,15 +298,23 @@ void start()
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         const bool kept = g_rtc_after.check == checksum(g_rtc_after);
-        for (int i = 0; i < state::kMaxPrinters; i++) {
+        for (int i = 0; i < kPlugs; i++) {
             Plug &p = g_plugs[i];
-            p.host = settings::get_str(key(settings::kPlugHost, i).c_str());
+            p.host = settings::get_str(host_key(i).c_str());
+            if (i >= state::kMaxPrinters && !p.host.empty()) {
+                int printer = -1, unit = -1, n = 0;
+                const bool ok = sscanf(p.host.c_str(), "%d:%d:%n", &printer, &unit, &n) == 2 && n > 0 &&
+                                state::valid_printer(printer) && unit >= 0;
+                p.host = ok ? p.host.substr(n) : "";
+                p.printer = p.host.empty() ? -1 : printer;
+                p.unit = p.host.empty() ? kPrinterPlug : unit;
+            }
             if (!valid_host(p.host)) p.host.clear();
             p.info.configured = !p.host.empty();
             if (!p.info.configured) continue;
             any = true;
-            p.password = settings::get_str(key(settings::kPlugPass, i).c_str());
-            if (kept && g_rtc_after.state[i] <= static_cast<uint8_t>(After::WaitCool)) {
+            p.password = settings::get_str(pass_key(i).c_str());
+            if (i < state::kMaxPrinters && kept && g_rtc_after.state[i] <= static_cast<uint8_t>(After::WaitCool)) {
                 p.after.restore(static_cast<After>(g_rtc_after.state[i]));
             }
         }
@@ -281,36 +323,46 @@ void start()
     if (any) wake();
 }
 
-std::string host(int printer)
+std::string host(int printer, int unit)
 {
-    if (!state::valid_printer(printer)) return "";
     std::lock_guard<std::mutex> lock(g_mutex);
-    return g_plugs[printer].host;
+    const int i = find(printer, unit);
+    return i < 0 ? "" : g_plugs[i].host;
 }
 
-bool password_set(int printer)
+bool password_set(int printer, int unit)
 {
-    if (!state::valid_printer(printer)) return false;
     std::lock_guard<std::mutex> lock(g_mutex);
-    return !g_plugs[printer].password.empty();
+    const int i = find(printer, unit);
+    return i >= 0 && !g_plugs[i].password.empty();
 }
 
-void configure(int printer, const std::string &host, const std::string *password)
+bool configure(int printer, const std::string &host, const std::string *password, int unit)
 {
-    if (!state::valid_printer(printer) || !valid_host(host)) return;
-    const auto store = [&](const char *name, const std::string &v) {
-        const std::string k = key(name, printer);
+    if (!state::valid_printer(printer) || !valid_host(host)) return false;
+    int i;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        i = find(printer, unit);
+        for (int k = state::kMaxPrinters; k < kPlugs && i < 0 && !host.empty(); k++) {
+            if (g_plugs[k].printer < 0) i = k;
+        }
+        if (i >= state::kMaxPrinters && !host.empty()) g_plugs[i].printer = printer, g_plugs[i].unit = unit;   // taken
+    }
+    if (i < 0) return host.empty();
+    const auto store = [&](const std::string &k, const std::string &v) {
         if (v.empty()) settings::erase(k.c_str());
         else settings::set_str(k.c_str(), v);
     };
     // The password belongs to the plug: it is forgotten together with it.
     const std::string none;
     if (host.empty()) password = &none;
-    store(settings::kPlugHost, host);
-    if (password != nullptr) store(settings::kPlugPass, *password);
+    const bool extra = i >= state::kMaxPrinters;
+    store(host_key(i), extra && !host.empty() ? std::to_string(printer) + ":" + std::to_string(unit) + ":" + host : host);
+    if (password != nullptr) store(pass_key(i), *password);
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        Plug &p = g_plugs[printer];
+        Plug &p = g_plugs[i];
         if (p.host != host) p.after.disarm();
         p.host = host;
         if (password != nullptr) p.password = *password;
@@ -320,31 +372,72 @@ void configure(int printer, const std::string &host, const std::string *password
         p.device = {};
         p.want = Want::None;
         p.next_us = 0;
+        if (extra && host.empty()) p.printer = -1, p.unit = kPrinterPlug;
         keep_after();
     }
     if (!host.empty()) wake();
+    return true;
 }
 
-Info info(int printer)
+void forget_printer(int printer)
 {
-    if (!state::valid_printer(printer)) return {};
-    std::lock_guard<std::mutex> lock(g_mutex);
-    return g_plugs[printer].info;
+    configure(printer, "", nullptr);
+    for (int i = state::kMaxPrinters; i < kPlugs; i++) {
+        int unit;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            if (g_plugs[i].printer != printer) continue;
+            unit = g_plugs[i].unit;
+        }
+        configure(printer, "", nullptr, unit);
+    }
 }
 
-Result turn(int printer, bool on, Block *block)
+Block block(int printer, int unit)
+{
+    return state::read_printer(printer, [unit](const state::Printer &p) {
+        if (unit == kPrinterPlug) return cp::off_block(view_of(p));
+        for (int i = 0; i < p.unit_count && p.link == state::PrinterLink::Online; i++) {
+            if (p.units[i].id == unit && p.units[i].dry_min > 0) return Block::Drying;
+        }
+        return Block::None;
+    });
+}
+
+std::vector<int> units(int printer)
+{
+    std::vector<int> out;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (int i = state::kMaxPrinters; i < kPlugs; i++) {
+        if (g_plugs[i].printer == printer) out.push_back(g_plugs[i].unit);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+Info info(int printer, int unit)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const int i = find(printer, unit);
+    return i < 0 ? Info{} : g_plugs[i].info;
+}
+
+Result turn(int printer, bool on, Block *block, int unit, const char *by)
 {
     if (block != nullptr) *block = Block::None;
-    if (!state::valid_printer(printer) || host(printer).empty()) return Result::NotConfigured;
+    if (host(printer, unit).empty()) return Result::NotConfigured;
     if (!on) {
-        const Block b = block_now(printer);
+        const Block b = plug::block(printer, unit);
         if (block != nullptr) *block = b;
         if (b != Block::None) return Result::Blocked;
     }
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        Plug &p = g_plugs[printer];
+        const int i = find(printer, unit);
+        if (i < 0) return Result::NotConfigured;
+        Plug &p = g_plugs[i];
         p.want = on ? Want::On : Want::Off;
+        p.by = by;
         p.info.busy = true;
         p.info.error = "";
     }

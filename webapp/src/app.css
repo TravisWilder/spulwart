@@ -113,6 +113,7 @@ dialog::backdrop { background: #000a; }
 .callout.bad { border-color: #e5534b55; border-left-color: var(--bad); }
 
 /* Form in groups: heading and one sentence of explanation on the left, the fields on the right. */
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 6px; vertical-align: 2px; }   /* tab with unsaved input */
 .group { display: grid; grid-template-columns: minmax(150px, 210px) 1fr; gap: 8px 28px; padding: 18px 0; border-top: 1px solid var(--line); }
 .group:first-child, h2 + .group, .group.first { border-top: 0; padding-top: 4px; }
 .group-head h3 { margin: 0 0 4px; }

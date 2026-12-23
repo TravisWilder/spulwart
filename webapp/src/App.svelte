@@ -12,15 +12,16 @@
   import Status from './views/Status.svelte';
   import Settings from './views/Settings.svelte';
   import Backup from './views/Backup.svelte';
-  import { settingsTabs, parseHash } from './lib/route.js';
+  import { settingsHash, settingsTabs, parseHash } from './lib/route.js';
 
   const tabs = ['inventory', 'storage', 'overview', 'status', 'settings'];
   let tab = $state('inventory');
   let sub = $state(settingsTabs[0]);   // sub-tab of the settings
+  let part = $state('');               // tab in the printer settings, kept until another one is opened
 
   function go(name) {
     tab = name;
-    history.replaceState(null, '', '#' + (name === 'settings' ? `settings/${sub}` : name));
+    history.replaceState(null, '', name === 'settings' ? settingsHash(sub, part) : '#' + name);
   }
 
   const inside = $derived(session.authorized && session.password_set);
@@ -53,6 +54,7 @@
       if (!r) return;
       tab = r.tab;
       if (r.sub) sub = r.sub;
+      if (r.part) part = r.part;
     };
     onHash();
     addEventListener('hashchange', onHash);
@@ -97,6 +99,6 @@
   {:else if tab === 'status'}
     <Status />
   {:else if tab === 'settings'}
-    <Settings firstSetup={false} {sub} />
+    <Settings firstSetup={false} {sub} {part} />
   {/if}
 </main>

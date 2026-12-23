@@ -98,7 +98,7 @@ def load_full(build):
     """Reads the build's flash_args and checks the parts before the device is touched."""
     lines = open(os.path.join(build, "flash_args")).read().split("\n")
     if "--flash-mode dio" not in lines[0] or "--flash-size 16MB" not in lines[0]:
-        sys.exit(f"Unerwartete Flash-Parameter: {lines[0]}")
+        sys.exit(f"Unexpected flash parameters: {lines[0]}")
     segs = []
     for ln in lines[1:]:
         if ln.strip():
@@ -106,7 +106,7 @@ def load_full(build):
             segs.append((int(off, 0), rel, open(os.path.join(build, rel), "rb").read()))
     byoff = {o: (r, d) for o, r, d in segs}
     if set(byoff) != {0x0, PT_OFFSET, 0x19000, 0x20000}:
-        sys.exit(f"Unerwartete Segmente: {[hex(o) for o in byoff]}")
+        sys.exit(f"Unexpected segments: {[hex(o) for o in byoff]}")
     if byoff[0x0][1][0] != 0xE9 or byoff[0x20000][1][0] != 0xE9:
         sys.exit("Bootloader or app is not an ESP image")
     if byoff[0x0][1][2] != 0x02 or byoff[0x0][1][3] != 0x4F:

@@ -189,6 +189,7 @@ void load(Ctx *g)
     size_t len = sizeof(g->hist);
     if (nvs_get_blob(h, Key(g, "hist"), g->hist, &len) == ESP_OK && len % sizeof(Record) == 0) {
         g->hist_count = static_cast<int>(len / sizeof(Record));
+        for (int i = 0; i < g->hist_count; i++) g->hist[i].time = std::max<int64_t>(g->hist[i].time, 0);   // from an earlier run
     }
     uint32_t done = 0;
     nvs_get_u32(h, Key(g, "done"), &done);
@@ -319,6 +320,18 @@ void push_history_locked(Ctx *g, const Record &r)
     save_history_locked(g);
 }
 
+// Prints recorded before the clock was set get their time as soon as it is.
+void date_records_locked(Ctx *g)
+{
+    if (std::none_of(g->hist, g->hist + g->hist_count, [](const Record &r) { return r.time < 0; })) return;
+    if (!state::read([](const state::Common &s) { return s.net.time_synced; })) return;
+    const int64_t started = static_cast<int64_t>(time(nullptr)) - esp_timer_get_time() / 1000000;
+    for (int i = 0; i < g->hist_count; i++) {
+        if (g->hist[i].time < 0) g->hist[i].time = started - 1 - g->hist[i].time;
+    }
+    save_history_locked(g);
+}
+
 void account_locked(Ctx *g, Outcome outcome)
 {
     Persist &c = g->cur;
@@ -326,7 +339,9 @@ void account_locked(Ctx *g, Outcome outcome)
     Record rec;
     bool synced = false;
     state::read([&](const state::Common &s) { return synced = s.net.time_synced; });
-    rec.time = synced ? static_cast<int64_t>(time(nullptr)) : 0;
+    // Clock not set yet (e.g. the print ended during a restart): time since the start as a negative
+    // number, date_records_locked() turns it into the time of day.
+    rec.time = synced ? static_cast<int64_t>(time(nullptr)) : -1 - esp_timer_get_time() / 1000000;
     strlcpy(rec.name, c.job.name, sizeof(rec.name));
     rec.outcome = outcome;
     rec.source = c.source;
@@ -1096,6 +1111,7 @@ void poll(int printer)
     retry_search_locked(g);
     if (g->dirty && (g->tracker.active() || g->ending)) save_job_locked(g);
     if (g->ending && !waiting_locked(g, g->end_event)) account_locked(g, outcome_of(g->end_event));
+    date_records_locked(g);
 }
 
 #if CONFIG_SPULWART_DEV_API
@@ -1168,6 +1184,23 @@ Current current(int printer)
         out.live[i] = l.grams * (f >= 0 ? f : c.job.percent / 100.0f);
     }
     return out;
+}
+
+int used_units(int printer, int (&units)[core::job::kMaxFilaments])
+{
+    Ctx *g = ctx(printer);
+    if (g == nullptr) return -1;
+    std::lock_guard<std::mutex> lock(g->mu);
+    if (!g->tracker.active() || g->tracker.job().mapping_count <= 0) return -1;
+    const auto &job = g->tracker.job();
+    int n = 0, known = 0;
+    for (int i = 0; i < job.mapping_count && i < core::job::kMaxFilaments; i++) {
+        const uint16_t v = job.mapping[i];
+        if (v == core::job::kNoSlot || (v & 0xFF) == 0xFF) continue;
+        known++;
+        if ((v >> 8) < 0xFE) units[n++] = v >> 8;   // 0xFE and 0xFF: external spool holders
+    }
+    return known > 0 ? n : -1;
 }
 
 std::vector<Record> history(int printer)

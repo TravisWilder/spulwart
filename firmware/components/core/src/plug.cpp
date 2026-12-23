@@ -118,7 +118,7 @@ bool AutoOff::step(const View &v, bool socket_on, int64_t now_s)
         disarm();
         return false;
     }
-    if (off_block(v) != Block::None) {
+    if (off_block(v) != Block::None || v.dry_more) {
         cool_since_ = -1;
         return false;
     }

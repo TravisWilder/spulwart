@@ -134,14 +134,14 @@ Ist das Display dunkel, schaltet der erste Tipp es nur ein und löst nichts aus.
 ## 4 Drucker verbinden
 
 1. Suche am Drucker in den Einstellungen Seriennummer, Zugangscode und Netzwerkadresse heraus. Gib ihm im Router am besten eine feste Adresse.
-2. Trage alles unter **Einstellungen → Drucker** ein und speichere.
+2. Trage alles unter **Einstellungen → Drucker → Drucker hinzufügen** ein und speichere.
 3. Der Punkt neben „Spulwart“ wird grün, auf der Seite **Status** erscheinen Drucker und AMS.
 
 Beim ersten Verbinden merkt sich Spulwart das Zertifikat des Druckers. Meldet es später „Zertifikat geändert“, prüfe erst, ob das einen Grund hat, zum Beispiel ein Zurücksetzen des Druckers. Dann hilft **Neu lernen**.
 
 ### Schreibzugriff, wenn du ihn möchtest
 
-Zum Lesen reicht der Zugangscode. Damit Spulwart auch Fächer einstellen, trocknen und den Druck steuern darf, gibt es zwei Wege. Unter **Einstellungen → Drucker → Drucker-Schreibzugriff** steht, was dein Drucker verlangt.
+Zum Lesen reicht der Zugangscode. Damit Spulwart auch Fächer einstellen, trocknen und den Druck steuern darf, gibt es zwei Wege. Unter **Einstellungen → Drucker → Alle Drucker** steht beim **Drucker-Schreibzugriff**, was dein Drucker verlangt.
 
 - **Entwicklermodus:** der von Bambu Lab vorgesehene Weg. Schalte am Drucker unter **Einstellungen → Nur LAN** erst „Nur LAN“ und dann den Entwicklermodus ein. Spulwart erkennt ihn von selbst und braucht kein Zertifikat. Dafür entfallen Bambu Cloud und Handy-App, und für den Schutz im Netz sorgst du selbst. _(am Gerät noch nicht geprüft)_
 - **Zertifikat:** Der Drucker bleibt an der Cloud und nimmt nur unterschriebene Befehle an. Dafür trägst du Zertifikat, Schlüssel und nach Wunsch die Sperrliste deines eigenen Bambu Studio ein. Spulwart bringt keinen Schlüssel mit und zeigt gespeicherte nie wieder an.
@@ -235,6 +235,42 @@ Das können nur AMS 2 Pro und AMS HT, je nach Modell mit eigenem Netzteil. Es br
 > [!WARNING]
 > **Sicherheit:** Drucker und AMS heizen. Lass Drucken und Trocknen nicht unbeaufsichtigt laufen, auch wenn du beides aus der Ferne starten, beenden oder über die Steckdose abschalten kannst. Spulwart ersetzt keine Schutzeinrichtung und kommt ohne Gewähr.
 
+### Automatisch trocknen
+
+Spulwart kann die Luftfeuchte in den AMS beobachten und trocknen, was zu feucht ist. Ohne Zeitplan heizt es nur, wenn du es freigibst.
+
+1. Schalte unter **Einstellungen → Drucker** im Tab deines Druckers bei **Automatisch trocknen** die Überwachung ein. Das Ziel richtet sich nach dem Material: 30 % für PLA, ABS und ASA, 20 % für alles andere. Du kannst es je AMS ändern oder ein AMS ausnehmen.
+2. Beim Einschalten urteilt Spulwart sofort: Jedes AMS, das mindestens 10 Prozentpunkte über dem Ziel liegt, steht am Display und auf der Seite **Status** als zu feucht. Danach muss es eine Stunde lang so bleiben, damit ein kurz geöffneter Deckel nichts auslöst. **Status** nennt die Uhrzeit, zu der der Vorschlag kommt.
+3. Tippe auf den Hinweis und dann auf **Freigeben**. Spulwart startet ein AMS nach dem anderen und lässt mehrere gleichzeitig trocknen, wenn der Drucker genug Strom dafür meldet. Das AMS HT hat immer sein eigenes Netzteil; ein AMS 2 Pro versorgt der Drucker, jedes weitere braucht laut Bambu Lab einen eigenen Adapter.
+4. Getrocknet wird in Etappen, damit kein AMS unnötig lange heizt: Eine Etappe dauert halb so lang wie das Trocknen von Hand vorschlägt, also meist 6 statt 12 Stunden. Danach kühlt das AMS mindestens zwei Stunden ab, und Spulwart misst. Nur wenn das Ziel noch nicht erreicht ist, folgt die nächste Etappe. Währenddessen ist schon das nächste AMS an der Reihe, falls der Strom nicht für alle reicht.
+5. Ist das Ziel nach vier Etappen nicht erreicht, hilft weiteres Heizen nicht: Tausche das Trockenmittel und prüfe den Deckel.
+
+**Während eines Drucks** trocknet Spulwart nur AMS, aus denen dieser Druck kein Filament zieht. Braucht ein Druck ein AMS, das Spulwart gerade trocknet, beendet Spulwart dort das Trocknen und setzt es nach dem Druck fort. Ob ein AMS während eines Drucks heizen kann, hängt vom Drucker und seiner Firmware ab (H2C laut Bambu Lab ab 01.02.00.00); kann er es nicht, wartet Spulwart bis zum Ende. _(am Gerät noch nicht geprüft)_
+
+Die Freigabe gilt drei Tage. Sie endet sofort, wenn du **Anhalten** antippst, wenn jemand das Trocknen vorzeitig beendet oder wenn der Strom ausfällt. Den Verlauf der letzten sieben Tage zeigt im Browser der Knopf **Trocknen** am AMS.
+
+![Zwei AMS sind zu feucht und warten auf die Freigabe.](img/d-autodry.png)
+
+> [!NOTE]
+> Direkt nach dem Heizen zeigt das AMS sehr niedrige Werte. Das liegt an der warmen Luft und heißt nicht, dass das Filament trocken ist.
+
+### Nach Zeitplan trocknen
+
+_(am Gerät noch nicht geprüft)_
+
+Damit läuft das Trocknen in einem festen Zeitfenster, zum Beispiel von 23 bis 6 Uhr. Du findest es unter **Einstellungen → Drucker** im Tab deines Druckers bei **Zeitplan**, sobald das automatische Trocknen eingeschaltet ist.
+
+1. Wähle Beginn und Ende. Mindestens drei Stunden müssen es sein; eine Etappe dauert meist sechs.
+2. Entscheide, was trocknet:
+   - **Von allein, was deutlich zu feucht ist:** Du wählst die Wochentage und ab welchem Abstand zum Ziel es losgeht, ab Werk 15 Prozentpunkte.
+   - **Nur was ich vorher freigegeben habe:** Der Vorschlag kommt wie sonst auch. Nach deiner Freigabe wartet er auf das Zeitfenster.
+3. Hängen Drucker und AMS HT an einem [Shelly-Zwischenstecker](#drucker-ein--und-ausschalten), schaltet Spulwart sie dafür ein und nach dem Abkühlen wieder aus. Was schon vorher an war oder zum Drucken benutzt wird, bleibt an. Solange der Drucker aus ist, zählt der zuletzt kalt gemessene Wert.
+
+Das Trocknen endet spätestens mit dem Zeitfenster, auch wenn Spulwart ausfällt, denn der Drucker bekommt gleich die passende Dauer. Ist ein AMS dann noch zu feucht, geht es im nächsten Zeitfenster weiter. Beendest du ein Trocknen vorzeitig oder tippst auf **Anhalten**, startet in diesem Zeitfenster nichts mehr von allein.
+
+> [!WARNING]
+> **Sicherheit:** Trocknet Spulwart von allein, heizt ein AMS, ohne dass jemand zustimmt oder zusieht. Schalte das nur ein, wenn du das vertreten kannst, zum Beispiel mit Rauchmelder und nichts Brennbarem daneben.
+
 ### Druck anhalten oder abbrechen
 
 Tippe auf die Zeile mit dem Druckernamen. Die Karte des Auftrags hat **Pause** und **Stopp**; Stopp fragt noch einmal nach. Im Browser stehen dieselben Knöpfe auf der Seite **Status**. Das braucht den Schreibzugriff aus Schritt 4.
@@ -252,7 +288,15 @@ Findet Spulwart keine Datei, markiert es die beteiligten Spulen mit „bitte wie
 
 ### Drucker ein- und ausschalten
 
-Hängt der Drucker an einem Shelly-Zwischenstecker, trägst du dessen Adresse unter **Einstellungen → Drucker → Steckdose (Shelly)** ein. Ausschalten geht nur, wenn nichts druckt, die Düse unter 50 °C ist und kein AMS trocknet. **Nach Druck aus** auf der Karte des Auftrags gilt nur für diesen einen Druck.
+Hängt der Drucker an einem Shelly-Zwischenstecker, trägst du dessen Adresse unter **Einstellungen → Drucker** im Tab des Druckers bei **Steckdose (Shelly)** ein. Ausschalten geht nur, wenn nichts druckt, die Düse unter 50 °C ist und kein AMS trocknet. **Nach Druck aus** auf der Karte des Auftrags gilt nur für diesen einen Druck. Trocknet dann noch ein AMS, wartet das Ausschalten darauf, beim automatischen Trocknen auch auf die Messung nach der letzten Etappe (zwei bis sechs Stunden).
+
+Das AMS HT hat ein eigenes Netzteil. Hängt es an einem zweiten Shelly, trägst du dessen Adresse direkt darunter ein, für jedes AMS HT eine. Du schaltest es dann auf der Seite **Status**, und das automatische Trocknen schaltet es bei Bedarf selbst. _(am Gerät noch nicht geprüft)_
+
+### Mehrere Drucker, externe Spulen
+
+Unter **Einstellungen → Drucker** gibt es Tabs. **Alle Drucker** enthält, was für jeden gilt: Schreibzugriff, Filamentprofile und Bambu-Tags. Danach hat jeder Drucker seinen eigenen Tab mit Verbindung, Anzeige, Steckdosen und automatischem Trocknen. Mit **Drucker hinzufügen** kommt ein weiterer dazu.
+
+Benutzt du die externen Spulenhalter nicht, blendet **Externe Spulen ausblenden** sie für diesen Drucker aus, im Browser und am Display.
 
 ### Home Assistant
 

@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.35.4; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.37.1; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -29,7 +29,7 @@ Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) 
 | Compiler | GCC 15.2, auf Geschwindigkeit optimiert (`-O2`) |
 | Touch-Oberfläche | LVGL 9 |
 | Weboberfläche | Svelte 5, eine einzige Datei in der Firmware |
-| Größe des Images | rund 2,5 MB, 46 Prozent der Partition sind noch frei |
+| Größe des Images | rund 2,6 MB, 45 Prozent der Partition sind noch frei |
 
 ## Das Firmware-Image
 
@@ -53,18 +53,18 @@ Die 16 MB Flash sind so aufgeteilt:
 | `phy_init` | `0x1b000` | 4 KB | Reserviert für Abgleichdaten des WLAN |
 | `ota_0` | `0x20000` | 4,5 MB | Firmware, erster Platz |
 | `ota_1` | `0x4a0000` | 4,5 MB | Firmware, zweiter Platz |
-| `storage` | `0x920000` | 6,9 MB | Inventar (LittleFS) |
+| `storage` | `0x920000` | 6,9 MB | Inventar, Verlauf der Luftfeuchte (LittleFS) |
 
 ### Was den Platz belegt
 
 | Teil von `spulwart.bin` | Größe | Anteil |
 |---|---|---|
-| Eigener Code von Spulwart | 693 KB | 27 % |
+| Eigener Code von Spulwart | 750 KB | 29 % |
 | LVGL mit Schriften und Anbindung des Displays | 419 KB | 17 % |
 | WLAN (von Espressif vorkompiliert) und WPA | 342 KB | 14 % |
 | Verschlüsselung und Zertifikate (Mbed TLS) | 208 KB | 8 % |
 | FreeRTOS, Treiber und Systemstart | 194 KB | 8 % |
-| Eingebettete Dateien: Web-App, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 171 KB | 7 % |
+| Eingebettete Dateien: Web-App, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 181 KB | 7 % |
 | Textkonstanten aller Teile, vom Linker zusammengelegt | 146 KB | 6 % |
 | Dateisysteme, Einstellungsspeicher, Flash und SD-Karte | 128 KB | 5 % |
 | TCP/IP und mDNS | 125 KB | 5 % |
@@ -176,6 +176,7 @@ Oft gibt es an beiden Stellen Dateien mit demselben Namen: `core/plug.hpp` kennt
 | `printer` | Verbindung zu bis zu drei Druckern, Befehle |
 | `ams`, `staging`, `slotset`, `bambu`, `cali` | Spulen den Fächern zuordnen, Einlegen und Entnehmen erkennen, Fächer einstellen, Bambu-Spulen, K-Werte |
 | `usage`, `printjob`, `ftps` | Verbrauch: Druck verfolgen, Druckdatei finden und lesen |
+| `autodry` | Automatisch trocknen: Luftfeuchte aufzeichnen, nach der Freigabe oder nach Zeitplan zu feuchte AMS trocknen, dafür Steckdosen schalten. Läuft im Task `printer` |
 | `inventory` | Spulen und Lagerorte im Arbeitsspeicher und im Flash |
 | `nfc`, `scale` | Leser und Waage |
 | `plug`, `light`, `ha` | Steckdose, Regallicht, Home Assistant |
@@ -210,7 +211,7 @@ Touch-Oberfläche, Leser und Waage laufen auf Kern 1, das WLAN und die meisten N
 | `prn_write` | 0 | 4 | 12 KB, PSRAM | Befehle unterschreiben und senden |
 | Webserver | 0 | 5 | 10 KB | Web-App und Schnittstelle |
 | `ha` | 0 | 3 | 6 KB | Home Assistant, dazu ein eigener MQTT-Task |
-| `plug` | 0 | 2 | 6 KB, PSRAM | Steckdose, nur wenn eine eingerichtet ist |
+| `plug` | 0 | 2 | 6 KB, PSRAM | Steckdosen, nur wenn eine eingerichtet ist |
 | `light` | 0 | 3 | 6 KB, PSRAM | Regallicht, nur bei Gebrauch |
 | `backup` | 0 | 2 | 4 KB | SD-Karte, nur wenn eine steckt |
 | `ota`, `updater` | 0 | 4 | 8 KB | Nur während eines Updates |
@@ -275,7 +276,7 @@ Ins Internet führen nur die Uhrzeit und deine eigene Update-Quelle. Nutzungsdat
 
 ## Web-App
 
-- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 415 KB. Gepackt belegt sie 132 KB im Image, und so liefert das Gerät sie auch aus.
+- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 447 KB. Gepackt belegt sie 142 KB im Image, und so liefert das Gerät sie auch aus.
 - **Nichts von außen:** keine Schriften, Skripte oder Bilder von anderen Servern.
 - **Aktuelle Werte:** Die Seite fragt sie regelmäßig ab, je nach Seite alle 1 bis 5 Sekunden, und pausiert, solange sie verdeckt ist. WebSockets gibt es nicht.
 - **Schnittstelle:** JSON unter `/api/`. Der Teil, der eigenen Programmen offensteht, ist als OpenAPI 3.1 beschrieben; herunterladen kannst du die Beschreibung vom Gerät unter `/api/openapi.json`.

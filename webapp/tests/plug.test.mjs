@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { offQuestions, plugActions } from '../src/lib/plug.js';
+import { afterNote, offQuestions, plugActions } from '../src/lib/plug.js';
 
 const on = { known: true, on: true, after: 'off', block: '' };
 
@@ -16,6 +16,18 @@ test('smart plug buttons per state', () => {
   assert.deepEqual(plugActions({ ...on, block: 'updating' }), []);
   assert.deepEqual(plugActions({ ...on, block: 'printing', after: 'wait_end' }), ['keep']);
   assert.deepEqual(plugActions({ ...on, after: 'wait_cool' }), ['off', 'keep']);
+  // The plug of an AMS HT: only on and off, and not off while it is drying.
+  const ht = { ...on, unit: 128 };
+  assert.deepEqual([plugActions(ht), plugActions({ ...ht, block: 'drying' }), plugActions({ ...ht, on: false })], [['off'], [], ['on']]);
+});
+
+test('what switching off is waiting for', () => {
+  assert.equal(afterNote(on), '');
+  assert.equal(afterNote({ ...on, after: 'wait_end', block: 'printing' }), 'plug_after_set');
+  assert.equal(afterNote({ ...on, after: 'wait_end', block: 'printing', after_dry: true }), 'plug_after_dry_set');
+  assert.equal(afterNote({ ...on, after: 'wait_cool', block: 'hot' }), 'plug_cool_set');
+  assert.equal(afterNote({ ...on, after: 'wait_cool', block: 'drying', after_dry: true }), 'plug_dry_set');
+  assert.equal(afterNote({ ...on, after: 'wait_cool', after_dry: true }), 'plug_dry_set');   // between two stages nothing heats
 });
 
 test('confirmation names what is uncertain', () => {

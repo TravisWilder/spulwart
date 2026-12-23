@@ -33,7 +33,10 @@ void put_printers(JsonArray list);
 void register_light(httpd_handle_t server);
 // Smart plug of the printer (web_plug.cpp); put_plug writes nothing if none is set up.
 void register_plug(httpd_handle_t server);
-void put_plug(JsonObject out, int printer);
+void put_plug(JsonObject out, int printer, int unit = -1);   // unit: AMS HT, otherwise the plug of the printer
+// Automatic drying (web_drying.cpp); put_autodry adds to the printer in /api/status, after its "units".
+void register_drying(httpd_handle_t server);
+void put_autodry(JsonObject printer, int index);
 bool secure();                      // does the web UI run over HTTPS?
 void schedule_restart();
 void add_route(httpd_handle_t server, const char *uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *));

@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.35.4. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.37.1. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -110,8 +110,11 @@ Erprobt mit dem Bambu Lab H2C.
 - **Bambu-Spulen im AMS:** Das AMS liest ihren Tag, Spulwart ordnet sie zu oder bietet an, sie anzulegen. _(am Gerät noch nicht geprüft)_
 - **Pause, Fortsetzen, Stopp:** Am Display und im Browser, Stopp mit Rückfrage. Braucht Schreibzugriff. _(am Gerät noch nicht geprüft)_
 - **Filament trocknen:** Im AMS 2 Pro und AMS HT: Temperatur und Dauer wählen, starten, beenden, Restzeit sehen. Der Vorschlag richtet sich nach dem empfindlichsten Material im AMS. Braucht Schreibzugriff.
+- **Automatisch trocknen:** Beobachtet die Luftfeuchte je AMS und schlägt vor, was zu feucht ist. Nach deiner Freigabe trocknet Spulwart in Etappen von meist 6 Stunden, misst nach jeder und hört auf, sobald das Ziel erreicht ist. Mehrere AMS gleichzeitig, wenn der Strom reicht; während eines Drucks nur AMS, die er nicht braucht. Mit Verlauf der letzten sieben Tage; ab Werk aus. _(am Gerät noch nicht geprüft)_
+- **Nach Zeitplan trocknen:** In einem festen Zeitfenster, zum Beispiel nachts: von allein an gewählten Wochentagen, wenn ein AMS deutlich zu feucht ist, oder nach deiner Freigabe. Schaltet Drucker und AMS HT dafür über ihre Steckdosen ein und danach wieder aus. _(am Gerät noch nicht geprüft)_
 - **Meldungen des Druckers:** Code, Stufe und betroffenes Fach. Ein QR-Code oder Link führt zur Beschreibung des Herstellers.
 - **Mehrere Drucker:** Bis zu drei. Ein Tipp auf den Namen schaltet um; Fehler oder Pause holen den betroffenen nach vorn. _(am Gerät noch nicht geprüft)_
+- **Externe Spulen ausblenden:** Je Drucker, im Browser und am Display. _(am Gerät noch nicht geprüft)_
 
 ![Fach im Browser antippen und eine Spule zuweisen.](img/w-slot.png)
 
@@ -127,11 +130,12 @@ Woher die Zahlen kommen, steht in der [Anleitung](guide.md#9-verbrauch-zählen).
 
 ## Steckdose
 
-Für einen Shelly-Zwischenstecker, an dem der Drucker hängt.
+Für Shelly-Zwischenstecker, an denen der Drucker und das AMS HT hängen.
 
 - **Einschalten:** Mit einem Tipp am Display oder im Browser. Spulwart verbindet sich danach von selbst mit dem Drucker.
 - **Ausschalten:** Mit Rückfrage und nur, wenn nichts druckt, die Düse unter 50 °C ist, kein AMS trocknet und keine Firmware eingespielt wird.
 - **Nach dem Druck ausschalten:** Je Druck wählbar. Wartet, bis alles abgekühlt ist. Ein neuer Druck hebt es auf. _(am Gerät noch nicht geprüft)_
+- **AMS HT:** Eine eigene Steckdose je AMS HT, auf der Seite „Status“ schaltbar. Solange es trocknet, bleibt sie an; das automatische Trocknen schaltet sie bei Bedarf selbst. _(am Gerät noch nicht geprüft)_
 - **Unterstützte Geräte:** Shelly der ersten Generation und ab der zweiten, mit und ohne Passwort. Der Verbrauch in Watt wird angezeigt, wenn der Shelly ihn misst.
 
 ## Anbindung

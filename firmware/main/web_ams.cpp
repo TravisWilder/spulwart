@@ -126,7 +126,7 @@ esp_err_t get_ams(httpd_req_t *req)
             }
         }
         JsonArray ext = doc["external"].to<JsonArray>();
-        for (int i = 0; i < p.external_count; i++) {
+        for (int i = 0; i < p.external_shown(); i++) {
             put_slot(ext.add<JsonObject>(), p.external[i], ams::key(printer, ams::kExternalUnit, i), inv, bl, p.active_slot, -1);
         }
     });

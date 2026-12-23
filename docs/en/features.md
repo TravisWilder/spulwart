@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.35.4. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.37.1. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -110,8 +110,11 @@ Tested with the Bambu Lab H2C.
 - **Bambu spools in the AMS:** The AMS reads their tag; Spulwart assigns them or offers to add them. _(not yet tested on the device)_
 - **Pause, resume, stop:** On the display and in the browser; stop asks for confirmation. Needs write access. _(not yet tested on the device)_
 - **Drying filament:** In the AMS 2 Pro and AMS HT: choose temperature and duration, start, stop, see the time left. The suggestion follows the most sensitive material in the AMS. Needs write access.
+- **Automatic drying:** Watches the humidity of each AMS and suggests what is too damp. Once you approve, Spulwart dries in stages of usually 6 hours, measures after each one and stops as soon as the target is reached. Several AMS units at the same time if there is enough power; during a print only those it does not need. With the last seven days as a chart; off by default. _(not yet tested on the device)_
+- **Drying on a schedule:** Within a fixed time window, for example at night: by itself on chosen days of the week if an AMS is clearly too damp, or after your approval. Switches the printer and the AMS HT on through their plugs and off again afterwards. _(not yet tested on the device)_
 - **Printer messages:** Code, severity and the slot concerned. A QR code or link leads to the manufacturer's explanation.
 - **Several printers:** Up to three. Tapping the name switches between them; an error or a pause brings the printer concerned to the front. _(not yet tested on the device)_
+- **Hiding external spools:** For each printer, in the browser and on the display. _(not yet tested on the device)_
 
 ![Clicking a slot in the browser and assigning a spool.](img/w-slot.png)
 
@@ -127,11 +130,12 @@ The [guide](guide.md#9-track-consumption) explains where the numbers come from.
 
 ## Smart plug
 
-For a Shelly plug that powers the printer.
+For Shelly plugs that power the printer and the AMS HT.
 
 - **Switching on:** With one tap on the display or in the browser. Spulwart then connects to the printer by itself.
 - **Switching off:** Asks for confirmation, and only works when nothing is printing, the nozzle is below 50 °C, no AMS is drying and no firmware is being installed.
 - **Switching off after the print:** Can be chosen for each print. Waits until everything has cooled down. A new print cancels it. _(not yet tested on the device)_
+- **AMS HT:** A plug of its own for each AMS HT, switched on the "Status" page. It stays on while the AMS HT is drying; automatic drying switches it by itself when needed. _(not yet tested on the device)_
 - **Supported devices:** Shelly generation 1, and generation 2 and later, with or without a password. The power in watts is shown if the Shelly measures it.
 
 ## Integration

@@ -11,6 +11,7 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+#include <vector>
 
 #include <ArduinoJson.h>
 
@@ -506,6 +507,14 @@ esp_err_t get_status(httpd_req_t *req)
         internal::put_plug(pr["plug"].to<JsonObject>(), s.index);
         pr["plug"]["control"] = may_control(req);
     }
+    if (const std::vector<int> units = plug::units(s.index); !units.empty()) {   // AMS HT with a plug of their own
+        JsonArray list = pr["ht_plugs"].to<JsonArray>();
+        for (const int unit : units) {
+            JsonObject o = list.add<JsonObject>();
+            internal::put_plug(o, s.index, unit);
+            o["control"] = may_control(req);
+        }
+    }
     if (const int c = plug::view_of(s.printer).nozzle_c; c >= 0) pr["nozzle_c"] = c;
     pr["control"] = !s.printer.can_write ? "no_signing" : (may_control(req) ? "ok" : "locked");
     if (s.printer.cmd_seq > 0) {
@@ -578,8 +587,9 @@ esp_err_t get_status(httpd_req_t *req)
             put_tray(trays.add<JsonObject>(), u.trays[t], ams::key(printer, u.id, u.trays[t].id));
         }
     }
+    internal::put_autodry(pr, printer);
     JsonArray ext = pr["external"].to<JsonArray>();
-    for (int i = 0; i < s.printer.external_count; i++) {
+    for (int i = 0; i < s.printer.external_shown(); i++) {
         put_tray(ext.add<JsonObject>(), s.printer.external[i], ams::key(printer, ams::kExternalUnit, i));
     }
 
@@ -1258,6 +1268,7 @@ esp_err_t start()
     internal::register_printers(server);
     internal::register_light(server);
     internal::register_plug(server);
+    internal::register_drying(server);
     internal::register_scale(server);
     internal::register_ha(server);
     internal::register_cali(server);

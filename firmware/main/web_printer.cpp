@@ -372,7 +372,7 @@ esp_err_t get_usage(httpd_req_t *req)
     JsonArray hist = doc["history"].to<JsonArray>();
     for (const usage::Record &r : usage::history(printer)) {
         JsonObject o = hist.add<JsonObject>();
-        if (r.time != 0) o["time"] = r.time;
+        if (r.time > 0) o["time"] = r.time;
         o["name"] = core::text(r.name);
         o["outcome"] = usage::outcome_name(r.outcome);
         o["source"] = usage::source_name(r.source);

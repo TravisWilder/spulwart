@@ -5,15 +5,12 @@
   import { api, session, refreshSession } from '../lib/api.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
   import { settingsTabs } from '../lib/route.js';
+  import { showCurrent } from '../lib/tabs.js';
   import { browserZone } from '../lib/timezone.js';
   import TimezoneField from './TimezoneField.svelte';
   import ScalePanel from './ScalePanel.svelte';
   import SpoolTypesPanel from './SpoolTypesPanel.svelte';
-  import PlugPanel from './PlugPanel.svelte';
-  import PrintersPanel from './PrintersPanel.svelte';
-  import SlicerPanel from './SlicerPanel.svelte';
-  import ProfilesPanel from './ProfilesPanel.svelte';
-  import BambuTagPanel from './BambuTagPanel.svelte';
+  import PrinterSettings from './PrinterSettings.svelte';
   import ControlAccess from './ControlAccess.svelte';
   import HaPanel from './HaPanel.svelte';
   import LightPanel from './LightPanel.svelte';
@@ -21,7 +18,7 @@
   import Backup from './Backup.svelte';
   import Update from './Update.svelte';
 
-  let { firstSetup, sub = 'general' } = $props();
+  let { firstSetup, sub = 'general', part = '' } = $props();
 
   // Fields per form. secret: write-only, the stored value is never returned.
   const forms = {
@@ -36,7 +33,6 @@
   };
   let f = $state({ ...defaults });
   let orig = $state({ ...defaults });   // last read from the device
-  let pin = $state('');
   // Is a secret already stored?
   let stored = $state({ wifi_pass: false, printer_code: false });
   // Seconds; 0 = never. The display offers 1, 5, 15 min and never.
@@ -61,7 +57,6 @@
       const z = browserZone();
       if (z) { f.timezone = z.posix; f.timezone_name = z.name; }
     }
-    pin = r.data.printer_pin || '';
     stored = { wifi_pass: !!r.data.wifi_pass_set, printer_code: !!r.data.printer_code_set };
   }
 
@@ -72,8 +67,6 @@
 
   // Placeholder of the password fields: shows whether one is already stored.
   const keepHint = (isSet, unset) => (isSet ? `•••••••• ${t('secret_kept')}` : unset);
-  // Fingerprint shortened, in full in the tooltip.
-  const shortPin = (p) => (p.length > 20 ? `${p.slice(0, 8)}…${p.slice(-8)}` : p);
 
   async function save(e, form) {
     e.preventDefault();
@@ -100,20 +93,10 @@
     else if (!r.data.restart) load(names);
   }
 
-  async function trustReset() {
-    if (!confirm(t('confirm_trust'))) return;
-    await api('/api/printer/trust-reset', {});
-    load([]);
-  }
-
   onMount(() => { load(); });
 
-  // Narrow screen: the selected tab should be visible in the scrollable bar.
   let bar = $state();
-  $effect(() => {
-    const a = bar?.querySelector(`[href="#settings/${sub}"]`);
-    if (a) bar.scrollLeft = a.offsetLeft - bar.offsetLeft - (bar.clientWidth - a.offsetWidth) / 2;
-  });
+  $effect(() => { void sub; showCurrent(bar); });
 </script>
 
 {#snippet access()}
@@ -198,7 +181,7 @@
 {#snippet printer()}
   <div class="group">
     <div class="group-head">
-      <h3>{t(firstSetup ? 'printer' : 'printer_conn')}</h3>
+      <h3>{t('printer')}</h3>
       <p class="hint">{t('printer_desc')}</p>
     </div>
     <div class="fields">
@@ -206,17 +189,6 @@
       <div><label for="printer_host">{t('printer_host')}</label><input id="printer_host" maxlength="63" autocomplete="off" bind:value={f.printer_host}></div>
       <div><label for="printer_serial">{t('printer_serial')}</label><input id="printer_serial" maxlength="31" autocomplete="off" bind:value={f.printer_serial}></div>
       <div><label for="printer_code">{t('printer_code')}</label><input id="printer_code" type="password" maxlength="31" autocomplete="new-password" placeholder={keepHint(stored.printer_code, t('secret_unset'))} bind:value={f.printer_code}></div>
-      {#if session.password_set}
-        <div class="pin wide">
-          <span class="k">{t('pin')}</span>
-          {#if pin}
-            <code title={pin}>{shortPin(pin)}</code>
-            <button type="button" class="small sec" onclick={trustReset}>{t('trust_reset')}</button>
-          {:else}
-            <span class="hint">{t('none')}</span>
-          {/if}
-        </div>
-      {/if}
     </div>
   </div>
 {/snippet}
@@ -271,18 +243,7 @@
       </form>
     </section>
   {:else if sub === 'printer'}
-    <section>
-      <h2>{t('set_printer')}</h2>
-      <form onsubmit={(e) => save(e, 'printer')}>
-        {@render printer()}
-        {@render savebar('printer')}
-      </form>
-    </section>
-    <PrintersPanel />
-    <PlugPanel />
-    <SlicerPanel />
-    <ProfilesPanel />
-    <BambuTagPanel />
+    <PrinterSettings {part} />
   {:else if sub === 'scale'}
     <ScalePanel />
     <SpoolTypesPanel />
@@ -305,10 +266,6 @@
   .subtabs a:hover { color: var(--fg); }
   .subtabs a:focus-visible { outline-offset: -2px; }
   .subtabs a.active { color: var(--fg); border-bottom-color: var(--acc); }
-  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 6px; vertical-align: 2px; }
-  .pin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
-  .pin .k { color: var(--dim); }
-  .pin code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 7px; }
   .fields label:not(.check) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .first-hint { margin-bottom: 12px; }
 </style>

@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.35.4; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.37.1; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -29,7 +29,7 @@ Source code, tests and documentation were created with the help of artificial in
 | Compiler | GCC 15.2, optimized for speed (`-O2`) |
 | Touch interface | LVGL 9 |
 | Web interface | Svelte 5, one single file inside the firmware |
-| Image size | about 2.5 MB, 46 percent of the partition is still free |
+| Image size | about 2.6 MB, 45 percent of the partition is still free |
 
 ## The firmware image
 
@@ -53,18 +53,18 @@ The 16 MB of flash are divided like this:
 | `phy_init` | `0x1b000` | 4 KB | Reserved for Wi-Fi calibration data |
 | `ota_0` | `0x20000` | 4.5 MB | Firmware, first slot |
 | `ota_1` | `0x4a0000` | 4.5 MB | Firmware, second slot |
-| `storage` | `0x920000` | 6.9 MB | Inventory (LittleFS) |
+| `storage` | `0x920000` | 6.9 MB | Inventory, humidity history (LittleFS) |
 
 ### What takes up the space
 
 | Part of `spulwart.bin` | Size | Share |
 |---|---|---|
-| Spulwart's own code | 693 KB | 27 % |
+| Spulwart's own code | 750 KB | 29 % |
 | LVGL with fonts and display connection | 419 KB | 17 % |
 | Wi-Fi (precompiled by Espressif) and WPA | 342 KB | 14 % |
 | Encryption and certificates (Mbed TLS) | 208 KB | 8 % |
 | FreeRTOS, drivers and system start | 194 KB | 8 % |
-| Embedded files: web app, license texts, API description, icon | 171 KB | 7 % |
+| Embedded files: web app, license texts, API description, icon | 181 KB | 7 % |
 | Text constants of all parts, merged by the linker | 146 KB | 6 % |
 | File systems, settings store, flash and SD card | 128 KB | 5 % |
 | TCP/IP and mDNS | 125 KB | 5 % |
@@ -176,6 +176,7 @@ Often there are files with the same name in both places: `core/plug.hpp` knows t
 | `printer` | Connection to up to three printers, commands |
 | `ams`, `staging`, `slotset`, `bambu`, `cali` | Assign spools to slots, detect loading and removing, set slots, Bambu spools, K values |
 | `usage`, `printjob`, `ftps` | Consumption: follow the print, find the print file and read it |
+| `autodry` | Automatic drying: record the humidity, dry the damp AMS units once approved or on a schedule, switching smart plugs for it. Runs in the `printer` task |
 | `inventory` | Spools and locations in memory and on flash |
 | `nfc`, `scale` | Reader and scale |
 | `plug`, `light`, `ha` | Smart plug, shelf light, Home Assistant |
@@ -210,7 +211,7 @@ The touch interface, reader and scale run on core 1, Wi-Fi and most network serv
 | `prn_write` | 0 | 4 | 12 KB, PSRAM | Sign and send commands |
 | Web server | 0 | 5 | 10 KB | Web app and API |
 | `ha` | 0 | 3 | 6 KB | Home Assistant, plus its own MQTT task |
-| `plug` | 0 | 2 | 6 KB, PSRAM | Smart plug, only if one is set up |
+| `plug` | 0 | 2 | 6 KB, PSRAM | Smart plugs, only if one is set up |
 | `light` | 0 | 3 | 6 KB, PSRAM | Shelf light, only when used |
 | `backup` | 0 | 2 | 4 KB | SD card, only if one is inserted |
 | `ota`, `updater` | 0 | 4 | 8 KB | Only during an update |
@@ -275,7 +276,7 @@ Only the time and your own update source lead to the internet. There is no telem
 
 ## Web app
 
-- **One file:** Vite packs script and styles into a single HTML file of about 415 KB. Compressed it takes 132 KB in the image, and the device delivers it that way.
+- **One file:** Vite packs script and styles into a single HTML file of about 447 KB. Compressed it takes 142 KB in the image, and the device delivers it that way.
 - **Nothing from outside:** no fonts, scripts or images from other servers.
 - **Current values:** the page asks for them regularly, every 1 to 5 seconds depending on the page, and pauses while it is hidden. There are no WebSockets.
 - **API:** JSON under `/api/`. The part that is open to your own programs is described as OpenAPI 3.1; you can download it from the device at `/api/openapi.json`.

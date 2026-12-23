@@ -6,6 +6,7 @@
   import { clampChoice, leftText } from '../lib/dry.js';
   import { t } from '../lib/i18n.svelte.js';
   import { replyState } from '../lib/jobctl.js';
+  import HumidityChart from './HumidityChart.svelte';
   import { withPrinter } from '../lib/printers.js';
 
   // unit: entry from printer.units (follows the status), undefined = no longer there
@@ -73,6 +74,7 @@
     {:else}
       <p class="hint">{t('dry_no_unit')}</p>
     {/if}
+    {#if unit}<HumidityChart printer={printer.id ?? 0} unit={unit.id} goal={unit.auto?.goal ?? 0} />{/if}
     <p role="status" class="reply">
       {#if error}<span class="msg err">{error}</span>
       {:else if reply === 'waiting'}<span class="hint">{t('ctl_sending')}</span>
@@ -83,7 +85,7 @@
     {#if printer.control === 'locked'}
       <p class="hint">{t('ctl_locked')} <a href="#settings/general">{t('ctl_unlock')}</a></p>
     {:else if printer.control === 'no_signing'}
-      <p class="hint">{t('ctl_no_signing')} <a href="#settings/printer">{t('ctl_setup')}</a></p>
+      <p class="hint">{t('ctl_no_signing')} <a href="#settings/printer/all">{t('ctl_setup')}</a></p>
     {/if}
   </div>
   <div class="dlg-foot">
