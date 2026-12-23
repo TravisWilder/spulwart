@@ -113,6 +113,6 @@
   ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
   .sep { margin: 10px 0 2px; }
   .pick { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; background: transparent; color: var(--fg); }
-  .pick:hover:not(:disabled) { background: #ffffff0d; filter: none; }
+  .pick:hover:not(:disabled) { background: var(--hover); filter: none; }
   .g { font-variant-numeric: tabular-nums; white-space: nowrap; }
 </style>

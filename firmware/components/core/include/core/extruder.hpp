@@ -27,4 +27,9 @@ struct Info {
 // state < 0 or n == 0: tray_now applies (< 0 = unknown).
 uint16_t active(int32_t state, const Info *info, int n, int tray_now);
 
+// The same for one extruder of a printer with several: the slot whose filament is loaded in it.
+// Extruder 0 is the right one, 1 the left one (as in the K profiles, see core/cali.hpp).
+inline constexpr uint8_t kRight = 0, kLeft = 1;
+uint16_t loaded(const Info *info, int n, uint8_t extruder);
+
 }  // namespace core::extruder

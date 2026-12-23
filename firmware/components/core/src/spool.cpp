@@ -310,6 +310,7 @@ void to_json(const Spool &s, JsonObject o)
         for (int i = 0; i < s.color_count && i < kMaxColors; i++) alpha.add(s.alpha[i]);
     }
     if (s.td_e2 > 0) o["td"] = s.td_e2 / 100.0;
+    if (s.price_ct > 0) o["price"] = s.price_ct / 100.0;
     o["nozzle_min_c"] = s.nozzle_min_c;
     o["nozzle_max_c"] = s.nozzle_max_c;
     o["label_g"] = s.label_g;
@@ -414,6 +415,13 @@ ParseError from_json(JsonObjectConst in, Spool &s, bool with_meta)
             if (!a.is<uint8_t>()) return {"alpha", "invalid"};
             t.alpha[i++] = a.as<uint8_t>();
         }
+    }
+    JsonVariantConst price = in["price"];
+    if (!price.isNull()) {
+        if (!price.is<double>()) return {"price", "invalid"};
+        const double v = price.as<double>();
+        if (!(v >= 0 && v <= kMaxPriceCt / 100.0)) return {"price", "range"};
+        t.price_ct = static_cast<int32_t>(v * 100 + 0.5);
     }
     JsonVariantConst td = in["td"];
     if (!td.isNull()) {

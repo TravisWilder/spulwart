@@ -46,6 +46,9 @@
 #include "core/spool.hpp"
 #include "core/weigh.hpp"
 #include "core/health.hpp"
+#include "core/improv.hpp"
+#include "core/pbkdf2.hpp"
+#include "core/enough.hpp"
 
 using namespace core;
 
@@ -2119,6 +2122,12 @@ static void test_extruder()
     ex[0].snow = 0x8000;
     CHECK(active(2, ex, 2, -1) == 0x8000);           // AMS HT 1
     CHECK(active(0x22, ex, 2, -1) == kNone);         // extruder 2 not reported
+    // Both nozzles at once: what is loaded in each, whichever is active.
+    const extruder::Info both[] = {{0, 0x0102, 0x2}, {1, 0x8000, 0x2}};
+    CHECK(extruder::loaded(both, 2, extruder::kRight) == 0x0102 && extruder::loaded(both, 2, extruder::kLeft) == 0x8000);
+    const extruder::Info half[] = {{0, 0x0102, 0x0}, {1, 0xFFFF, 0x2}};
+    CHECK(extruder::loaded(half, 2, extruder::kRight) == extruder::kNone && extruder::loaded(half, 2, extruder::kLeft) == extruder::kNone);
+    CHECK(extruder::loaded(both, 1, extruder::kLeft) == extruder::kNone);
 }
 
 static void test_ha()
@@ -4359,6 +4368,274 @@ void test_refill()
 }
 
 
+static void test_tag_differences()
+{
+    using namespace core::ndef;
+    core::Spool s;
+    strcpy(s.material, "PETG");
+    strcpy(s.subtype, "HF");
+    strcpy(s.brand, "Beispiel");
+    s.colors[0] = 0x203070;
+    s.color_count = 1;
+    s.nozzle_min_c = 230;
+    s.nozzle_max_c = 250;
+    s.label_g = 1000;
+    TagData d;
+    CHECK(differences(d, s) == 0);   // an empty tag says nothing
+    fill(d, s);
+    CHECK(differences(d, s) == 0);
+    strcpy(d.material, "petg");
+    d.colors[0] |= 0xFF000000;       // opacity is not a colour
+    CHECK(differences(d, s) == 0);
+    strcpy(d.material, "PLA");
+    strcpy(d.brand, "Andere");
+    CHECK(differences(d, s) == (kDiffMaterial | kDiffBrand));
+    strcpy(d.subtype, "Matt");
+    d.colors[0] = 0x203071;
+    d.nozzle_max_c = 260;
+    d.weight_g = 750;
+    CHECK(differences(d, s) == (kDiffMaterial | kDiffType | kDiffBrand | kDiffColor | kDiffTemp | kDiffWeight));
+}
+
+void test_pick_new_spool()
+{
+    Inventory inv;
+    const auto add = [&](const char *mat, const char *brand, uint32_t rgb, auto more) {
+        Spool s = make_spool(mat, brand);
+        s.colors[0] = rgb;
+        s.color_count = 1;
+        more(s);
+        CHECK(inv.add(s, 1000 + static_cast<int64_t>(inv.size())) == Result::Ok);
+        return s.id;
+    };
+    const auto weighed = [](int32_t gross) { return [gross](Spool &s) { s.gross_g = gross; s.empty_g = 200; s.label_g = 1000; }; };
+    const uint32_t a = add("PLA", "X", 0x111111, weighed(900));
+    const uint32_t b = add("PLA", "X", 0x222222, [](Spool &s) { s.gross_g = 640; s.empty_g = 200; s.used_dg = 1000; });   // 540 g now
+    const uint32_t c = add("PLA", "X", 0x333333, [](Spool &s) { s.empty_g = 190; s.label_g = 1000; });                    // new: 1190 g
+    const uint32_t d = add("PLA", "X", 0x444444, [](Spool &) {});                                                         // weight unknown
+    const uint32_t e = add("PETG", "X", 0x555555, weighed(550));
+    const auto ids = [](const pick::List &l) {
+        std::vector<uint32_t> r;
+        for (const pick::Entry &x : l) r.push_back(x.id);
+        return r;
+    };
+    // The spool on the scale: the closest weight first, unknown ones after them, other material last.
+    CHECK((ids(pick::for_tag(inv, "PLA", 548)) == std::vector<uint32_t>{b, a, c, d, e}));
+    CHECK((ids(pick::for_tag(inv, "PLA", 1150)) == std::vector<uint32_t>{c, a, b, d, e}));
+    CHECK((ids(pick::for_tag(inv, "", 548)) == std::vector<uint32_t>{e, b, a, c, d}));
+    CHECK((ids(pick::for_tag(inv, "PLA")) == std::vector<uint32_t>{a, b, c, d, e}));   // empty scale: by number
+
+    // Templates: every filament once, used-up ones first, the most recent of them at the top.
+    const auto change = [&](uint32_t id, auto fn) { Spool s = *inv.find(id); fn(s); CHECK(inv.put_raw(s) == Result::Ok); };
+    const uint32_t a2 = add("PLA", "x", 0x111111, weighed(1200));   // same filament as a, newer
+    change(b, [](Spool &s) { s.archived = true; s.updated = 5000; });
+    change(e, [](Spool &s) { s.archived = true; s.updated = 6000; s.used_at = 5500; });
+    change(d, [](Spool &s) { s.used_at = 9000; });
+    CHECK((ids(pick::templates(inv, "")) == std::vector<uint32_t>{e, b, d, a2, c}));
+    pick::List l = pick::templates(inv, "PLA");
+    CHECK((ids(l) == std::vector<uint32_t>{b, d, a2, c, e}) && l.front().material_ok && !l.back().material_ok);
+    change(a2, [](Spool &s) { s.used_dg = 100000; s.updated = 7000; });   // used up without being archived
+    CHECK(ids(pick::templates(inv, "PLA")).front() == a2);
+    CHECK(pick::templates(Inventory(), "PLA").empty());
+}
+
+static void test_price()
+{
+    Spool s;
+    CHECK(!parse(R"({"material":"PLA","price":24.99})", s) && s.price_ct == 2499);
+    JsonDocument doc;
+    to_json(s, doc.to<JsonObject>());
+    CHECK(doc["price"] == 24.99);
+    CHECK(duplicate_of(s).price_ct == 2499);
+    CHECK(!parse(R"({"note":"x"})", s) && s.price_ct == 2499);      // missing: stays
+    CHECK(!parse(R"({"price":0.29})", s) && s.price_ct == 29);
+    CHECK(!parse(R"({"price":20})", s) && s.price_ct == 2000);
+    s.label_g = 750;
+    CHECK(s.cost_of(75) == 2 && s.cost_of(0) == 0);
+    s.label_g = 0;
+    CHECK(s.cost_of(75) == 0);
+    CHECK(parse(R"({"price":-1})", s) && parse(R"({"price":"20"})", s) && parse(R"({"price":1e9})", s) && s.price_ct == 2000);
+    CHECK(!parse(R"({"price":0})", s) && s.price_ct == 0);
+    doc.clear();
+    to_json(s, doc.to<JsonObject>());
+    CHECK(doc["price"].isNull());
+}
+
+static void test_enough()
+{
+    using namespace enough;
+    const auto stock = [](uint16_t slot, const char *mat, uint32_t rgb, uint32_t spool, int32_t left) {
+        Stock s;
+        s.content.slot = slot;
+        s.content.rgb = rgb;
+        strcpy(s.content.material, mat);
+        s.spool = spool;
+        s.left_g = left;
+        return s;
+    };
+    Stock st[] = {stock(0, "PLA", 0xFF0000, 1, 100), stock(1, "PLA", 0xFF0000, 2, 60), stock(2, "PETG", 0x00FF00, 3, 500),
+                  stock(3, "PLA", 0x0000FF, 4, kUnknown), stock(256, "PLA", 0xFF0000, 5, 30)};
+    Short out[kMax];
+    Demand one[] = {{1, 0, 1, 100.0f, 0}};
+    CHECK(check(one, 1, st, 5, out) == 0);                       // exactly enough
+    one[0].grams = 100.4f;                                       // rounded up
+    CHECK(check(one, 1, st, 5, out) == 1 && out[0].spool == 1 && out[0].slot == 0 && out[0].missing_g == 1);
+    CHECK(out[0].reserve_g == 90 && out[0].refill_helps());      // spools 2 and 5: same material and color
+    one[0].grams = 250;
+    CHECK(check(one, 1, st, 5, out) == 1 && out[0].missing_g == 150 && !out[0].refill_helps());
+    one[0].used = 80;                                            // progress does not change what is missing
+    CHECK(check(one, 1, st, 5, out) == 1 && out[0].missing_g == 150);
+    one[0].grams = -1;
+    CHECK(check(one, 1, st, 5, out) == 0);                       // unknown demand
+    one[0] = {1, 0, 0, 500, 0};
+    CHECK(check(one, 1, st, 5, out) == 0);                       // no spool assigned
+    one[0] = {1, 3, 4, 500, 0};
+    CHECK(check(one, 1, st, 5, out) == 0);                       // weight unknown
+    CHECK(check(nullptr, 0, st, 5, out) == 0);
+
+    // Two filaments of the job from the same spool count together, and are reported once.
+    const Demand both[] = {{1, 0, 1, 70, 0}, {2, 0, 1, 50, 0}, {3, 2, 3, 100, 0}};
+    CHECK(check(both, 3, st, 5, out) == 1 && out[0].missing_g == 20);
+    // A spool the job uses itself is no reserve.
+    const Demand two[] = {{1, 0, 1, 150, 0}, {2, 1, 2, 10, 0}};
+    CHECK(check(two, 2, st, 5, out) == 1 && out[0].missing_g == 50 && out[0].reserve_g == 30 && !out[0].refill_helps());
+
+    // After a refill the new spool needs only what is left of the filament.
+    const Demand refilled[] = {{1, 0, 1, 170, 100}, {1, 1, 2, 170, 5}};
+    CHECK(check(refilled, 2, st, 5, out) == 1 && out[0].spool == 2 && out[0].missing_g == 10 && out[0].reserve_g == 30);
+    const Demand fine[] = {{1, 0, 1, 150, 100}, {1, 1, 2, 150, 5}};
+    CHECK(check(fine, 2, st, 5, out) == 0);
+
+    // The worse case first.
+    const Demand many[] = {{1, 1, 2, 80, 0}, {2, 2, 3, 700, 0}};
+    CHECK(check(many, 2, st, 5, out) == 2 && out[0].spool == 3 && out[1].spool == 2 && out[1].refill_helps());
+}
+
+// SHA-256 block function (FIPS 180-4) in place of the hardware of the device.
+struct SoftSha {
+    static uint32_t rot(uint32_t x, int n) { return x >> n | x << (32 - n); }
+    void block(const core::pbkdf2::State *from, const core::pbkdf2::Block &data, core::pbkdf2::State &to)
+    {
+        static const std::vector<uint32_t> k = [] {   // fractions of the cube roots of the first 64 primes
+            std::vector<uint32_t> r;
+            for (int p = 2; r.size() < 64; p++) {
+                bool prime = true;
+                for (int d = 2; d * d <= p; d++) prime = prime && p % d != 0;
+                if (prime) r.push_back(static_cast<uint32_t>(static_cast<uint64_t>(cbrtl(p) * 4294967296.0L)));
+            }
+            return r;
+        }();
+        uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+        const auto get = [](const uint8_t *p) { return static_cast<uint32_t>(p[0]) << 24 | p[1] << 16 | p[2] << 8 | p[3]; };
+        if (from) for (int i = 0; i < 8; i++) h[i] = get(from->b + 4 * i);
+        uint32_t w[64], v[8];
+        for (int i = 0; i < 16; i++) w[i] = get(data.b + 4 * i);
+        for (int i = 16; i < 64; i++)
+            w[i] = w[i - 16] + w[i - 7] + (rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ w[i - 15] >> 3) + (rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ w[i - 2] >> 10);
+        std::copy(h, h + 8, v);
+        for (int i = 0; i < 64; i++) {
+            const uint32_t a = v[7] + (rot(v[4], 6) ^ rot(v[4], 11) ^ rot(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + k[i] + w[i];
+            const uint32_t b = (rot(v[0], 2) ^ rot(v[0], 13) ^ rot(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
+            for (int j = 7; j > 0; j--) v[j] = v[j - 1];
+            v[4] += a;
+            v[0] = a + b;
+        }
+        for (int i = 0; i < 8; i++) for (int j = 0; j < 4; j++) to.b[4 * i + j] = static_cast<uint8_t>((h[i] + v[i]) >> (24 - 8 * j));
+        blocks++;
+    }
+    int blocks = 0;
+};
+
+static void test_pbkdf2()
+{
+    const auto derive = [](SoftSha &sha, const std::string &pw, const std::string &salt, uint32_t rounds, int *waits = nullptr) {
+        uint8_t out[32];
+        core::pbkdf2::derive(sha, reinterpret_cast<const uint8_t *>(pw.data()), pw.size(), reinterpret_cast<const uint8_t *>(salt.data()),
+                             salt.size(), rounds, out, [&] { if (waits) ++*waits; });
+        std::string hex;
+        for (const uint8_t b : out) { char t[3]; snprintf(t, sizeof(t), "%02x", b); hex += t; }
+        return hex;
+    };
+    SoftSha sha;
+    // RFC 7914, section 11
+    CHECK(derive(sha, "passwd", "salt", 1) == "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc");
+    // Lengths at the edges of a block; expected values from Python (hashlib.pbkdf2_hmac)
+    const struct { size_t pw, salt; uint32_t rounds; const char *want; } rows[] = {
+        {6, 4, 1, "85481a78e92d8cde699f39f742ef44c0fd7015b51401381453f20742a96f2724"},
+        {8, 16, 1000, "1b4eb876f63b5221a6f51d3247d72e1b6ef7cb80bf87e95efa89686151c15eae"},
+        {63, 51, 2, "7d70abc91937de3f7f8876881917feb272f41d1b630d7ab39d554fbd4cfeccef"},
+        {64, 52, 3, "5849f28e39722d93843894429044d51920049efa6b8561fcf42a817be2d7fef8"},
+        {65, 59, 2, "e63fff631baac838445d1e71c36bf5899a400ee41e5bd81f17f577346ee699bf"},
+        {128, 60, 5, "dda534259b0c57f232079097aaa67f27f3ac9310b1ffc75b6f86f37ce2ff900f"},
+        {20, 64, 2, "2c3e21eb978060c749c53876cb990c9e0763e1d159301690993000485cb73576"},
+        {9, 124, 4, "b088e51ea092dcc76071855e7c335b2a2750e25a1ca975e2a86daaed074e1ccd"},
+    };
+    for (const auto &r : rows) {
+        std::string pw, salt;
+        for (size_t i = 0; i < r.pw; i++) pw += static_cast<char>((i * 7 + 33) % 94 + 33);
+        for (size_t i = 0; i < r.salt; i++) salt += static_cast<char>((i * 31 + 5) % 256);
+        CHECK(derive(sha, pw, salt, r.rounds) == r.want);
+    }
+    // Two blocks per round, and a chance for a break in every one.
+    sha.blocks = 0;
+    int waits = 0;
+    derive(sha, "abc", "12345678", 1001, &waits);
+    CHECK(sha.blocks == 2 + 2 + 2 * 1000 && waits == 1000);
+}
+
+static void test_improv()
+{
+    using namespace improv;
+    const auto packet = [](uint8_t type, const std::string &data) {
+        std::string p = std::string("IMPROV\x01", 7) + static_cast<char>(type) + static_cast<char>(data.size()) + data;
+        uint8_t sum = 0;
+        for (const char c : p) sum = static_cast<uint8_t>(sum + static_cast<uint8_t>(c));
+        return p + static_cast<char>(sum);
+    };
+    const auto send = [](Reader &r, const std::string &bytes, Request &out) {
+        int n = 0;
+        for (const char c : bytes) n += r.feed(static_cast<uint8_t>(c), out);
+        return n;
+    };
+    // The example of the description: network MyWirelessAP, password mysecurepassword.
+    const std::string wifi = std::string("\x01\x1e\x0c", 3) + "MyWirelessAP" + "\x10" + "mysecurepassword";
+    Reader r;
+    Request q;
+    CHECK(send(r, packet(3, wifi), q) == 1 && q.valid && q.command == 1 && q.ssid == "MyWirelessAP" && q.password == "mysecurepassword");
+    // Between other text, a broken beginning before it, and the line break the page appends.
+    CHECK(send(r, "log line\nIMPIMPROX" + packet(3, std::string("\x02\x00", 2)) + "\nmore\n", q) == 1 && q.valid && q.command == 2 && q.ssid.empty());
+    CHECK(send(r, packet(3, std::string("\x01\x07\x05", 3) + "Offen" + std::string("\0", 1)), q) == 1 && q.valid && q.ssid == "Offen" && q.password.empty());
+    // Wrong checksum, wrong lengths, names that are too long: reported as invalid, nothing is taken over.
+    std::string bad = packet(3, wifi);
+    bad.back() ^= 1;
+    CHECK(send(r, bad, q) == 1 && !q.valid && q.ssid.empty());
+    std::string longer = wifi;
+    longer[2] = 0x20;
+    CHECK(send(r, packet(3, longer), q) == 1 && !q.valid && q.ssid.empty());
+    CHECK(send(r, packet(3, std::string("\x01\x00", 2)), q) == 1 && !q.valid);
+    CHECK(send(r, packet(3, std::string("\x02\x05", 2)), q) == 1 && !q.valid);
+    CHECK(send(r, packet(3, "\x02"), q) == 1 && !q.valid);
+    CHECK(send(r, packet(3, std::string("\x01\x23\x21", 3) + std::string(33, 'a') + std::string("\0", 1)), q) == 1 && !q.valid);
+    // Packets of other types and versions are not for the device.
+    CHECK(send(r, packet(1, "\x02"), q) == 0);
+    std::string v2 = packet(3, std::string("\x02\x00", 2));
+    v2[6] = 2;
+    CHECK(send(r, v2, q) == 0);
+    CHECK(send(r, packet(3, std::string(255, 'x')), q) == 1 && !q.valid);   // the largest one fits
+    CHECK(send(r, packet(3, std::string("\x04\x00", 2)), q) == 1 && q.valid && q.command == 4);
+
+    // Answers: line break, packet with the checksum, line break.
+    CHECK(state_packet(State::Connected) == "\n" + packet(1, "\x04") + "\n");
+    CHECK(error_packet(Error::CannotConnect) == "\n" + packet(2, "\x03") + "\n");
+    CHECK(result_packet(4, {"Netz", "-61", "YES"}) == "\n" + packet(4, std::string("\x04\x0d\x04", 3) + "Netz" + "\x03" + "-61" + "\x03" + "YES") + "\n");
+    CHECK(result_packet(4, {}) == "\n" + packet(4, std::string("\x04\x00", 2)) + "\n");
+    const std::string big = result_packet(3, {std::string(300, 'a'), "b"});
+    CHECK(big.size() == 1 + 9 + 255 + 1 + 1 && static_cast<uint8_t>(big[1 + 8]) == 255);
+    std::string umlaut(251, 'a');
+    umlaut += "\u00e4";                                                // would be cut in the middle
+    CHECK(static_cast<uint8_t>(result_packet(3, {umlaut})[1 + 9 + 2]) == 251);
+}
+
 int main()
 {
     test_refill();
@@ -4399,6 +4676,12 @@ int main()
     test_ha();
     test_gcode_layers();
     test_pick();
+    test_tag_differences();
+    test_pick_new_spool();
+    test_price();
+    test_enough();
+    test_improv();
+    test_pbkdf2();
     test_search_retry();
     test_file_scan();
     test_filament();

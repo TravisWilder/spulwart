@@ -7,12 +7,13 @@
   import Swatches from './Swatches.svelte';
   import { sameName, freePlaces, ranges } from '../lib/storage.js';
   import ColorList from './ColorList.svelte';
-  import { allTags, couldBeEmpty, fullSpoolEmpty, maxEmpty, suggestEmpty, MAX_TAGS } from '../lib/spools.js';
+  import { allTags, couldBeEmpty, fullSpoolEmpty, maxEmpty, parsePrice, suggestEmpty, MAX_TAGS } from '../lib/spools.js';
   import { dayOf, dryState, dryText, unixOf } from '../lib/care.js';
   import { views } from '../lib/views.svelte.js';
   import { isPaletteName, parseHex } from '../lib/colors.js';
   import { typesFromSpools, withType } from '../lib/spooltypes.js';
   import { loadTypes, saveTypes, spoolTypes } from '../lib/spooltypes.svelte.js';
+  import LabelDialog from './LabelDialog.svelte';
 
   let { spool, materials, brands, spools = [], slot = null, slotName = '', onsaved, onclose } = $props();
 
@@ -32,6 +33,7 @@
     colors: s0.colors?.length ? [...s0.colors] : ['#808080'],
     alpha: (s0.colors?.length ? s0.colors : ['']).map((_, i) => s0.alpha?.[i] ?? 255),
     td: s0.td > 0 ? String(s0.td) : '',
+    price: s0.price > 0 ? s0.price.toFixed(2).replace('.', ui.lang === 'de' ? ',' : '.') : '',
     tags: [...(s0.tags ?? [])],
     count: String(s0.count ?? 1),
     archived: !!s0.archived,
@@ -220,6 +222,7 @@
   // Rarely used fields are collapsed; the ones that are set are shown in the row.
   const MORE = ['td', 'nozzle_min_c', 'nozzle_max_c', 'slicer_profile'];
   let more = $state(false);
+  let label = $state(false);   // label dialog
   const moreSet = $derived([
     f.nozzle_min_c || f.nozzle_max_c ? `${f.nozzle_min_c || '…'}–${f.nozzle_max_c || '…'} °C` : '',
     f.td ? `TD ${f.td} mm` : '',
@@ -237,6 +240,7 @@
     body.colors = f.colors;
     body.alpha = clear ? f.alpha.map(Number) : [];
     body.td = Number(String(f.td ?? '').replace(',', '.')) || 0;
+    body.price = parsePrice(f.price) ?? 0;
     body.tags = f.tags;
     body.count = stock ? parseInt(f.count) : 1;
     body.k = k;
@@ -286,7 +290,7 @@
         {#if title}<div class="hint">{title}</div>{/if}
       </div>
       <div class="left" title={rest.how}>
-        <b>{#if stock}{parseInt(f.count)} × {/if}{rest.grams === null ? '–' : `${rest.grams} g`}</b>
+        <b>{stock ? `${parseInt(f.count)} × ` : ''}{rest.grams === null ? '–' : `${rest.grams} g`}</b>
         <span class="hint">{t('remaining')}{percent === null ? '' : ` · ${Math.round(percent)} %`}</span>
         {#if percent !== null}<span class="meter"><span style="width:{percent}%"></span></span>{/if}
       </div>
@@ -349,6 +353,7 @@
             {#if ownTypes.length}<optgroup label={t('types_own')}>{#each typeRows.filter((x) => !x.saved) as x (x.key)}<option value={x.key}>{x.text}</option>{/each}</optgroup>{/if}
           </select>
         </div>
+        <div><label for="price" title={t('price_full')}>{t('price')}</label><span class="suffix" data-unit={views.currency}><input id="price" inputmode="decimal" maxlength="9" pattern="\d+([.,]\d\d?)?" title={t('price_full')} placeholder={t('unknown')} bind:value={f.price}></span></div>
         {#if !single}<div><label for="count">{t('spool_count')}</label><input id="count" type="number" min="1" max="999" bind:value={f.count}></div>{/if}
         <div class="full hint">{rest.how}{#if rest.grams !== null}{' = '}<b class="result">{t(stock ? 'calc_rest_each' : 'calc_rest', { g: rest.grams })}</b>{/if}</div>
         {#if stock}<div class="full hint">{t('stock_hint')}</div>{/if}
@@ -484,10 +489,12 @@
       <button type="button" class="sec" onclick={() => dlg.close()}>{t('cancel')}</button>
       {#if fieldError.text}<span class="msg err">{fieldError.text}</span>{/if}
       {#if error}<span class="msg err">{error}</span>{/if}
+      {#if !isNew}<button type="button" class="sec" onclick={() => (label = true)}>{t('label_one')}</button>{/if}
       <label class="check done"><input type="checkbox" bind:checked={f.archived}> {t('archived')}</label>
     </div>
   </form>
 </dialog>
+{#if label}<LabelDialog spools={[s0]} onclose={() => (label = false)} />{/if}
 
 <style>
   .usage-info { display: grid; gap: 6px; margin-top: 10px; }

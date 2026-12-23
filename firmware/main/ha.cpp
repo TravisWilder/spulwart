@@ -30,6 +30,7 @@
 #include "net.hpp"
 #include "settings.hpp"
 #include "state.hpp"
+#include "psram.hpp"
 
 namespace ha {
 namespace {
@@ -391,7 +392,7 @@ void remove_printer(esp_mqtt_client_handle_t client, const Config &c, int printe
 {
     if (g_configured_printer[printer].empty()) return;
     const core::ha::Device d = device_of(c);
-    static core::ha::PrinterEntity e;
+    static core::ha::PrinterEntity &e = keep<core::ha::PrinterEntity>();
     for (size_t i = 0; i < core::ha::printer_entity_count(); i++) {
         core::ha::printer_entity(i, printer, "", e);
         publish(client, core::ha::config_topic(c.prefix.c_str(), d, e.entity), "", true, 1);
@@ -404,7 +405,7 @@ void remove_printer(esp_mqtt_client_handle_t client, const Config &c, int printe
 // Further printers are added, renamed or removed.
 void sync_printer_configs(esp_mqtt_client_handle_t client, const Config &c)
 {
-    static core::ha::PrinterEntity e;
+    static core::ha::PrinterEntity &e = keep<core::ha::PrinterEntity>();
     for (int p = 1; p < state::kMaxPrinters; p++) {
         if (!state::configured(p)) {
             remove_printer(client, c, p);

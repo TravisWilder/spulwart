@@ -112,8 +112,9 @@ Spulwart understands the printer thanks to projects that describe its protocol p
 - **[ha-bambulab](https://github.com/greghesp/ha-bambulab)** and **[bambino](https://github.com/vena/bambino):** details of the H2 printers, the AMS and drying
 - **[RFID-Tag-Guide](https://github.com/Bambu-Research-Group/RFID-Tag-Guide):** layout of the tags on Bambu spools
 - **[OpenPrintTag](https://github.com/OpenPrintTag/openprinttag-specification):** the open tag format by Prusa Research
+- **[Improv Wi-Fi](https://www.improv-wifi.com/serial/):** the open protocol with which the install page enters Wi-Fi over USB
 
-Ideas for weighing and for drying per spool come from **[SpoolmanScale](https://github.com/Niko11111/SpoolmanScale)**: asking when a weight does not fit, undo, the bag weight and the traffic light for drying. Only the ideas, no code or texts.
+Ideas for weighing and for drying per spool come from **[SpoolmanScale](https://github.com/Niko11111/SpoolmanScale)**: asking when a weight does not fit, undo, the bag weight, the traffic light for drying, the second tag, viewing a tag and labels. Only the ideas, no code or texts.
 
 ## Made with the help of AI
 

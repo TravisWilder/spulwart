@@ -61,7 +61,7 @@ Rot an E+, schwarz an E−, weiß an A−, grün an A+. Zeigt die Waage beim Auf
 
 Das erste Mal geht es über USB, danach über WLAN in der Web-App. Es gibt zwei Wege:
 
-- **Im Browser:** Schließe das Gerät per USB an, öffne die [Installationsseite](https://traviswilder.github.io/spulwart/) und wähle **Erste Installation**. Damit wird das ganze Gerät gelöscht. Du brauchst dafür nur Chrome, Edge oder Firefox am Rechner. _(am Gerät noch nicht geprüft)_ Danach geht es mit [Schritt 3](#3-ins-wlan-bringen) weiter.
+- **Im Browser:** Schließe das Gerät per USB an, öffne die [Installationsseite](https://traviswilder.github.io/spulwart/) und wähle **Erste Installation**. Damit wird das ganze Gerät gelöscht. Du brauchst dafür nur Chrome, Edge oder Firefox am Rechner. Danach trägst du dort auch gleich dein WLAN ein, siehe [Schritt 3](#3-ins-wlan-bringen). _(am Gerät noch nicht geprüft)_
 - **Auf der Kommandozeile:** wie unten beschrieben. Nur so kannst du vorher die alte Firmware sichern. Du brauchst einen Rechner mit Linux oder macOS, Python 3 und dieses Repo (**Code → Download ZIP** oder `git clone`). Alle Befehle gibst du in seinem Hauptordner ein.
 
 ### Firmware holen
@@ -115,6 +115,24 @@ Einen anderen Anschluss gibst du mit `--port` an. Das Werkzeug prüft jeden gesc
 
 ## 3 Ins WLAN bringen
 
+Es gibt zwei Wege. Nach der Installation im Browser ist der erste der kürzere.
+
+### Über USB, auf der Installationsseite
+
+_(am Gerät noch nicht geprüft)_
+
+1. Ist die Installation fertig, klicke auf **Next**. Die Seite zeigt nach einigen Sekunden die Netze in der Nähe.
+2. Wähle deines aus, gib das Passwort ein und klicke auf **Connect**. Die Seite schickt beides nur über das USB-Kabel an das Gerät.
+3. Klicke auf **Visit Device**. Spulwart öffnet sich im Browser, und du legst als Erstes ein Passwort für die Weboberfläche fest.
+
+Hast du den Schritt übersprungen, klicke auf der Installationsseite noch einmal auf **Installieren** und wähle **Connect to Wi-Fi** statt einer neuen Installation. Das geht, solange noch kein WLAN eingetragen ist.
+
+Bis das Passwort festgelegt ist, zeigt das Display einen QR-Code und einen Code aus acht Zeichen. Nur damit lässt sich die Einrichtung öffnen, falls du **Visit Device** nicht nutzt. So kann niemand sonst in deinem Netz das Gerät übernehmen.
+
+![Display nach dem Verbinden über USB: QR-Code, Adresse und Code für die Einrichtung.](img/d-finish.png)
+
+### Mit dem Telefon
+
 1. Scanne den QR-Code auf dem Display mit dem Telefon. Es verbindet sich mit dem WLAN, das Spulwart zum Einrichten aufspannt. Name und Passwort stehen auch daneben.
 2. Öffne im Browser `http://192.168.4.1`.
 3. Lege zuerst ein Passwort für die Weboberfläche fest (8 bis 64 Zeichen).
@@ -129,7 +147,7 @@ Sprache, Helligkeit und die Zeit, nach der das Display ausgeht, stellst du am Ge
 
 Ist das Display dunkel, schaltet der erste Tipp es nur ein und löst nichts aus.
 
-![Einstellungen am Display: Sprache, Display aus, Helligkeit, Web-Zugang, Gerät.](img/d-settings.png)
+![Einstellungen am Display: Sprache, Display, Waage und Leser, Netzwerk, Firmware, Web-Zugang.](img/d-settings.png)
 
 ## 4 Drucker verbinden
 
@@ -226,6 +244,14 @@ Nimmst du die Spule einfach ab, wird nichts gespeichert. Ab wie viel Gramm Spulw
 ![Rückfrage am Display: Die Spule ist schwerer als erwartet und wurde nicht gespeichert.](img/d-heavy.png)
 
 Hast du dich erst nach dem Speichern geirrt, tippe auf **Rückgängig**; auf der Karte einer Spule findest du es hinter **Ändern** neben dem Gewicht. Das geht bis zum nächsten Wiegen, auch im Browser.
+
+### Etiketten drucken
+
+_(am Gerät noch nicht geprüft)_
+
+Öffne eine Spule im Browser und klicke auf **Etikett**, oder im Inventar auf **Etiketten** für alle Spulen der gezeigten Liste. Wähle Papier, Größe und was darauf stehen soll; die Vorschau zeigt das Ergebnis. Stelle im Druckfenster dieselbe Papiergröße ein, dazu keine Ränder und 100 Prozent. Ist ein A4-Bogen schon angebrochen, trägst du ein, wie viele Etiketten fehlen.
+
+Der QR-Code enthält die Adresse der Spule in deinem Netz. Änderst du den Namen des Geräts, stimmen alte Etiketten nicht mehr.
 
 ### Spule ist leer
 
@@ -342,9 +368,9 @@ Beides steht unter **Einstellungen → Zugang**. Ein Zugriffsschlüssel wird nur
 
 Steckt eine microSD-Karte (FAT32) im Gerät, liegen Einstellungen und Inventar von selbst darauf. Die Einstellungen sind verschlüsselt und passen nur zu diesem Gerät. Für ein anderes Gerät oder zur Sicherheit exportierst du beides unter **Einstellungen → Sicherung**; die Datei mit den Einstellungen schützt du dabei mit einem eigenen Passwort.
 
-Neue Firmware lädst du unter **Einstellungen → Update** hoch: die Datei `spulwart-<version>.bin` von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder, wenn du selbst gebaut hast, `firmware/build/spulwart.bin`. Nach etwa einer halben Minute läuft die neue Version. Startet sie nicht richtig, kehrt das Gerät zur alten zurück. Ein laufender Druck wird davon nicht gestört.
+Neue Firmware lädst du unter **Einstellungen → Update** hoch: die Datei `spulwart-<version>.bin` von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder, wenn du selbst gebaut hast, `firmware/build/spulwart.bin`. Nach etwa einer halben Minute läuft die neue Version. Startet sie nicht richtig, kehrt das Gerät zur alten zurück. Ein laufender Druck wird davon nicht gestört. Beide Versionen stehen im Browser auf der Seite **Status** unter **Firmware auf dem Gerät**.
 
-Spulwart kann das Update auch selbst holen. Einmal am Tag fragt es bei den Releases des Projekts auf GitHub nach, ob es eine neuere Version gibt, und meldet sie im Browser und auf dem Display. **Installieren** unter **Einstellungen → Update** lädt sie dann, prüft ihre Signatur und startet neu; von selbst wird nichts installiert, und nicht während eines Drucks. Dazu nimmt das Gerät Kontakt zu GitHub auf, das dabei wie bei jedem Download seine Internetadresse sieht. Die tägliche Suche kannst du dort abschalten oder eine eigene Quelle mit eigenem Schlüssel eintragen. _(am Gerät noch nicht geprüft)_
+Spulwart kann das Update auch selbst holen. Einmal am Tag fragt es bei den Releases des Projekts auf GitHub nach, ob es eine neuere Version gibt, und meldet sie im Browser und auf dem Display. **Installieren** unter **Einstellungen → Update** lädt sie dann, prüft ihre Signatur und startet neu; von selbst wird nichts installiert, und nicht während eines Drucks. Dazu nimmt das Gerät Kontakt zu GitHub auf, das dabei wie bei jedem Download seine Internetadresse sieht. Die tägliche Suche kannst du dort abschalten oder eine eigene Quelle mit eigenem Schlüssel eintragen.
 
 Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähle auf der [Installationsseite](https://traviswilder.github.io/spulwart/) **Update**. Einstellungen und Inventar bleiben. _(am Gerät noch nicht geprüft)_
 
@@ -357,6 +383,7 @@ Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähl
 | NFC-Leser „nicht gefunden“ | Kabel und Stromversorgung prüfen, dann die Schalter am Modul (SPI). Spulwart versucht es alle paar Sekunden neu. |
 | Tag „nicht beschreibbar“ | Er ist schreibgeschützt oder ein anderer Typ. Zum Beschreiben eignen sich NTAG213, 215 und 216. |
 | Unten am Display steht ein Hinweis zu Leser oder Waage | Darauf tippen. Die Karte erklärt, was du prüfen kannst. |
+| „Filament reicht nicht“ | Der Druck braucht mehr, als auf der Spule ist. Liegt gleiches Filament im AMS, wechselt der Drucker von selbst, wenn dort „Auto-Refill“ eingeschaltet ist. Sonst hält er an, wenn die Spule leer ist. |
 | Waage zeigt Unsinn | Prüfen, ob die Wägezelle frei liegt und nichts streift. Dann neu kalibrieren. |
 | Drucker lehnt eine Einstellung ab | Unter **Drucker-Schreibzugriff** den Test wiederholen. Ohne Sperrliste kennt der Drucker das Zertifikat nach einem Neustart erst wieder, wenn Bambu Studio verbunden war. |
 | `spulwart.local` öffnet sich nicht | Auf der Seite deines Routers die Adresse des Geräts nachsehen und direkt eingeben. Manche Netze leiten solche Namen nicht zwischen Teilnetzen weiter. |

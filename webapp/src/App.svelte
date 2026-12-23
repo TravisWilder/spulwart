@@ -4,6 +4,7 @@
   import { ui, t, tLink, setLang } from './lib/i18n.svelte.js';
   import { live, watchLive } from './lib/live.svelte.js';
   import { dot } from './lib/live.js';
+  import { nextTheme, theme } from './lib/theme.svelte.js';
   import UpdateBar from './views/UpdateBar.svelte';
   import Login from './views/Login.svelte';
   import Inventory from './views/Inventory.svelte';
@@ -71,6 +72,13 @@
       {/each}
     {/if}
   </nav>
+  <button class="sec icon" title={`${t('theme')}: ${t('theme_' + theme.mode)}`} aria-label={`${t('theme')}: ${t('theme_' + theme.mode)}`} onclick={nextTheme}>
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      {#if theme.mode === 'dark'}<path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8 5.6 5.6 0 1 0 13.2 9.6z" />
+      {:else if theme.mode === 'light'}<circle cx="8" cy="8" r="2.8" /><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1" />
+      {:else}<circle cx="8" cy="8" r="5.6" /><path d="M8 2.4v11.2a5.6 5.6 0 0 0 0-11.2z" fill="currentColor" />{/if}
+    </svg>
+  </button>
   <select value={ui.lang} onchange={changeLang} style="width:auto" aria-label="Sprache / Language">
     <option value="de">Deutsch</option>
     <option value="en">English</option>
@@ -84,7 +92,7 @@
 <main>
   {#if !session.known}
     <section class="hint">{t('working')}</section>
-  {:else if session.password_set && !session.authorized}
+  {:else if !session.authorized}
     <Login />
   {:else if !session.password_set}
     <!-- Initial setup: only settings and import of the settings -->

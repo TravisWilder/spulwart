@@ -11,6 +11,10 @@
 #                            changes: job, phase, humidity and drying per AMS (id:phase, humidity,
 #                            temperature, remaining minutes at that moment), plugs;
 #                            with "once" as a third value it ends after the first change
+#   tools/api.sh load 30     for 30 s, three browsers' worth of requests at once, then /api/diag: how
+#                            much CPU time, memory and stack is left under load (tools/diag_view.py)
+#   tools/api.sh export      how long the encrypted export of the settings takes; with a throw-away
+#                            password, the file is not kept
 #   tools/api.sh open /api/log   without signing in: only the HTTP status and the size, to see
 #                            what the device gives away without a password
 #
@@ -21,7 +25,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 PATH_ARG=${1:?path missing, e.g. /api/ams}
-case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|open) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
+case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|load|export|open) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
 ENV_FILE=$ROOT/.env; [ -f "$ENV_FILE" ] || ENV_FILE=$(dirname "$ROOT")/.env   # in the project or one level above
 [ -f "$ENV_FILE" ] || { echo ".env is missing" >&2; exit 1; }
 
@@ -51,6 +55,29 @@ python3 -c 'import json, os; print(json.dumps({"password": os.environ["SPULWART_
 
 if [ "$PATH_ARG" = restart ]; then
   curl -sS -f --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' --data '{}' "$BASE/api/reboot"; echo
+  exit
+fi
+if [ "$PATH_ARG" = export ]; then
+  curl -sS --max-time 60 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' --data '{"passphrase":"only-for-measuring"}' \
+       -o /dev/null -w 'HTTP %{http_code}, %{size_download} bytes in %{time_total} s\n' "$BASE/api/backup/export"
+  exit
+fi
+if [ "$PATH_ARG" = load ]; then
+  end=$((SECONDS + ${2:-30}))
+  one() {
+    local n=0 bad=0 worst=0 r
+    while [ $SECONDS -lt $end ]; do
+      for p in "$@"; do
+        r=$(curl -sS --max-time 10 -b "$JAR" -o /dev/null -w '%{http_code} %{time_total}' "$BASE$p" 2>/dev/null || true)
+        n=$((n + 1)); [ "${r%% *}" = 200 ] || bad=$((bad + 1))
+        worst=$(printf '%s\n%s\n' "$worst" "${r##* }" | sort -g | tail -1)
+      done
+    done
+    echo "$n requests ($*), $bad failed, slowest $worst s" >&2
+  }
+  one /api/status /api/live & one /api/spools /api/usage & one / /api/status &
+  wait
+  curl -sS --max-time 15 -b "$JAR" "$BASE/api/diag"
   exit
 fi
 if [ "$PATH_ARG" = watch ]; then

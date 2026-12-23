@@ -12,6 +12,7 @@
 #include "inventory.hpp"
 #include "scale.hpp"
 #include "state.hpp"
+#include "psram.hpp"
 
 namespace staging {
 namespace {
@@ -211,7 +212,7 @@ void observe(int printer, bool full)
         if (!own.tracker.warm() && !full) return;
         for (int i = 0; i < n; i++) ask[i] = own.tracker.pending(g_obs[i].slot);
     }
-    static bambu::Info bi;
+    static bambu::Info &bi = keep<bambu::Info>();
     for (int i = 0; i < n; i++) {
         cs::Slot &o = g_obs[i];
         o.assigned = ams::spool_in(o.slot);

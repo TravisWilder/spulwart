@@ -42,4 +42,18 @@ Finding find(bool reader_missing, bool scale_connected, bool scale_calibrated, F
     return watch;
 }
 
+const char *name(Finding f)
+{
+    switch (f) {
+    case Finding::ReaderMissing: return "reader";
+    case Finding::ScaleMissing: return "scale";
+    case Finding::ScaleLoose: return "loose";
+    case Finding::ScaleUncalibrated: return "uncalibrated";
+    case Finding::ScaleOffZero: return "zero";
+    case Finding::ScaleRestless: return "restless";
+    case Finding::None: break;
+    }
+    return "";
+}
+
 }  // namespace core::health

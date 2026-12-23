@@ -1,7 +1,7 @@
 // Charts of the overview: group spools by a field.
 // Plain JavaScript (tests/filter.test.mjs).
 import { parseFilter, quote, colorFamily } from './filter.js';
-import { countOf } from './spools.js';
+import { countOf, worthOf } from './spools.js';
 
 // Field -> title and name in the filter
 export const FIELDS = {
@@ -13,6 +13,7 @@ export const FIELDS = {
 export const MEASURES = {
   left: { title: 'ms_left', kg: true, of: (s) => (s.remaining_g > 0 ? s.remaining_g * countOf(s) : 0) },
   count: { title: 'ms_count', of: countOf },
+  value: { title: 'ms_value', money: true, of: worthOf },
   printed: { title: 'ms_printed', kg: true, of: (s) => s.printed_g ?? 0 },
 };
 export const DEFAULT_CHARTS = [{ field: 'material', measure: 'left' }, { field: 'brand', measure: 'left' }, { field: 'location', measure: 'left' }];

@@ -31,6 +31,7 @@ spool = {
     "colors": d(arr(S), "Up to four colours, #rrggbb"), "alpha": d(arr(I), "Opacity per colour, 0 to 255"), "td": d(N, "Transmission distance in mm"),
     "nozzle_min_c": I, "nozzle_max_c": I,
     "label_g": d(I, "Filament weight when new"), "empty_g": d(I, "Weight of the empty spool, -1 = unknown"),
+    "price": d(N, "What the full spool cost, in the currency set in the web app, 0 = unknown"),
     "gross_g": d(I, "Last weighing including the spool, -1 = never"), "used_g": d(N, "Used since the last weighing"),
     "location": S, "place": d(I, "0 = no fixed place"), "out": d(B, "Taken out of its storage location"),
     "tag": d(S, "UID of the NFC tag, hex"), "tags": d(arr(S), "Further tags"), "note": S, "slicer_profile": S,

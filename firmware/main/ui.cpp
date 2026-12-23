@@ -19,12 +19,14 @@
 #include "core/empty_weight.hpp"
 #include "core/health.hpp"
 #include "core/jobctl.hpp"
+#include "core/ndef.hpp"
 #include "core/pick.hpp"
 #include "core/scale.hpp"
 #include "core/weigh.hpp"
 #include "autodry.hpp"
 #include "drying.hpp"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_lvgl_port.h"
 #include "esp_system.h"
@@ -32,7 +34,9 @@
 #include "i18n.hpp"
 #include "inventory.hpp"
 #include "light.hpp"
+#include "net.hpp"
 #include "nfc.hpp"
+#include "ota.hpp"
 #include "plug.hpp"
 #include "printer.hpp"
 #include "settings.hpp"
@@ -43,6 +47,7 @@
 #include "state.hpp"
 #include "updater.hpp"
 #include "usage.hpp"
+#include "psram.hpp"
 
 LV_FONT_DECLARE(sw_font_14)
 LV_FONT_DECLARE(sw_digits_48)   // only digits, space, "-" and "g"
@@ -82,6 +87,8 @@ uint32_t g_shown_sig = UINT32_MAX;   // signature of the content drawn last (con
 std::atomic<uint32_t> g_screen_off_s{kScreenOffDefault};
 std::atomic<int> g_brightness{BOARD_BACKLIGHT_PERCENT};
 std::atomic<bool> g_rotated{false};
+std::atomic<bool> g_ask_second{true};   // after linking a tag: ask for the one on the other side
+std::atomic<bool> g_ask_place{true};    // after weighing: ask where the spool goes
 void wake_up();   // section "Display off"
 bool touch_busy();
 
@@ -93,6 +100,15 @@ lv_obj_t *plain(lv_obj_t *parent)
     lv_obj_remove_style_all(o);
     lv_obj_set_scrollable(o, false);
     return o;
+}
+
+// Children may stick out a little: LVGL draws them only as far as the object announces.
+constexpr int kOverhang = 4;
+void overhang(lv_obj_t *o)
+{
+    lv_obj_set_overflow_visible(o, true);
+    lv_obj_add_event_cb(o, [](lv_event_t *e) { lv_event_set_ext_draw_size(e, kOverhang + 1); }, LV_EVENT_REFR_EXT_DRAW_SIZE, nullptr);
+    lv_obj_refresh_ext_draw_size(o);
 }
 
 lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font = &sw_font_14, uint32_t color = kFg)
@@ -181,6 +197,9 @@ void open_staged_card(lv_event_t *);
 void open_job_card(lv_event_t *);
 void open_dry_card(lv_event_t *);
 void open_auto_card(lv_event_t *);
+void open_short_card(lv_event_t *);
+void open_device_page(lv_event_t *);
+void open_weight_card(lv_event_t *);
 bool auto_line(const autodry::Info &a, char *out, size_t cap);
 bool find_spool(uint32_t id, core::Spool &out);
 
@@ -242,7 +261,7 @@ struct TrayRef {
     uint16_t slot;
     state::Tray tray;
 };
-TrayRef g_tray_refs[state::kMaxUnits * state::kTraysPerUnit + state::kMaxExternal];
+EXT_RAM_BSS_ATTR TrayRef g_tray_refs[state::kMaxUnits * state::kTraysPerUnit + state::kMaxExternal];
 size_t g_tray_ref_count = 0;
 
 void on_tray(lv_event_t *e)
@@ -254,6 +273,7 @@ void on_tray(lv_event_t *e)
 }
 
 uint16_t g_active_slot = 0xFFFF;   // active slot of the drawn report
+uint16_t g_nozzle_slot[state::kMaxExtruders] = {0xFFFF, 0xFFFF};   // … and what each of the two nozzles has loaded
 
 // Printer shown (with several printers, switched with the dots in the header).
 int g_shown_printer = 0;
@@ -274,6 +294,22 @@ uint32_t printer_color(const state::Printer &p)
     if (p.link != state::PrinterLink::Online || strcmp(p.job_state, "FAILED") == 0) return kBad;
     if (p.hms_count > 0 && core::hms::worst(p.hms, p.hms_count) == core::hms::Level::Fatal) return kBad;
     return p.hms_count > 0 || p.print_error != 0 || strcmp(p.job_state, "PAUSE") == 0 ? kWarn : kOk;
+}
+
+// Material in a slot of the given width. A long name ("PAHT-CF") breaks at its hyphen; where a second line has to
+// stay free, only the part before the hyphen is shown.
+void slot_material(char *out, size_t cap, const char *material, int32_t width, bool one_line)
+{
+    lv_point_t size;
+    lv_text_get_size(&size, material, &sw_font_14, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    const char *hyphen = strchr(material, '-');
+    if (size.x <= width || hyphen == nullptr) {
+        strlcpy(out, material, cap);
+        return;
+    }
+    const int head = static_cast<int>(hyphen - material);
+    if (one_line) snprintf(out, cap, "%.*s", head, material);
+    else snprintf(out, cap, "%.*s-\n%s", head, material, hyphen + 1);
 }
 
 void tray_box(lv_obj_t *parent, const state::Tray &t, uint16_t slot)
@@ -303,8 +339,8 @@ void tray_box(lv_obj_t *parent, const state::Tray &t, uint16_t slot)
         g_tray_ref_count++;
     }
 
-    static core::Spool sp;
-    static bambu::Info bi;
+    static core::Spool &sp = keep<core::Spool>();
+    static bambu::Info &bi = keep<bambu::Info>();
     const uint32_t id = ams::spool_in(slot);
     const bool assigned = id != 0 && find_spool(id, sp);
     // Unknown Bambu spool in the slot: orange outline (tapping it offers to add the spool).
@@ -319,16 +355,21 @@ void tray_box(lv_obj_t *parent, const state::Tray &t, uint16_t slot)
         const float lum = ((c >> 16) & 0xFF) * 0.299f + ((c >> 8) & 0xFF) * 0.587f + (c & 0xFF) * 0.114f;
         lv_obj_set_style_bg_color(face, lv_color_hex(c), 0);
         lv_obj_set_style_bg_opa(face, LV_OPA_COVER, 0);
-        char text[24];
+        char text[32], material[16];
         const int32_t rest = assigned ? sp.remaining_g() : -1;
+        const int32_t width = active ? 42 : 48;   // inside the frame
         if (assigned && rest >= 0) {
             snprintf(text, sizeof(text), "#%u\n%ld g", static_cast<unsigned>(sp.id), static_cast<long>(rest));
         } else if (assigned) {
-            snprintf(text, sizeof(text), "#%u\n%s", static_cast<unsigned>(sp.id), sp.material);
-        } else if (t.remain_pct >= 0) {
-            snprintf(text, sizeof(text), "%s\n%d%%", t.material, t.remain_pct);
+            slot_material(material, sizeof(material), sp.material, width, true);
+            snprintf(text, sizeof(text), "#%u\n%s", static_cast<unsigned>(sp.id), material);
         } else {
-            snprintf(text, sizeof(text), "%s", t.material);
+            slot_material(text, sizeof(text), t.material, width, false);
+            // The printer's percentage needs the second line; a name in two lines is worth more (the card has both).
+            if (t.remain_pct >= 0 && strchr(text, '\n') == nullptr) {
+                const size_t used = strlen(text);
+                snprintf(text + used, sizeof(text) - used, "\n%d%%", t.remain_pct);
+            }
         }
         lv_obj_t *l = label(face, text, &sw_font_14, lum > 140 ? 0x000000 : 0xFFFFFF);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
@@ -339,6 +380,23 @@ void tray_box(lv_obj_t *parent, const state::Tray &t, uint16_t slot)
         // "?" = spool is present, but the printer does not know it yet
         lv_obj_t *l = label(face, t.filled() ? "?" : tr(i18n::kEmptySlot), &sw_font_14, t.filled() ? kFg : kDim);
         lv_obj_center(l);
+    }
+    // Two nozzles: which one has this slot loaded. In the corner and a little over the edge, so that number
+    // and weight stay readable.
+    for (int e = 0; e < state::kMaxExtruders; e++) {
+        if (g_nozzle_slot[e] != slot) continue;
+        lv_obj_t *mark = plain(box);
+        lv_obj_set_ignore_layout(mark, true);
+        lv_obj_set_clickable(mark, false);
+        lv_obj_set_size(mark, 15, 15);
+        lv_obj_set_style_radius(mark, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(mark, lv_color_hex(kFg), 0);
+        lv_obj_set_style_bg_opa(mark, LV_OPA_COVER, 0);
+        lv_obj_center(label(mark, e == core::extruder::kRight ? "R" : "L", &sw_font_14, kBg));
+        const int out = kOverhang + (active ? 3 : 0);   // the active one is padded
+        const bool second = e > 0 && g_nozzle_slot[0] == slot;   // both on the same slot: one in each corner
+        lv_obj_align(mark, second ? LV_ALIGN_TOP_LEFT : LV_ALIGN_TOP_RIGHT, second ? -out : out, -out);
+        overhang(box);
     }
 }
 
@@ -374,8 +432,10 @@ void unit_block(lv_obj_t *parent, const char *title, const state::Tray *trays, i
     lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(col, 4, 0);
+    overhang(col);   // the marks of the nozzles
     unit_head(col, title, head);
     lv_obj_t *row = plain(col);
+    overhang(row);
     lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(row, 4, 0);
@@ -418,6 +478,30 @@ void build_setup(const state::Snapshot &s)
     label(col, "http://192.168.4.1", &sw_font_20, kAccent);
 }
 
+// Wi-Fi came over USB (improv.cpp) and there is no web password yet: only who sees the display gets in.
+void build_finish_setup(const state::Snapshot &s)
+{
+    lv_obj_set_flex_flow(g_content, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(g_content, 16, 0);
+    char url[64];
+    snprintf(url, sizeof(url), "http://%s/#setup=%s", s.net.ip, s.net.setup_code);
+    qr(g_content, url, 150);
+
+    lv_obj_t *col = plain(g_content);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_height(col, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(col, 8, 0);
+    label(col, tr(i18n::kFinishTitle), &sw_font_20);   // the larger font does not fit beside the QR code
+    lv_obj_t *hint = label(col, tr(i18n::kFinishHint));
+    lv_obj_set_width(hint, lv_pct(100));
+    lv_label_set_long_mode(hint, LV_LABEL_LONG_MODE_WRAP);
+    snprintf(url, sizeof(url), "http://%s", s.net.ip);
+    label(col, url, &sw_font_20, kAccent);
+    snprintf(url, sizeof(url), tr(i18n::kFinishCode), s.net.setup_code);
+    label(col, url, &sw_font_20);
+}
+
 void build_no_printer(const state::Snapshot &s)
 {
     lv_obj_set_flex_flow(g_content, LV_FLEX_FLOW_COLUMN);
@@ -436,7 +520,7 @@ void build_no_printer(const state::Snapshot &s)
 // Consumption of the current print: per slot so far (by layer, otherwise grams x progress) / according to the file.
 void usage_line()
 {
-    static usage::Current u;   // not on the stack of the LVGL task
+    static usage::Current &u = keep<usage::Current>();   // not on the stack of the LVGL task
     u = usage::current(g_shown_printer);
     if (!u.active) return;
     char line[256];
@@ -472,8 +556,42 @@ void usage_line()
     lv_obj_set_width(l, lv_pct(100));
 }
 
-// A newer version was found at the update source: say so while no print is running. It is installed
-// from the settings screen or the web app, never by itself.
+// Bordered line across the printer view that opens a card.
+void banner(const char *text, uint32_t color, lv_event_cb_t cb)
+{
+    lv_obj_t *bn = plain(g_content);
+    lv_obj_set_size(bn, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_border_width(bn, 1, 0);
+    lv_obj_set_style_border_color(bn, lv_color_hex(color), 0);
+    lv_obj_set_style_radius(bn, 6, 0);
+    lv_obj_set_style_pad_hor(bn, 8, 0);
+    lv_obj_set_style_pad_ver(bn, 6, 0);
+    lv_obj_set_clickable(bn, true);
+    lv_obj_add_event_cb(bn, cb, LV_EVENT_CLICKED, nullptr);
+    lv_obj_t *l = label(bn, text, &sw_font_14, color);
+    one_line(l);
+    lv_obj_set_width(l, lv_pct(100));
+}
+
+// The running print needs more than is left on a spool.
+void short_text(const core::enough::Short &s, char *out, size_t cap)
+{
+    if (s.refill_helps()) snprintf(out, cap, tr(i18n::kShortRefill), static_cast<unsigned>(s.spool));
+    else snprintf(out, cap, tr(i18n::kShortLine), static_cast<unsigned>(s.spool), static_cast<long>(s.missing_g));
+}
+
+void short_banner(const state::Printer &p)
+{
+    if (p.short_count == 0) return;
+    char text[72], line[96];
+    short_text(p.shorts[0], text, sizeof(text));
+    const int n = snprintf(line, sizeof(line), LV_SYMBOL_WARNING "  %s", text);
+    if (p.short_count > 1 && n < static_cast<int>(sizeof(line))) snprintf(line + n, sizeof(line) - n, "  (+%d)", p.short_count - 1);
+    banner(line, p.shorts[0].refill_helps() ? kAccent : kWarn, open_short_card);
+}
+
+// A newer version was found at the update source: say so while no print is running. A tap leads to the
+// settings; it is installed from there or from the web app, never by itself.
 void update_line()
 {
     char found[24];
@@ -481,7 +599,10 @@ void update_line()
     if (found[0] == '\0') return;
     char line[64];
     snprintf(line, sizeof(line), tr(i18n::kUpdateFound), found);
-    label(g_content, line, &sw_font_14, kAccent);
+    lv_obj_t *l = label(g_content, line, &sw_font_14, kAccent);
+    lv_obj_set_clickable(l, true);
+    lv_obj_set_ext_click_area(l, 8);
+    lv_obj_add_event_cb(l, open_device_page, LV_EVENT_CLICKED, nullptr);
 }
 
 // Expected end: "15:42", with the date if it is on another day. Empty = unknown.
@@ -522,6 +643,7 @@ void build_printer(const state::Snapshot &s)
     const bool active = online && (strcmp(p.job_state, "RUNNING") == 0 || strcmp(p.job_state, "PAUSE") == 0 ||
                                    strcmp(p.job_state, "PREPARE") == 0);
     g_active_slot = online ? p.active_slot : 0xFFFF;
+    for (int e = 0; e < state::kMaxExtruders; e++) g_nozzle_slot[e] = online ? p.nozzle_slot[e] : 0xFFFF;
     lv_obj_t *head = plain(g_content);
     lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
@@ -630,16 +752,6 @@ void build_printer(const state::Snapshot &s)
     if (hms_visible(p)) {
         // Tappable notice: the most severe message, number of further ones; the card shows all.
         const core::hms::Level worst = core::hms::worst(p.hms, p.hms_count);
-        const uint32_t color = p.hms_count > 0 ? hms_level_color(worst) : kWarn;
-        lv_obj_t *bn = plain(g_content);
-        lv_obj_set_size(bn, lv_pct(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_border_width(bn, 1, 0);
-        lv_obj_set_style_border_color(bn, lv_color_hex(color), 0);
-        lv_obj_set_style_radius(bn, 6, 0);
-        lv_obj_set_style_pad_hor(bn, 8, 0);
-        lv_obj_set_style_pad_ver(bn, 6, 0);
-        lv_obj_set_clickable(bn, true);
-        lv_obj_add_event_cb(bn, open_hms_card, LV_EVENT_CLICKED, nullptr);
         char line[96];
         if (p.hms_count > 0) {
             int first = 0;
@@ -659,42 +771,18 @@ void build_printer(const state::Snapshot &s)
             snprintf(text, sizeof(text), tr(i18n::kPrintError), err);
             snprintf(line, sizeof(line), LV_SYMBOL_WARNING "  %s", text);
         }
-        lv_obj_t *l = label(bn, line, &sw_font_14, color);
-        one_line(l);
-        lv_obj_set_width(l, lv_pct(100));
+        banner(line, p.hms_count > 0 ? hms_level_color(worst) : kWarn, open_hms_card);
     }
+    if (active) short_banner(p);
 
     // Automatic drying: which AMS are too damp or drying; tapping opens the card to approve or stop.
     if (const autodry::Info a = autodry::info(s.index); online && a.on) {
         char line[96];
-        if (auto_line(a, line, sizeof(line))) {
-            const uint32_t color = a.active() ? kAccent : kWarn;
-            lv_obj_t *bn = plain(g_content);
-            lv_obj_set_size(bn, lv_pct(100), LV_SIZE_CONTENT);
-            lv_obj_set_style_border_width(bn, 1, 0);
-            lv_obj_set_style_border_color(bn, lv_color_hex(color), 0);
-            lv_obj_set_style_radius(bn, 6, 0);
-            lv_obj_set_style_pad_hor(bn, 8, 0);
-            lv_obj_set_style_pad_ver(bn, 6, 0);
-            lv_obj_set_clickable(bn, true);
-            lv_obj_add_event_cb(bn, open_auto_card, LV_EVENT_CLICKED, nullptr);
-            lv_obj_t *l = label(bn, line, &sw_font_14, color);
-            one_line(l);
-            lv_obj_set_width(l, lv_pct(100));
-        }
+        if (auto_line(a, line, sizeof(line))) banner(line, a.active() ? kAccent : kWarn, open_auto_card);
     }
 
     // Spool in hand (scanned or removed): tappable while it is waiting for a slot.
     if (const core::staging::Info st = staging::info(); st.spool != 0) {
-        lv_obj_t *bn = plain(g_content);
-        lv_obj_set_size(bn, lv_pct(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_border_width(bn, 1, 0);
-        lv_obj_set_style_border_color(bn, lv_color_hex(kAccent), 0);
-        lv_obj_set_style_radius(bn, 6, 0);
-        lv_obj_set_style_pad_hor(bn, 8, 0);
-        lv_obj_set_style_pad_ver(bn, 6, 0);
-        lv_obj_set_clickable(bn, true);
-        lv_obj_add_event_cb(bn, open_staged_card, LV_EVENT_CLICKED, nullptr);
         char line[64];
         if (st.slot != core::staging::kNoSlot) {
             char slot[16];
@@ -703,9 +791,7 @@ void build_printer(const state::Snapshot &s)
         } else {
             snprintf(line, sizeof(line), tr(i18n::kStageBanner), static_cast<unsigned>(st.spool));
         }
-        lv_obj_t *l = label(bn, line, &sw_font_14, kAccent);
-        one_line(l);
-        lv_obj_set_width(l, lv_pct(100));
+        banner(line, kAccent, open_staged_card);
     }
 
     // Name of the job (after the end it stays until the printer is ready again).
@@ -833,6 +919,8 @@ void rebuild_content(const state::Snapshot &s)
     lv_obj_set_scrollable(g_content, false);
     if (s.net.ap_active && !s.net.sta_connected) {
         build_setup(s);
+    } else if (s.net.sta_connected && s.net.setup_code[0] != '\0') {
+        build_finish_setup(s);
     } else if (s.printer.link == state::PrinterLink::NotConfigured) {
         build_no_printer(s);
     } else {
@@ -846,15 +934,33 @@ void rebuild_content(const state::Snapshot &s)
 
 // ------------------------------------------------------------ Settings
 
+// A start page with tiles, behind each of them a page of its own.
+enum class Page : uint8_t { Home, Display, Scale, Network, Device };
+Page g_page = Page::Home;
+
 void open_settings(lv_event_t *);
+void show_page(Page page);
+void refresh_page() { show_page(g_page); }
 void build_main();
-void open_weight_card(lv_event_t *);
+void passive(lv_obj_t *o);
 void on_scale_line(lv_event_t *);
 
 void on_back(lv_event_t *) { lv_screen_load(g_main); }
+void on_page_back(lv_event_t *) { show_page(Page::Home); }
 
 void on_restart(lv_event_t *) { esp_restart(); }
-void on_update(lv_event_t *) { updater::install(); }   // restarts the device when done; refused during a print
+// Restarts the device when done; refused during a print. What happens until the first bytes arrive
+// (connecting takes some seconds) stands on the page, after that comes the notice of update_begin().
+void on_update(lv_event_t *)
+{
+    updater::install();
+    refresh_page();
+}
+void on_update_search(lv_event_t *)
+{
+    updater::check();
+    refresh_page();
+}
 
 void on_factory_confirmed(lv_event_t *)
 {
@@ -885,14 +991,14 @@ void set_language(const char *code)
     settings::set_str(settings::kLanguage, code);
     i18n::set_lang(i18n::parse(code));
     state::update([&](state::Common &s) { strlcpy(s.lang, code, sizeof(s.lang)); });
-    open_settings(nullptr);   // rebuild the settings in the new language
+    refresh_page();   // rebuild the settings in the new language
 }
 
 void on_screen_off_choice(lv_event_t *e)
 {
     auto *b = static_cast<lv_obj_t *>(lv_event_get_current_target(e));
     set_screen_off(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(lv_obj_get_user_data(b))));
-    open_settings(nullptr);   // redraw the selection
+    refresh_page();   // redraw the selection
 }
 
 // Settings on the device: compact (user request 0.10.2). On the left a fixed
@@ -966,13 +1072,13 @@ void on_brightness_choice(lv_event_t *e)
 {
     auto *b = static_cast<lv_obj_t *>(lv_event_get_current_target(e));
     set_brightness(static_cast<int>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(b))));
-    open_settings(nullptr);
+    refresh_page();
 }
 
 void on_rotate(lv_event_t *)
 {
     set_rotated(!rotated());
-    open_settings(nullptr);
+    refresh_page();
 }
 
 // Row "Brightness"; after it "Rotate" (180 degrees, for upside-down mounting).
@@ -988,10 +1094,286 @@ void brightness_row(lv_obj_t *parent)
     chip(box, tr(i18n::kRotate), on_rotate, false);
 }
 
-void open_settings(lv_event_t *)
+// Yes/no for a question the display asks by itself.
+void ask_row(lv_obj_t *parent, i18n::Key title, bool on, lv_event_cb_t yes, lv_event_cb_t no)
 {
-    const state::Snapshot s = state::get();
+    lv_obj_t *box = settings_row(parent, tr(title));
+    chip(box, tr(i18n::kSetAsk), yes, on);
+    chip(box, tr(i18n::kSetNoAsk), no, !on);
+}
+
+// Lines that change while a page is open; on_tick refreshes them. Each writes its text and returns the colour.
+using LiveText = uint32_t (*)(const state::Snapshot &s, char *out, size_t cap);
+struct Live {
+    lv_obj_t *l;
+    LiveText text;
+};
+constexpr int kMaxLive = 6;
+Live g_live[kMaxLive];
+int g_live_count = 0;
+uint32_t g_page_sig = 0;      // what the buttons of the page depend on
+
+lv_obj_t *live(lv_obj_t *l, LiveText text, const state::Snapshot &s)
+{
+    char buf[160] = "";
+    const uint32_t color = text(s, buf, sizeof(buf));
+    lv_label_set_text(l, buf);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    if (g_live_count < kMaxLive) g_live[g_live_count++] = {l, text};
+    return l;
+}
+
+const char *signal_text(int rssi)
+{
+    // The same steps as in the web app.
+    return tr(rssi >= -58 ? i18n::kSigStrong : rssi >= -67 ? i18n::kSigGood : rssi >= -75 ? i18n::kSigFair : i18n::kSigWeak);
+}
+
+uint32_t display_text(const state::Snapshot &, char *out, size_t cap)
+{
+    const uint32_t off = g_screen_off_s.load();
+    const int bright = g_brightness.load();
+    if (off == 0) snprintf(out, cap, tr(i18n::kSetAlwaysOn), bright);
+    else if (off % 60 == 0) snprintf(out, cap, tr(i18n::kSetOffAfter), bright, static_cast<unsigned>(off / 60));
+    else snprintf(out, cap, tr(i18n::kSetOffAfterS), bright, static_cast<unsigned>(off));
+    return kDim;
+}
+
+// The finding about reader and scale, otherwise that all is well.
+uint32_t health_text(const state::Snapshot &s, char *out, size_t cap)
+{
+    const core::health::Finding f = finding(s.nfc, s.scale);
+    strlcpy(out, tr(f == core::health::Finding::None ? i18n::kSetAllFine : diag_texts(f).title), cap);
+    return f == core::health::Finding::None || f == core::health::Finding::ScaleMissing ? kDim : kWarn;
+}
+
+uint32_t weight_text(const state::Snapshot &s, char *out, size_t cap)
+{
+    if (!s.scale.connected || !s.scale.calibrated) {
+        strlcpy(out, tr(s.scale.connected ? i18n::kScaleNotCalibrated : i18n::kScaleNotConnected), cap);
+        return s.scale.connected ? kWarn : kDim;
+    }
+    snprintf(out, cap, "%ld g%s", lroundf(s.scale.grams), s.scale.stable ? "" : " ~");
+    return kFg;
+}
+
+uint32_t reader_text(const state::Snapshot &s, char *out, size_t cap)
+{
+    const bool missing = s.nfc.reader == state::NfcReader::NotFound;
+    strlcpy(out, tr(missing ? i18n::kDiagReader : s.nfc.reader == state::NfcReader::Ready ? i18n::kSetReady : i18n::kSetStarting), cap);
+    return missing ? kWarn : kFg;
+}
+
+uint32_t wifi_text(const state::Snapshot &s, char *out, size_t cap)
+{
+    if (!s.net.sta_connected) {
+        strlcpy(out, tr(s.net.sta_configured ? i18n::kWifiConnecting : i18n::kNoWifi), cap);
+        return kWarn;
+    }
+    snprintf(out, cap, "%s%s%s", s.net.ssid, s.net.ssid[0] != '\0' ? ", " : "", signal_text(s.net.rssi));
+    return kDim;
+}
+
+uint32_t version_text(const state::Snapshot &, char *out, size_t cap)
+{
+    char found[24];
+    updater::available(found, sizeof(found));
+    if (found[0] != '\0') {
+        snprintf(out, cap, tr(i18n::kUpdateFound), found);
+        return kAccent;
+    }
+    snprintf(out, cap, tr(i18n::kSetVersion), esp_app_get_description()->version);
+    return kDim;
+}
+
+uint32_t update_text(const state::Snapshot &, char *out, size_t cap)
+{
+    const updater::Status u = updater::status();
+    using P = updater::Phase;
+    switch (u.phase) {
+    case P::Checking: strlcpy(out, tr(i18n::kUpdChecking), cap); return kFg;
+    case P::Current: strlcpy(out, tr(i18n::kUpdCurrent), cap); return kOk;
+    case P::Installing:
+    case P::Done: strlcpy(out, tr(i18n::kUpdConnecting), cap); return kAccent;
+    case P::Failed: strlcpy(out, tr(i18n::kUpdFailed), cap); return kBad;
+    case P::Available: {
+        const int n = snprintf(out, cap, tr(i18n::kUpdateFound), u.version.c_str());
+        if (updater::job_running() && n > 0 && n < static_cast<int>(cap)) snprintf(out + n, cap - n, ". %s", tr(i18n::kUpdNotNow));
+        return kAccent;
+    }
+    case P::Idle: break;
+    }
+    strlcpy(out, tr(i18n::kUpdNone), cap);
+    return kDim;
+}
+
+// What the buttons on the page depend on; if it changes, the page is drawn anew.
+uint32_t page_sig(const state::Snapshot &s)
+{
+    uint32_t h = static_cast<uint32_t>(g_page) + 1;
+    const auto mix = [&h](const char *t) { while (*t != '\0') h = (h ^ static_cast<uint8_t>(*t++)) * 16777619u; };
+    if (g_page == Page::Network) {
+        mix(s.net.ip);
+        mix(s.net.hostname);
+    }
+    if (g_page == Page::Device) {
+        h = h * 31 + static_cast<uint32_t>(updater::status().phase);
+        h = h * 31 + (updater::job_running() ? 1 : 0) + (s.net.sta_connected ? 2 : 0);
+    }
+    return h;
+}
+
+void on_tile(lv_event_t *e) { show_page(static_cast<Page>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)))); }
+
+void tile(lv_obj_t *grid, const char *icon, const char *title, LiveText sub, const state::Snapshot &s, Page page)
+{
+    lv_obj_t *t = plain(grid);
+    lv_obj_set_size(t, 221, 112);
+    lv_obj_set_style_radius(t, 10, 0);
+    lv_obj_set_style_bg_color(t, lv_color_hex(kCard), 0);
+    lv_obj_set_style_bg_color(t, lv_color_hex(kLine), LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(t, 1, 0);
+    lv_obj_set_style_border_color(t, lv_color_hex(kLine), 0);
+    lv_obj_set_style_pad_all(t, 14, 0);
+    lv_obj_set_style_pad_row(t, 8, 0);
+    lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(t, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_t *head = plain(t);
+    lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(head, 10, 0);
+    lv_obj_t *i = label(head, icon, &sw_font_20, kAccent);
+    lv_obj_set_width(i, 26);
+    lv_obj_set_style_text_align(i, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *l = label(head, title, &sw_font_20);
+    one_line(l);
+    lv_obj_set_flex_grow(l, 1);
+    lv_obj_t *below = live(label(t, "", &sw_font_14, kDim), sub, s);
+    lv_label_set_long_mode(below, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(below, lv_pct(100), 2 * lv_font_get_line_height(&sw_font_14));   // at most two lines
+    passive(t);
+    lv_obj_set_clickable(t, true);
+    lv_obj_add_event_cb(t, on_tile, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<uintptr_t>(page)));
+}
+
+const char *page_title(Page p)
+{
+    switch (p) {
+    case Page::Display: return tr(i18n::kSetDisplay);
+    case Page::Scale: return tr(i18n::kSetScale);
+    case Page::Network: return tr(i18n::kSetNetwork);
+    case Page::Device: return tr(i18n::kDevice);
+    case Page::Home: break;
+    }
+    return tr(i18n::kSettings);
+}
+
+void home_page(const state::Snapshot &s)
+{
+    lv_obj_t *grid = plain(g_settings);
+    lv_obj_set_size(grid, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_column(grid, 10, 0);
+    lv_obj_set_style_pad_row(grid, 10, 0);
+    tile(grid, LV_SYMBOL_EYE_OPEN, page_title(Page::Display), display_text, s, Page::Display);
+    tile(grid, "g", tr(i18n::kScale), health_text, s, Page::Scale);
+    tile(grid, LV_SYMBOL_WIFI, page_title(Page::Network), wifi_text, s, Page::Network);
+    tile(grid, LV_SYMBOL_SETTINGS, page_title(Page::Device), version_text, s, Page::Device);
+}
+
+void display_page()
+{
+    lv_obj_t *lang = settings_row(g_settings, tr(i18n::kLanguage));
+    const bool en = i18n::lang() == i18n::Lang::En;
+    chip(lang, "Deutsch", [](lv_event_t *) { set_language("de"); }, !en);
+    chip(lang, "English", [](lv_event_t *) { set_language("en"); }, en);
+    screen_off_row(g_settings);
+    brightness_row(g_settings);
+}
+
+void scale_page(const state::Snapshot &s)
+{
+    lv_obj_t *box = settings_row(g_settings, tr(i18n::kScale));
+    lv_obj_set_style_min_width(live(label(box, "", &sw_font_20), weight_text, s), 110, 0);
+    chip(box, tr(i18n::kShowScale), on_scale_line, false);   // tare, calibrate; or what is wrong and what helps
+    live(label(settings_row(g_settings, tr(i18n::kSetReader)), "", &sw_font_14), reader_text, s);
+    ask_row(g_settings, i18n::kSetSecond, g_ask_second.load(), [](lv_event_t *) { set_ask_second(true); refresh_page(); },
+            [](lv_event_t *) { set_ask_second(false); refresh_page(); });
+    ask_row(g_settings, i18n::kSetPlace, g_ask_place.load(), [](lv_event_t *) { set_ask_place(true); refresh_page(); },
+            [](lv_event_t *) { set_ask_place(false); refresh_page(); });
+}
+
+void network_page(const state::Snapshot &s)
+{
+    lv_obj_t *wifi = settings_row(g_settings, tr(i18n::kSetWifi));
+    lv_obj_t *l = live(label(wifi, "", &sw_font_14), wifi_text, s);
+    one_line(l);
+    lv_obj_set_width(l, lv_pct(100));
+    if (s.net.sta_connected) chip(wifi, tr(i18n::kSetRejoin), [](lv_event_t *) { net::reconnect(); }, false);
+
+    lv_obj_t *web = settings_row(g_settings, tr(i18n::kWebAccess), false);
+    lv_obj_set_style_pad_column(web, 14, 0);
+    char url[48];
+    if (s.net.ip[0] != '\0') {
+        snprintf(url, sizeof(url), "http://%s", s.net.ip);
+        qr(web, url, 120);
+    }
+    lv_obj_t *info = plain(web);
+    lv_obj_set_size(info, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(info, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(info, 6, 0);
+    snprintf(url, sizeof(url), "http://%s.local", s.net.hostname);
+    label(info, url, &sw_font_14, kAccent);
+    if (s.net.ip[0] != '\0') {
+        snprintf(url, sizeof(url), "http://%s", s.net.ip);
+        label(info, url, &sw_font_14, kAccent);
+    }
+}
+
+void device_page(const state::Snapshot &s)
+{
+    // Both places of the firmware: an update goes into the one that is not running.
+    lv_obj_t *fw = settings_row(g_settings, tr(i18n::kSetFirmware));
+    lv_obj_set_flex_flow(fw, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_flex_align(fw, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    ota::Slot places[2];
+    const int n = ota::slots(places);
+    for (int i = 0; i < n; i++) {
+        using S = ota::SlotState;
+        const S st = places[i].state;
+        const i18n::Key k = st == S::Active ? i18n::kSlotActive : st == S::Ready ? i18n::kSlotReady
+                            : st == S::Failed ? i18n::kSlotFailed : st == S::Broken ? i18n::kSlotBroken : i18n::kSlotEmpty;
+        char line[128];
+        snprintf(line, sizeof(line), "%s:  %s%s%s", places[i].label, places[i].version, places[i].version[0] ? ", " : "", tr(k));
+        label(fw, line, &sw_font_14, st == S::Active ? kFg : kDim);
+    }
+
+    const updater::Phase phase = updater::status().phase;
+    const bool busy = phase == updater::Phase::Installing || phase == updater::Phase::Done || phase == updater::Phase::Checking;
+    lv_obj_t *up = settings_row(g_settings, tr(i18n::kSetUpdate));
+    lv_obj_t *l = live(label(up, "", &sw_font_14), update_text, s);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(l, lv_pct(100));
+    if (phase == updater::Phase::Available && !updater::job_running()) chip(up, tr(i18n::kUpdateInstall), on_update, true);
+    if (!busy && s.net.sta_connected) chip(up, tr(i18n::kSetSearch), on_update_search, false);
+
+    if (busy) return;   // neither a restart nor erasing in the middle of it
+    lv_obj_t *actions = settings_row(g_settings, tr(i18n::kDevice), false);
+    chip(actions, tr(i18n::kRestart), on_restart, false);
+    lv_obj_t *factory = chip(actions, tr(i18n::kFactoryReset), on_factory, false);
+    lv_obj_set_style_border_color(factory, lv_color_hex(kBad), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(factory, 0), lv_color_hex(kBad), 0);
+}
+
+void show_page(Page page)
+{
+    static state::Snapshot &s = keep<state::Snapshot>();   // not on the stack of the LVGL task
+    s = state::get();
     lv_obj_t *old = g_settings;
+    g_page = page;
+    g_live_count = 0;
     g_settings = lv_obj_create(nullptr);
     lv_obj_set_style_bg_color(g_settings, lv_color_hex(kBg), 0);
     lv_obj_set_style_text_font(g_settings, &sw_font_14, 0);
@@ -1005,54 +1387,39 @@ void open_settings(lv_event_t *)
     lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_bottom(head, 6, 0);
-    label(head, tr(i18n::kSettings), &sw_font_20);
-    chip(head, tr(i18n::kBack), on_back, false);
-
-    lv_obj_t *lang = settings_row(g_settings, tr(i18n::kLanguage));
-    const bool en = i18n::lang() == i18n::Lang::En;
-    chip(lang, "Deutsch", [](lv_event_t *) { set_language("de"); }, !en);
-    chip(lang, "English", [](lv_event_t *) { set_language("en"); }, en);
-    screen_off_row(g_settings);
-    brightness_row(g_settings);
-
-    lv_obj_t *web = settings_row(g_settings, tr(i18n::kWebAccess));
-    lv_obj_set_style_pad_column(web, 12, 0);
-    char url[48];
-    if (s.net.ip[0] != '\0') {
-        snprintf(url, sizeof(url), "http://%s", s.net.ip);
-        qr(web, url, 72);
+    lv_obj_set_style_pad_bottom(head, page == Page::Home ? 10 : 6, 0);
+    label(head, page_title(page), &sw_font_20);
+    chip(head, tr(i18n::kBack), page == Page::Home ? on_back : on_page_back, false);
+    switch (page) {
+    case Page::Home: home_page(s); break;
+    case Page::Display: display_page(); break;
+    case Page::Scale: scale_page(s); break;
+    case Page::Network: network_page(s); break;
+    case Page::Device: device_page(s); break;
     }
-    lv_obj_t *info = plain(web);
-    lv_obj_set_size(info, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_flow(info, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(info, 3, 0);
-    snprintf(url, sizeof(url), "http://%s.local", s.net.hostname);
-    label(info, url, &sw_font_14, kAccent);
-    if (s.net.ip[0] != '\0') {
-        snprintf(url, sizeof(url), "http://%s", s.net.ip);
-        label(info, url, &sw_font_14, kAccent);
-    }
-    char ver[48];
-    snprintf(ver, sizeof(ver), "Spulwart %s", esp_app_get_description()->version);
-    label(info, ver, &sw_font_14, kDim);
-    char found[24];
-    updater::available(found, sizeof(found));
-    if (found[0] != '\0') {
-        snprintf(ver, sizeof(ver), tr(i18n::kUpdateFound), found);
-        label(info, ver, &sw_font_14, kAccent);
-    }
-
-    lv_obj_t *actions = settings_row(g_settings, tr(i18n::kDevice), false);
-    if (found[0] != '\0' && !updater::job_running()) chip(actions, tr(i18n::kUpdateInstall), on_update, true);
-    chip(actions, tr(i18n::kRestart), on_restart, false);
-    lv_obj_t *factory = chip(actions, tr(i18n::kFactoryReset), on_factory, false);
-    lv_obj_set_style_border_color(factory, lv_color_hex(kBad), 0);
-    lv_obj_set_style_text_color(lv_obj_get_child(factory, 0), lv_color_hex(kBad), 0);
+    g_page_sig = page_sig(s);
 
     lv_screen_load(g_settings);
-    if (old != nullptr) {
-        lv_obj_delete_async(old);   // may be called from an event of the old screen
+    if (old != nullptr) lv_obj_delete_async(old);   // may be called from an event of the old screen
+}
+
+void open_settings(lv_event_t *) { show_page(Page::Home); }
+void open_device_page(lv_event_t *) { show_page(Page::Device); }
+
+// Once per tick while the settings are open.
+void refresh_settings(const state::Snapshot &s)
+{
+    if (g_settings == nullptr || lv_screen_active() != g_settings || touch_busy()) return;
+    if (page_sig(s) != g_page_sig) {
+        refresh_page();
+        return;
+    }
+    char buf[160];
+    for (int i = 0; i < g_live_count; i++) {
+        const uint32_t color = g_live[i].text(s, buf, sizeof(buf));
+        if (strcmp(lv_label_get_text(g_live[i].l), buf) == 0) continue;
+        lv_label_set_text(g_live[i].l, buf);
+        lv_obj_set_style_text_color(g_live[i].l, lv_color_hex(color), 0);
     }
 }
 
@@ -1129,7 +1496,8 @@ void build_main()
 
 enum class CardKind : uint8_t {
     None, Tag, Slot, Picker, Weighed, Weight, Calibrate, Location, LocPicker, Stored, Hms, WeighList, BambuPick,
-    SpoolPick, NewSpool, Staged, Job, Number, Spool, Dry, AutoDry, WeighAsk, EmptyPick, CalCheck, Diag
+    SpoolPick, NewSpool, Staged, Job, Number, Spool, Dry, AutoDry, WeighAsk, EmptyPick, CalCheck, Diag,
+    SecondTag, TagView, Short
 };
 lv_obj_t *g_card = nullptr;
 lv_obj_t *g_card_body = nullptr;   // text part of a card with fixed buttons (card_body)
@@ -1158,6 +1526,7 @@ uint32_t g_cmd_base_seq = 0;           // printer.cmd_seq when sending
 uint32_t g_cmd_deadline_ms = 0;        // 0 = not waiting for a response
 lv_obj_t *g_stage_label = nullptr;     // line "put it in the AMS" (tag card and card of the removed spool)
 bool g_asleep = false;                 // display off
+uint32_t g_loc_close_ms = 0;           // location question that came by itself: closes by itself, 0 = opened by the user
 uint32_t g_auto_close_ms = 0;          // slot card after insertion: closes by itself, 0 = never
 bool g_cmd_later = false;              // sent only after insertion: wait for the response without a time limit
 
@@ -1188,6 +1557,7 @@ void close_card()
     g_cmd_later = false;
     g_stage_label = nullptr;
     g_auto_close_ms = 0;
+    g_loc_close_ms = 0;
 }
 
 // Storing after a location tag: every spool scanned within kStoreArmMs
@@ -1348,6 +1718,62 @@ void place_text(char *buf, size_t cap, const char *loc, uint16_t place)
     snprintf(buf, cap, "%s  ·  %s", loc, p);
 }
 
+// "today", "yesterday", otherwise the date; with the year if it is another one.
+void day_text(int64_t at, char *out, size_t cap)
+{
+    const time_t now = time(nullptr), then = static_cast<time_t>(at);
+    struct tm a, b;
+    localtime_r(&now, &a);
+    localtime_r(&then, &b);
+    if (a.tm_year == b.tm_year && a.tm_yday - b.tm_yday >= 0 && a.tm_yday - b.tm_yday <= 1) {
+        strlcpy(out, tr(a.tm_yday == b.tm_yday ? i18n::kToday : i18n::kYesterday), cap);
+        return;
+    }
+    const bool en = i18n::lang() == i18n::Lang::En, same = a.tm_year == b.tm_year;
+    strftime(out, cap, en ? (same ? "%b %d" : "%b %d, %Y") : (same ? "%d.%m." : "%d.%m.%Y"), &b);
+}
+
+// How full, nozzle temperature, last dried and last used: what is not known is left out.
+constexpr int32_t kLowG = 150;   // like the default in the web app
+void spool_facts(lv_obj_t *c, const core::Spool &sp)
+{
+    const int32_t rest = sp.remaining_g();
+    if (rest >= 0 && sp.label_g > 0 && !sp.stock()) {
+        lv_obj_t *bar = lv_bar_create(c);
+        lv_obj_set_size(bar, lv_pct(100), 6);
+        lv_obj_set_clickable(bar, false);
+        lv_bar_set_value(bar, std::clamp(static_cast<int>(int64_t{rest} * 100 / sp.label_g), rest > 0 ? 1 : 0, 100), LV_ANIM_OFF);
+        lv_obj_set_style_bg_color(bar, lv_color_hex(kLine), 0);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(bar, lv_color_hex(rest < kLowG ? kWarn : kOk), LV_PART_INDICATOR);
+    }
+    char line[128] = "", part[48], day[24];
+    const auto add = [&](const char *text) {
+        if (line[0] != '\0') strlcat(line, "  ·  ", sizeof(line));
+        strlcat(line, text, sizeof(line));
+    };
+    if (sp.nozzle_min_c > 0 || sp.nozzle_max_c > 0) {
+        const int lo = sp.nozzle_min_c > 0 ? sp.nozzle_min_c : sp.nozzle_max_c, hi = sp.nozzle_max_c > 0 ? sp.nozzle_max_c : lo;
+        if (lo != hi) snprintf(part, sizeof(part), tr(i18n::kNozzleTemps), lo, hi);
+        else snprintf(part, sizeof(part), tr(i18n::kNozzleTemp), lo);
+        add(part);
+    }
+    if (sp.dried > 0) {
+        day_text(sp.dried, day, sizeof(day));
+        snprintf(part, sizeof(part), tr(i18n::kDriedOn), day);
+        add(part);
+    }
+    if (sp.used_at > 0) {
+        day_text(sp.used_at, day, sizeof(day));
+        snprintf(part, sizeof(part), tr(i18n::kUsedOn), day);
+        add(part);
+    }
+    if (line[0] == '\0') return;
+    lv_obj_t *l = label(c, line, &sw_font_14, kDim);
+    lv_obj_set_width(l, lv_pct(100));
+    one_line(l);
+}
+
 // Write the head and details of a spool into a card.
 void spool_lines(lv_obj_t *c, const core::Spool &sp)
 {
@@ -1373,7 +1799,7 @@ void spool_lines(lv_obj_t *c, const core::Spool &sp)
     const int32_t rest = sp.remaining_g();
     if (rest >= 0) {   // to the right of the number
         snprintf(buf, sizeof(buf), tr(i18n::kRemainingG), static_cast<int>(rest));
-        label(head, buf, &sw_font_20, kOk);
+        label(head, buf, &sw_font_20, rest < kLowG && sp.label_g > 0 ? kWarn : kOk);
     }
 
     snprintf(buf, sizeof(buf), "%s%s%s%s%s", sp.material, sp.subtype[0] ? " " : "", sp.subtype,
@@ -1397,6 +1823,7 @@ void spool_lines(lv_obj_t *c, const core::Spool &sp)
         snprintf(buf, sizeof(buf), "%s%s%s", tr(i18n::kNotStored), where[0] ? "  ·  " : "", where);
         label(c, buf, &sw_font_14, kWarn);
     }
+    spool_facts(c, sp);
     if (sp.weigh_needed) {
         lv_obj_t *w = label(c, tr(i18n::kWeighNeeded), &sw_font_14, kWarn);
         lv_label_set_long_mode(w, LV_LABEL_LONG_WRAP);
@@ -1409,7 +1836,7 @@ void show_spool_card(uint32_t id, const char *uid);
 void show_store_error(const char *text);
 void open_picker(uint32_t spool);
 void on_put_in_ams(lv_event_t *) { open_picker(g_card_spool); }
-void open_loc_picker(uint32_t spool);
+void open_loc_picker(uint32_t spool, bool by_itself = false);
 void weight_row(lv_obj_t *c);
 lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *font, uint32_t color);
 void on_empty(lv_event_t *);
@@ -1457,10 +1884,12 @@ void on_write_tag(lv_event_t *)
 }
 
 // Show the result of a running write job on the card.
+void show_tag_view(const state::Nfc &n);
 void refresh_write(const state::Nfc &n)
 {
     if (g_write_label == nullptr || n.write_seq == g_write_seq) return;
     g_write_seq = n.write_seq;
+    if (g_card_kind == CardKind::TagView) show_tag_view(n);   // with the new content
     show_write_result(static_cast<nfc::WriteResult>(n.write_result), n.write_with_data);
 }
 
@@ -1504,8 +1933,10 @@ state::Nfc g_new_nfc;
 uint32_t g_done_spool = 0;
 bool g_done_linked = false;   // tag given to an existing spool (otherwise newly added)
 bool g_done_failed = false;
+bool g_done_second = false;   // … or it was the tag on the other side of a spool
 void open_new_spool(lv_event_t *);
 void open_tag_spool_picker(lv_event_t *);
+void on_tag_view(lv_event_t *);
 
 // Slot whose card was open during the scan: the spool should go there, without a new slot selection.
 constexpr uint16_t kNoSlot = 0xFFFF;
@@ -1545,9 +1976,11 @@ void stage_line(lv_obj_t *c)
     refresh_stage();
 }
 
+i18n::Key done_text() { return g_done_second ? i18n::kSecondAdded : g_done_linked ? i18n::kTagLinked : i18n::kNewSpoolCreated; }
+
 void show_tag_card(const state::Nfc &n)
 {
-    static core::Spool sp;   // not on the stack of the LVGL task
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
     bool known = false;
     inv::read([&](const core::Inventory &inv) {
         const core::Spool *p = inv.find_by_tag(n.uid);
@@ -1573,18 +2006,19 @@ void show_tag_card(const state::Nfc &n)
         lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(h, lv_pct(100));
         const Action acts[] = {{tr(i18n::kNewSpool), open_new_spool, kAccent},
-                               {tr(i18n::kExistingSpool), open_tag_spool_picker}};
-        card_buttons(card, acts, 2);
+                               {tr(i18n::kExistingSpool), open_tag_spool_picker},
+                               {tr(i18n::kTagView), on_tag_view}};
+        card_buttons(card, acts, 3);
         return;
     }
     g_card_spool = sp.id;
     if (g_done_spool == sp.id) {
         char done[48];
-        snprintf(done, sizeof(done), tr(g_done_linked ? i18n::kTagLinked : i18n::kNewSpoolCreated),
-                 static_cast<unsigned>(sp.id));
+        snprintf(done, sizeof(done), tr(done_text()), static_cast<unsigned>(sp.id));
         label(c, done, &sw_font_14, kOk);
     }
     g_done_spool = 0;
+    g_done_second = false;
     g_done_failed = false;
     spool_lines(c, sp);
     uint16_t slot;
@@ -1668,7 +2102,7 @@ void open_picker(uint32_t spool)
 
 void pick_rows(lv_obj_t *c, int printer)
 {
-    static state::Printer p;   // not on the stack of the LVGL task
+    static state::Printer &p = keep<state::Printer>();   // not on the stack of the LVGL task
     state::read_printer(printer, [](const state::Printer &from) { p = from; });
     if (state::several()) label(c, p.name, &sw_font_14, p.link == state::PrinterLink::Online ? kFg : kDim);
     for (int u = 0; u < p.unit_count; u++) {
@@ -1701,7 +2135,7 @@ void pick_rows(lv_obj_t *c, int printer)
 // --- Card of a slot (tapped in the printer view)
 
 uint16_t g_card_slot = 0;
-enum class PickFor : uint8_t { Slot, Tag };
+enum class PickFor : uint8_t { Slot, Tag, Template };   // Template: a new spool like the one picked
 PickFor g_pick_for = PickFor::Slot;   // what a spool is currently being picked for
 uint32_t g_card_slot_spool = 0;    // spool in the slot shown
 state::Tray g_card_tray;           // as drawn; if the slot changes, it is redrawn
@@ -1826,7 +2260,7 @@ void open_bambu_picker(lv_event_t *)
     g_card_slot = slot;
     lv_obj_set_scrollable(c, true);
     label(c, tr(i18n::kBambuPickTitle), &sw_font_20);
-    static core::Spool sp;
+    static core::Spool &sp = keep<core::Spool>();
     for (uint32_t id : ids) {
         if (!find_spool(id, sp)) continue;
         lv_obj_t *row = plain(c);
@@ -1897,8 +2331,8 @@ void k_line(lv_obj_t *parent, uint16_t slot, const state::Tray &t)
 void open_slot_card(uint16_t slot, const state::Tray &t)
 {
     g_card_k_gen = cali::generation();
-    static core::Spool sp;
-    static bambu::Info bi;
+    static core::Spool &sp = keep<core::Spool>();
+    static bambu::Info &bi = keep<bambu::Info>();
     const uint32_t id = ams::spool_in(slot);
     const bool known = id != 0 && find_spool(id, sp);
     const bool can_write = state::read_printer(core::slot::printer_of(slot), [](const state::Printer &p) { return p.can_write; });
@@ -2035,9 +2469,12 @@ void refresh_slot_card(bool force = false)
 core::pick::List g_pick;           // order according to core::pick (PSRAM)
 size_t g_pick_first = 0;           // first row shown
 constexpr size_t kPickRows = 5;    // fits on the card without scrolling
+constexpr uint32_t kFitsG = 15;    // difference to the weight on the scale that still counts as the same
 
 void show_spool_picker();
 void light_if_stored(uint32_t id);
+uint32_t add_with_tag(core::Spool &s);
+void finish_new(uint32_t id);
 
 void on_pick_page(lv_event_t *e)
 {
@@ -2067,6 +2504,59 @@ void back_to_tag_card()
     show_tag_card(g_new_nfc);
 }
 
+// --- Second tag: many spools carry one on each side
+
+constexpr uint32_t kSecondMs = 60000;
+uint32_t g_second_close_ms = 0;
+
+void on_second_done(lv_event_t *) { back_to_tag_card(); }
+
+// After a tag was linked to spool id: ask for the one on the other side, otherwise back to the tag card.
+// Bambu spools need no question: both tags carry the same identifier.
+void after_link(uint32_t id)
+{
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
+    if (id == 0 || !g_ask_second.load() || g_new_nfc.tag.uuid[0] != '\0' || !find_spool(id, sp) || sp.tags[0][0] != '\0') {
+        back_to_tag_card();
+        return;
+    }
+    lv_obj_t *card = open_card(CardKind::SecondTag, kOk);
+    lv_obj_t *c = card_body(card);
+    g_card_spool = id;
+    char done[48];
+    snprintf(done, sizeof(done), tr(done_text()), static_cast<unsigned>(id));
+    label(c, done, &sw_font_14, kOk);
+    spool_head_compact(c, sp);
+    wrapped(c, tr(i18n::kSecondTitle), &sw_font_20, kFg);
+    wrapped(c, tr(i18n::kSecondHint), &sw_font_14, kDim);
+    weight_row(c);
+    g_card_capture_seq = state::read([](const state::Common &s) { return s.scale.capture_seq; });
+    const Action acts[] = {{tr(i18n::kDone), on_second_done, kAccent}};
+    card_buttons(card, acts, 1);
+    g_second_close_ms = lv_tick_get() + kSecondMs;
+}
+
+// New tag while the question is open: an unknown one belongs to the spool. false = handle it as usual.
+bool take_second_tag(const state::Nfc &n)
+{
+    if (g_card_kind != CardKind::SecondTag) return false;
+    if (strcasecmp(n.uid, g_new_nfc.uid) == 0) {   // the same side again
+        g_second_close_ms = lv_tick_get() + kSecondMs;
+        return true;
+    }
+    bool known = false;
+    static core::Spool &sp = keep<core::Spool>();
+    inv::read([&](const core::Inventory &inv) { known = inv.find_by_tag(n.uid) != nullptr || inv.find_location_by_tag(n.uid) != nullptr; });
+    if (known || !find_spool(g_card_spool, sp)) return false;
+    if (!sp.add_tag(n.uid) || inv::update(sp) != core::Result::Ok) return false;
+    ESP_LOGI(TAG, "Second tag linked to spool %u", static_cast<unsigned>(sp.id));
+    g_new_nfc = n;
+    g_done_spool = sp.id;
+    g_done_second = true;
+    back_to_tag_card();
+    return true;
+}
+
 void on_spool_chosen(lv_event_t *e)
 {
     const uint32_t id = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
@@ -2075,7 +2565,14 @@ void on_spool_chosen(lv_event_t *e)
         assign_from_card(g_card_slot, id);
         return;
     }
-    static core::Spool sp;
+    static core::Spool &sp = keep<core::Spool>();
+    if (g_pick_for == PickFor::Template) {
+        // Like "Duplicate" in the browser: everything except what belongs to the single spool.
+        static core::Spool &copy = keep<core::Spool>();
+        if (find_spool(id, sp)) copy = core::duplicate_of(sp);
+        finish_new(sp.id == id ? add_with_tag(copy) : 0);
+        return;
+    }
     core::Result r = core::Result::NotFound;
     uint32_t linked = id;
     const bool found = find_spool(id, sp);
@@ -2092,10 +2589,11 @@ void on_spool_chosen(lv_event_t *e)
         g_done_linked = true;
         scale::set_target_here(linked);   // the reader sits at the scale: if the spool is already on it, weigh it right away
         inv::learn_bambu(g_new_nfc.uid, g_new_nfc.tag.uuid);   // Bambu tag: remember the spool's identifier
-    } else {
-        ESP_LOGW(TAG, "Tag for spool %u: %s", static_cast<unsigned>(id), core::result_name(r));
-        g_done_failed = true;
+        after_link(linked);
+        return;
     }
+    ESP_LOGW(TAG, "Tag for spool %u: %s", static_cast<unsigned>(id), core::result_name(r));
+    g_done_failed = true;
     back_to_tag_card();
 }
 
@@ -2105,6 +2603,8 @@ void on_pick_back(lv_event_t *)
         const bool takes = g_slot_takes_scan;
         reopen_slot_card(g_card_slot);
         if (takes) slot_takes_scan();
+    } else if (g_pick_for == PickFor::Template) {
+        open_new_spool(nullptr);
     } else {
         back_to_tag_card();
     }
@@ -2139,7 +2639,8 @@ void pick_row(lv_obj_t *c, const core::Spool &sp, const core::pick::Entry &e)
     lv_obj_set_flex_grow(l, 1);
     char info[48] = "";
     const int32_t rest = sp.remaining_g();
-    if (sp.stock()) snprintf(info, sizeof(info), tr(i18n::kStockN), static_cast<unsigned>(sp.count));
+    if (g_pick_for == PickFor::Template) strlcpy(info, sp.archived || rest == 0 ? tr(i18n::kPickUsedUp) : "", sizeof(info));
+    else if (sp.stock()) snprintf(info, sizeof(info), tr(i18n::kStockN), static_cast<unsigned>(sp.count));
     else if (rest != core::kUnknown) snprintf(info, sizeof(info), "%ld g", static_cast<long>(rest));
     if (e.taken) {
         char what[32];
@@ -2160,7 +2661,9 @@ void pick_row(lv_obj_t *c, const core::Spool &sp, const core::pick::Entry &e)
         const size_t n = strlen(info);
         snprintf(info + n, sizeof(info) - n, "%s%s", n > 0 ? "  ·  " : "", tr(i18n::kLastHere));
     }
-    if (info[0] != '\0') label(row, info, &sw_font_14, e.taken ? kWarn : (e.previous ? kAccent : kDim));
+    const bool fits = !e.taken && e.weight_dist <= kFitsG;   // what lies on the scale could be this one
+    if (fits) strlcpy(info, tr(i18n::kPickFits), sizeof(info));
+    if (info[0] != '\0') label(row, info, &sw_font_14, e.taken ? kWarn : (e.previous || fits ? kAccent : kDim));
     passive(row);
 }
 
@@ -2178,12 +2681,12 @@ void show_spool_picker()
         snprintf(buf, sizeof(buf), tr(i18n::kPickForSlot), name);
         label(c, buf, &sw_font_20);
     } else {
-        label(c, tr(i18n::kPickForTag), &sw_font_20);
+        label(c, tr(g_pick_for == PickFor::Template ? i18n::kPickTemplate : i18n::kPickForTag), &sw_font_20);
     }
     if (g_pick.empty()) label(c, tr(i18n::kNoSpools), &sw_font_14, kDim);
     if (g_pick_first >= g_pick.size()) g_pick_first = 0;
     const size_t end = std::min(g_pick.size(), g_pick_first + kPickRows);
-    static core::Spool sp;
+    static core::Spool &sp = keep<core::Spool>();
     for (size_t i = g_pick_first; i < end; i++) {
         if (find_spool(g_pick[i].id, sp)) pick_row(c, sp, g_pick[i]);
     }
@@ -2228,8 +2731,22 @@ void open_slot_spool_picker(lv_event_t *)
 void open_tag_spool_picker(lv_event_t *)
 {
     const core::ndef::TagData &d = g_new_nfc.tag;
-    inv::read([&](const core::Inventory &inv) { g_pick = core::pick::for_tag(inv, d.material); });
+    // A spool that is on the scale already gives itself away by its weight.
+    const int32_t gross = state::read([](const state::Common &s) {
+        return s.scale.connected && s.scale.calibrated && s.scale.stable && s.scale.grams >= 100 ? static_cast<int32_t>(std::lround(s.scale.grams)) : 0;
+    });
+    inv::read([&](const core::Inventory &inv) { g_pick = core::pick::for_tag(inv, d.material, gross); });
     g_pick_for = PickFor::Tag;
+    g_pick_first = 0;
+    show_spool_picker();
+}
+
+// New spool like one that is already there, or was: mostly the same filament is bought again.
+void open_template_picker(lv_event_t *)
+{
+    const core::ndef::TagData &d = g_new_nfc.tag;
+    inv::read([&](const core::Inventory &inv) { g_pick = core::pick::templates(inv, d.material); });
+    g_pick_for = PickFor::Template;
     g_pick_first = 0;
     show_spool_picker();
 }
@@ -2260,12 +2777,12 @@ void finish_new(uint32_t id)
     g_done_failed = id == 0;
     if (id != 0) scale::set_target_here(id);
     g_shown_sig = UINT32_MAX;
-    back_to_tag_card();
+    after_link(id);
 }
 
 void on_new_from_tag(lv_event_t *)
 {
-    static core::Spool s;
+    static core::Spool &s = keep<core::Spool>();
     s = core::Spool{};
     s = core::ndef::spool_from(g_new_nfc.tag);
     const uint32_t id = add_with_tag(s);
@@ -2277,7 +2794,7 @@ void on_new_material(lv_event_t *e)
 {
     const size_t i = static_cast<size_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
     if (i >= kQuickCount) return;
-    static core::Spool s;
+    static core::Spool &s = keep<core::Spool>();
     s = core::Spool{};
     strlcpy(s.material, kQuickMaterials[i], sizeof(s.material));
     finish_new(add_with_tag(s));
@@ -2289,8 +2806,8 @@ void on_new_material(lv_event_t *e)
 void on_new_from_slot(lv_event_t *e)
 {
     const uint16_t slot = static_cast<uint16_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
-    static core::Spool s;
-    static bambu::Info bi;
+    static core::Spool &s = keep<core::Spool>();
+    static bambu::Info &bi = keep<bambu::Info>();
     static state::Tray t;
     s = core::Spool{};
     const bool from_bambu = bambu::get(slot, &bi) && bi.spool == 0;
@@ -2319,7 +2836,7 @@ void on_new_cancel(lv_event_t *) { back_to_tag_card(); }
 
 void open_new_spool(lv_event_t *)
 {
-    static state::Printer p;
+    static state::Printer &p = keep<state::Printer>();
     state::read_printer(g_shown_printer, [](const state::Printer &from) { p = from; });
     lv_obj_t *c = open_card(CardKind::NewSpool, kAccent);
     lv_obj_set_scrollable(c, true);
@@ -2338,6 +2855,9 @@ void open_new_spool(lv_event_t *)
         lv_obj_set_flex_grow(l, 1);
         button(row, tr(i18n::kUseTagData), on_new_from_tag);
     }
+    bool any_spool = false;
+    inv::read([&](const core::Inventory &inv) { any_spool = !inv.all().empty(); });
+    if (any_spool) lv_obj_set_width(button(button_row(c), tr(i18n::kNewLike), open_template_picker, d.material[0] != '\0' ? kLine : kAccent), lv_pct(100));
     bool any_loaded = false;
     if (p.link == state::PrinterLink::Online) {
         for (int u = 0; u < p.unit_count; u++) {
@@ -2468,7 +2988,7 @@ void show_store_error(const char *text)
 // Store the spool and show the result.
 void do_store(uint32_t spool, const char *where)
 {
-    static core::Spool sp;   // not on the stack of the LVGL task
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
     const core::Result r = inv::store(spool, where, 0, &sp);
     if (r == core::Result::Ok) {
         ams::forget_spool(spool);   // is in storage now
@@ -2509,7 +3029,7 @@ void show_location_card(const char *tag)
         int n;
         Item items[16];   // to find them again: which spools belong here
     };
-    static Info in;   // not on the stack of the LVGL task
+    static Info &in = keep<Info>();   // not on the stack of the LVGL task
     bool found = false;
     inv::read([&](const core::Inventory &inv) {
         const core::Location *l = inv.find_location_by_tag(tag);
@@ -2546,7 +3066,7 @@ void show_location_card(const char *tag)
     }
     label(c, buf, &sw_font_20, kDim);
     if (in.n > 0) {
-        static char list[16 * 28];
+        EXT_RAM_BSS_ATTR static char list[16 * 28];
         size_t used = 0;
         list[0] = '\0';
         for (int i = 0; i < in.n; i++) {
@@ -2585,7 +3105,7 @@ void show_location_card(const char *tag)
 
 // Location selection from the tag card. The suggested location comes first.
 constexpr int kPickMax = 24;
-char g_pick_names[kPickMax][32];
+EXT_RAM_BSS_ATTR char g_pick_names[kPickMax][32];
 
 void on_pick_location(lv_event_t *e)
 {
@@ -2594,7 +3114,7 @@ void on_pick_location(lv_event_t *e)
     do_store(g_card_spool, g_pick_names[i]);
 }
 
-void open_loc_picker(uint32_t spool)
+void open_loc_picker(uint32_t spool, bool by_itself)
 {
     if (spool == 0) return;
     struct Choice {
@@ -2650,6 +3170,24 @@ void open_loc_picker(uint32_t spool)
     }
     lv_obj_t *br = button_row(c);
     button(br, tr(i18n::kCancel), on_close_button, kLine);
+    if (by_itself) button(br, tr(i18n::kPutInAms), on_put_in_ams, kLine);
+}
+
+// Weighed and lifted off again: ask where the spool goes, unless that is clear. The question closes by itself.
+constexpr uint32_t kPlaceAskMs = 15000;
+bool may_show_for(uint32_t spool);
+
+void ask_place_of(uint32_t spool)
+{
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
+    uint16_t slot;
+    if (!g_ask_place.load() || !may_show_for(spool) || !find_spool(spool, sp) || sp.archived || ams::slot_of(spool, &slot)) return;
+    if (sp.location[0] != '\0' && !sp.out) return;   // goes back to where it came from
+    bool any = false;
+    inv::read([&](const core::Inventory &inv) { any = !inv.locations().empty(); });
+    if (!any) return;
+    open_loc_picker(spool, true);
+    g_loc_close_ms = lv_tick_get() + kPlaceAskMs;
 }
 
 // New tag: location tag, or a spool in storing mode? Then it is handled here.
@@ -2763,7 +3301,7 @@ void show_hms_card(const state::Printer &p)
 
 void open_hms_card(lv_event_t *)
 {
-    static state::Printer p;   // not on the stack of the LVGL task
+    static state::Printer &p = keep<state::Printer>();   // not on the stack of the LVGL task
     state::read_printer(g_shown_printer, [](const state::Printer &from) { p = from; });
     if (hms_visible(p)) show_hms_card(p);
 }
@@ -2825,7 +3363,7 @@ void open_weigh_card(lv_event_t *)
     const std::vector<uint32_t> ids = inv::weigh_list();
     lv_obj_t *c = open_card(CardKind::WeighList, kWarn);
     label(c, tr(i18n::kWeighListTitle), &sw_font_20, kWarn);
-    static core::Spool sp;
+    static core::Spool &sp = keep<core::Spool>();
     size_t shown = 0;
     for (uint32_t id : ids) {
         if (shown == kWeighShown) break;
@@ -2951,7 +3489,7 @@ void leave_weighing()
     const bool back = g_back_to_tag;
     g_back_to_tag = false;
     close_card();
-    static state::Nfc n;   // not on the stack of the LVGL task
+    static state::Nfc &n = keep<state::Nfc>();   // not on the stack of the LVGL task
     n = state::read([](const state::Common &s) { return s.nfc; });
     if (!back || !n.present) return;
     bool same = false;
@@ -2983,7 +3521,7 @@ void on_weigh_bag(lv_event_t *)
 // Last weight saved: what it was before, undo, bag. Opens by itself if no card of this spool is open.
 void show_weighed_card(const state::Scale &sc, bool failed)
 {
-    static core::Spool sp;   // not on the stack of the LVGL task
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
     if (!find_spool(sc.last_spool, sp)) return;
     if (g_card_kind != CardKind::WeighAsk && g_card_kind != CardKind::Weighed) g_back_to_tag = g_card_kind == CardKind::Tag;
     lv_obj_t *card = open_card(CardKind::Weighed, failed ? kWarn : kOk);
@@ -3038,7 +3576,7 @@ void on_ask_other(lv_event_t *)
 
 void show_ask_card(const state::Scale &sc)
 {
-    static core::Spool sp;   // not on the stack of the LVGL task
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
     if (!find_spool(sc.ask_spool, sp)) return;
     if (g_card_kind != CardKind::WeighAsk) g_back_to_tag = g_card_kind == CardKind::Tag;
     const bool light = sc.ask == static_cast<uint8_t>(core::weigh::Doubt::Light);
@@ -3271,7 +3809,7 @@ bool g_num_weigh = false;   // asked for the spool on the scale
 void on_number_ok(lv_event_t *)
 {
     const auto id = static_cast<uint32_t>(strtoul(lv_textarea_get_text(g_num_ta), nullptr, 10));
-    static core::Spool sp;
+    static core::Spool &sp = keep<core::Spool>();
     if (id == 0 || !find_spool(id, sp)) {
         char buf[64];
         snprintf(buf, sizeof(buf), tr(i18n::kNoSuchSpool), static_cast<unsigned>(id));
@@ -3385,7 +3923,7 @@ void on_empty_confirmed(lv_event_t *)
 void on_empty(lv_event_t *)
 {
     const uint32_t id = g_card_spool;
-    static core::Spool sp;
+    static core::Spool &sp = keep<core::Spool>();
     if (!find_spool(id, sp)) return;
     lv_obj_t *card = open_card(CardKind::Spool, kWarn);
     lv_obj_t *c = card_body(card);
@@ -3403,13 +3941,109 @@ void on_more(lv_event_t *)
 {
     char uid[24];
     strlcpy(uid, g_card_uid, sizeof(uid));
-    const bool erasable = state::read([](const state::Common &s) { return s.nfc.present && s.nfc.writable; });
-    show_spool_card(g_card_spool, erasable ? uid : "");
+    const bool here = state::read([](const state::Common &s) { return s.nfc.present; });
+    show_spool_card(g_card_spool, here ? uid : "");
+}
+
+// --- What is on the tag on the reader, and does it fit the spool?
+
+const char *format_text(core::ndef::Format f)
+{
+    using F = core::ndef::Format;
+    switch (f) {
+    case F::Spulwart: return "Spulwart";
+    case F::OpenSpool: return "OpenSpool";
+    case F::OpenPrintTag: return "OpenPrintTag";
+    case F::Bambu: return "Bambu Lab";
+    case F::Blank: return tr(i18n::kFmtBlank);
+    case F::Url: return tr(i18n::kFmtUrl);
+    case F::Other: return tr(i18n::kFmtOther);
+    case F::NoKey:
+    case F::Locked:
+    case F::Unread: break;
+    }
+    return tr(i18n::kFmtLocked);
+}
+
+void on_view_back(lv_event_t *)
+{
+    static state::Nfc &n = keep<state::Nfc>();   // not on the stack of the LVGL task
+    n = state::read([](const state::Common &s) { return s.nfc; });
+    if (strcmp(n.uid, g_card_uid) == 0) {
+        g_tag_close_ms = 0;
+        show_tag_card(n);
+    } else {
+        close_card();
+    }
+}
+
+void show_tag_view(const state::Nfc &n)
+{
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
+    const core::ndef::TagData &d = n.tag;
+    bool known = false;
+    inv::read([&](const core::Inventory &inv) {
+        const core::Spool *p = inv.find_by_tag(n.uid);
+        if (p == nullptr) return;
+        sp = *p;
+        known = true;
+    });
+    using core::ndef::Format;
+    const bool data = d.format == Format::Spulwart || d.format == Format::OpenSpool || d.format == Format::OpenPrintTag || d.format == Format::Bambu;
+    const bool other = known && data && d.spool_id != 0 && d.spool_id != sp.id;
+    const uint8_t diff = known && data ? core::ndef::differences(d, sp) : 0;
+    lv_obj_t *card = open_card(CardKind::TagView, other || diff != 0 ? kWarn : kAccent);
+    lv_obj_t *c = card_body(card);
+    g_card_spool = known ? sp.id : 0;
+    strlcpy(g_card_uid, n.uid, sizeof(g_card_uid));
+    label(c, tr(i18n::kTagOnReader), &sw_font_20);
+    lv_obj_t *row = metric_row(c);
+    metric(row, tr(i18n::kTagChip), n.kind);
+    metric(row, tr(i18n::kTagHolds), format_text(d.format));
+    label(c, n.uid, &sw_font_14, kDim);
+    tag_content_line(c, d);
+    if (other) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), tr(i18n::kTagOther), static_cast<unsigned>(d.spool_id));
+        wrapped(c, buf, &sw_font_14, kWarn);
+    } else if (diff != 0) {
+        char list[96] = "", buf[160];
+        const struct { uint8_t bit; i18n::Key name; } names[] = {
+            {core::ndef::kDiffMaterial, i18n::kDifMaterial}, {core::ndef::kDiffType, i18n::kDifType}, {core::ndef::kDiffBrand, i18n::kDifBrand},
+            {core::ndef::kDiffColor, i18n::kDifColor}, {core::ndef::kDiffTemp, i18n::kDifTemp}, {core::ndef::kDiffWeight, i18n::kDifWeight}};
+        for (const auto &x : names) {
+            if ((diff & x.bit) == 0) continue;
+            if (list[0] != '\0') strlcat(list, ", ", sizeof(list));
+            strlcat(list, tr(x.name), sizeof(list));
+        }
+        snprintf(buf, sizeof(buf), tr(i18n::kTagDiffers), static_cast<unsigned>(sp.id), list);
+        wrapped(c, buf, &sw_font_14, kWarn);
+    } else if (known && data) {
+        char buf[64];
+        snprintf(buf, sizeof(buf), tr(i18n::kTagSame), static_cast<unsigned>(sp.id));
+        wrapped(c, buf, &sw_font_14, kOk);
+    }
+    g_write_label = wrapped(c, "", &sw_font_14, kDim);
+    lv_obj_set_hidden(g_write_label, true);
+    g_write_seq = n.write_seq;
+    Action acts[3];
+    int k = 0;
+    if (known && n.writable) acts[k++] = {tr(i18n::kWriteTag), on_write_tag, other || diff != 0 ? kAccent : kLine};
+    if (n.writable) acts[k++] = {tr(i18n::kEraseTag), on_erase_tag};
+    acts[k++] = {tr(i18n::kBack), on_view_back};
+    card_buttons(card, acts, k);
+}
+
+void on_tag_view(lv_event_t *)
+{
+    static state::Nfc &n = keep<state::Nfc>();   // not on the stack of the LVGL task
+    n = state::read([](const state::Common &s) { return s.nfc; });
+    if (n.present || strcmp(n.uid, g_card_uid) == 0) show_tag_view(n);
 }
 
 void show_spool_card(uint32_t id, const char *uid)
 {
-    static core::Spool sp;   // not on the stack of the LVGL task
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
     if (!find_spool(id, sp)) return;
     lv_obj_t *card = open_card(CardKind::Spool, kAccent);
     lv_obj_t *c = card_body(card);
@@ -3438,7 +4072,7 @@ void show_spool_card(uint32_t id, const char *uid)
     if (usable) acts[k++] = {tr(i18n::kPutInAms), on_put_in_ams, kAccent};
     if (!sp.archived) acts[k++] = {tr(i18n::kStore), on_store_button};
     if (usable) acts[k++] = {tr(i18n::kSpoolEmpty), on_empty};
-    if (uid[0] != '\0') acts[k++] = {tr(i18n::kEraseTag), on_erase_tag};
+    if (uid[0] != '\0') acts[k++] = {tr(i18n::kTagView), on_tag_view};
     acts[k++] = {tr(i18n::kClose), on_close_button};
     card_buttons(card, acts, k);
 }
@@ -3462,7 +4096,7 @@ void open_empty_pick(lv_event_t *)
     lv_obj_t *c = card_body(card);
     label(c, tr(i18n::kNetTitle), &sw_font_20);
     if (g_empties.empty()) wrapped(c, tr(i18n::kNetNone), &sw_font_14, kDim);
-    static char text[kEmptyMax][80];
+    EXT_RAM_BSS_ATTR static char text[kEmptyMax][80];
     Action acts[kEmptyMax + 1];
     int k = 0;
     for (size_t i = 0; i < g_empties.size(); i++) {
@@ -3498,6 +4132,42 @@ void show_weight_card()
     refresh_big_weight(state::read([](const state::Common &s) { return s.scale; }));
 }
 
+// --- The running print needs more than is left on a spool
+
+void on_short_slot(lv_event_t *) { reopen_slot_card(g_card_slot); }
+
+void open_short_card(lv_event_t *)
+{
+    static core::enough::Short all[core::enough::kMax];
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
+    int n = 0;
+    state::read_printer(g_shown_printer, [&](const state::Printer &p) {
+        n = p.short_count;
+        memcpy(all, p.shorts, sizeof(all));
+    });
+    if (n == 0) return;
+    const core::enough::Short &s = all[0];
+    lv_obj_t *card = open_card(CardKind::Short, s.refill_helps() ? kAccent : kWarn);
+    lv_obj_t *c = card_body(card);
+    g_card_slot = s.slot;
+    char buf[72];
+    short_text(s, buf, sizeof(buf));
+    wrapped(c, buf, &sw_font_20, kFg);
+    if (find_spool(s.spool, sp)) spool_head_compact(c, sp);
+    lv_obj_t *row = metric_row(c);
+    snprintf(buf, sizeof(buf), "%ld g", static_cast<long>(s.missing_g));
+    metric(row, tr(i18n::kShortMissing), buf, s.refill_helps() ? kFg : kWarn);
+    snprintf(buf, sizeof(buf), "%ld g", static_cast<long>(s.reserve_g));
+    metric(row, tr(i18n::kShortReserve), buf);
+    wrapped(c, tr(s.refill_helps() ? i18n::kShortHintRefill : i18n::kShortHint), &sw_font_14, kDim);
+    for (int i = 1; i < n; ++i) {   // the others in one line each
+        short_text(all[i], buf, sizeof(buf));
+        wrapped(c, buf, &sw_font_14, all[i].refill_helps() ? kDim : kWarn);
+    }
+    const Action acts[] = {{tr(i18n::kShortSlot), on_short_slot, kAccent}, {tr(i18n::kClose), on_close_button}};
+    card_buttons(card, acts, 2);
+}
+
 void open_weight_card(lv_event_t *)
 {
     g_net = {};
@@ -3529,14 +4199,17 @@ void on_scale_line(lv_event_t *)
     card_buttons(card, acts, 2);
 }
 
+uint32_t g_lift_spool = 0;   // weighed and still on the scale
+
 void handle_scale(const state::Scale &sc)
 {
     if (g_card_kind == CardKind::Weight || g_card_kind == CardKind::CalCheck) refresh_big_weight(sc);
     if (sc.capture_seq != g_seen_capture_seq) {
         g_seen_capture_seq = sc.capture_seq;
+        g_lift_spool = sc.last_spool;
         wake_up();
         const bool own_card = (g_card_kind == CardKind::Tag || g_card_kind == CardKind::Stored ||
-                               g_card_kind == CardKind::Staged) &&
+                               g_card_kind == CardKind::Staged || g_card_kind == CardKind::SecondTag) &&
                               g_card_spool == sc.last_spool;
         if (g_card_kind == CardKind::Slot && ams::spool_in(g_card_slot) == sc.last_spool) {
             refresh_slot_card(true);   // card of the slot with this spool stays, with the new weight
@@ -3553,10 +4226,20 @@ void handle_scale(const state::Scale &sc)
     } else if (g_card_kind == CardKind::None && !g_asleep && lv_screen_active() == g_main) {
         show_ask_card(sc);   // another card was on top of it
     }
-    if (g_card_kind == CardKind::Tag || g_card_kind == CardKind::Stored || g_card_kind == CardKind::Staged) {
+    if (g_card_kind == CardKind::Tag || g_card_kind == CardKind::Stored || g_card_kind == CardKind::Staged ||
+        g_card_kind == CardKind::SecondTag) {
         refresh_weight(sc);
     }
     refresh_empty(sc);
+    if (g_lift_spool != 0 && sc.connected && sc.grams < 50) {   // weighed and lifted off again
+        const uint32_t spool = g_lift_spool;
+        g_lift_spool = 0;
+        ask_place_of(spool);
+    }
+    if (g_card_kind == CardKind::LocPicker && g_loc_close_ms != 0) {
+        if (touch_busy()) g_loc_close_ms = lv_tick_get() + kPlaceAskMs;
+        else if (static_cast<int32_t>(lv_tick_get() - g_loc_close_ms) >= 0) close_card();
+    }
     if (g_card_kind == CardKind::Weighed && static_cast<int32_t>(lv_tick_get() - g_weighed_close_ms) >= 0) {
         leave_weighing();
     }
@@ -3569,7 +4252,7 @@ void handle_tag(const state::Nfc &n)
     if (n.scans != g_tag_scans) {
         g_tag_scans = n.scans;
         wake_up();
-        if (!handle_storage_scan(n) && !scan_into_slot(n)) show_tag_card(n);
+        if (!take_second_tag(n) && !handle_storage_scan(n) && !scan_into_slot(n)) show_tag_card(n);
         g_tag_close_ms = 0;
     }
     const uint32_t tick = lv_tick_get();
@@ -3578,6 +4261,7 @@ void handle_tag(const state::Nfc &n)
         if (g_card_kind == CardKind::Location) close_card();
     }
     if (g_card_kind == CardKind::Stored && static_cast<int32_t>(tick - g_stored_close_ms) >= 0) close_card();
+    if (g_card_kind == CardKind::SecondTag && static_cast<int32_t>(tick - g_second_close_ms) >= 0) close_card();
     refresh_write(n);
     if (g_card_kind != CardKind::Tag) return;
     const uint32_t now = lv_tick_get();
@@ -3600,7 +4284,7 @@ void handle_bambu()
     const uint32_t seq = bambu::announce_seq(&slot);
     if (seq == g_seen_bambu_seq) return;
     g_seen_bambu_seq = seq;
-    static bambu::Info bi;
+    static bambu::Info &bi = keep<bambu::Info>();
     if (!bambu::get(slot, &bi) || bi.spool != 0) return;
     // The spool just scanned: it gets the identifier when it is assigned, nothing to ask.
     const core::staging::Info st = staging::info();
@@ -3623,7 +4307,7 @@ void on_stage_discard(lv_event_t *)
 // slot = slot it came from (kNoSlot: opened from the printer view).
 void show_staged_card(uint32_t spool, uint16_t slot)
 {
-    static core::Spool sp;   // not on the stack of the LVGL task
+    static core::Spool &sp = keep<core::Spool>();   // not on the stack of the LVGL task
     if (!find_spool(spool, sp)) return;
     lv_obj_t *card = open_card(CardKind::Staged, kAccent);
     lv_obj_t *c = card_body(card);
@@ -3663,6 +4347,7 @@ bool may_show_for(uint32_t spool)
     case CardKind::Staged:
     case CardKind::Weighed: return g_card_spool == spool;
     case CardKind::Slot: return g_auto_close_ms != 0;
+    case CardKind::LocPicker: return g_loc_close_ms != 0;
     default: return false;
     }
 }
@@ -3766,6 +4451,7 @@ uint32_t content_sig(const state::Snapshot &s)
                          : (s.printer.link == state::PrinterLink::NotConfigured ? 1 : 2);
     sig_val(h, mode);
     sig_str(h, s.lang);
+    sig_str(h, s.net.setup_code);
     if (mode == 0) {   // setup
         sig_val(h, s.net.sta_configured);
         sig_str(h, s.net.ap_ssid);
@@ -3806,6 +4492,13 @@ uint32_t content_sig(const state::Snapshot &s)
     sig_add(h, p.hms, p.hms_count * sizeof(p.hms[0]));
     sig_val(h, p.print_error);
     sig_val(h, p.active_slot);
+    for (const uint16_t slot : p.nozzle_slot) sig_val(h, slot);
+    for (int i = 0; i < p.short_count; i++) {
+        sig_val(h, p.shorts[i].spool);
+        sig_val(h, p.shorts[i].missing_g);
+        sig_val(h, p.shorts[i].reserve_g);
+    }
+    sig_val(h, p.short_count);
     sig_str(h, p.job_name);
     const core::staging::Info st = staging::info();
     sig_val(h, st.spool);
@@ -3816,7 +4509,7 @@ uint32_t content_sig(const state::Snapshot &s)
     sig_val(h, ag);
     sig_val(h, bg);
     // Consumption line
-    static usage::Current u;   // not on the stack of the LVGL task
+    static usage::Current &u = keep<usage::Current>();   // not on the stack of the LVGL task
     u = usage::current(g_shown_printer);
     sig_val(h, u.active);
     sig_val(h, u.source);
@@ -3862,12 +4555,22 @@ void drop_shield()
     }
 }
 
+bool g_dimmed = false;   // announces that the display is about to go off
+
 void light_on()
 {
-    if (g_asleep) {
-        g_asleep = false;
-        board_backlight_set(g_brightness.load());
-    }
+    if (g_asleep || g_dimmed) board_backlight_set(g_brightness.load());
+    g_asleep = g_dimmed = false;
+}
+
+// Dimmed for the last seconds before the display goes off: a touch in time keeps it on.
+uint32_t dim_ms(uint32_t limit_s) { return std::min<uint32_t>(limit_s / 4, 20) * 1000u; }
+
+void dim(bool on)
+{
+    if (on == g_dimmed) return;
+    g_dimmed = on;
+    board_backlight_set(on ? std::max(g_brightness.load() / 4, 5) : g_brightness.load());
 }
 
 void wake_up()
@@ -3890,6 +4593,7 @@ void on_shield(lv_event_t *e)
 void go_to_sleep()
 {
     g_asleep = true;
+    g_dimmed = false;
     board_backlight_set(0);
     // Show the main view on wake-up. A calibration in progress and an open question are kept.
     disarm_store();
@@ -3926,7 +4630,9 @@ void handle_sleep(const state::Snapshot &s)
         if (limit_s == 0) wake_up();   // just set to "never", or setup
         return;
     }
-    if (limit_s != 0 && lv_display_get_inactive_time(nullptr) >= limit_s * 1000u) go_to_sleep();
+    const uint32_t idle = lv_display_get_inactive_time(nullptr);
+    if (limit_s != 0 && idle >= limit_s * 1000u) go_to_sleep();
+    else dim(limit_s != 0 && idle >= limit_s * 1000u - dim_ms(limit_s));
 }
 
 // ------------------------------------------------------------ Job control
@@ -3968,7 +4674,7 @@ uint32_t job_sig(const state::Printer &p)
 void show_job_card(const state::Printer &p, Ask ask);
 void reopen_job_card(Ask ask)
 {
-    static state::Printer p;   // not on the stack of the LVGL task
+    static state::Printer &p = keep<state::Printer>();   // not on the stack of the LVGL task
     state::read_printer(g_shown_printer, [](const state::Printer &from) { p = from; });
     show_job_card(p, ask);
 }
@@ -4226,7 +4932,7 @@ const char *dry_why_text(core::dry::Why w)
 void show_dry_card(const state::Printer &p);
 void reopen_dry_card()
 {
-    static state::Printer p;   // not on the stack of the LVGL task
+    static state::Printer &p = keep<state::Printer>();   // not on the stack of the LVGL task
     state::read_printer(g_shown_printer, [](const state::Printer &from) { p = from; });
     show_dry_card(p);
 }
@@ -4529,7 +5235,7 @@ void show_auto_card(const state::Printer &p, const autodry::Info &a)
 
 void open_auto_card(lv_event_t *)
 {
-    static state::Printer p;   // not on the stack of the LVGL task
+    static state::Printer &p = keep<state::Printer>();   // not on the stack of the LVGL task
     state::read_printer(g_shown_printer, [](const state::Printer &from) { p = from; });
     show_auto_card(p, autodry::info(g_shown_printer));
 }
@@ -4588,6 +5294,7 @@ void on_tick(lv_timer_t *)
     handle_bambu();
     handle_staging();
     if (lv_screen_active() != g_main) {
+        refresh_settings(s);
         return;
     }
     refresh_bars(s);
@@ -4620,6 +5327,8 @@ void start(lv_display_t *display)
     const int bright = atoi(settings::get_str(settings::kBrightness).c_str());
     if (valid_brightness(bright)) g_brightness = bright;
     board_backlight_set(g_brightness.load());
+    g_ask_second = settings::get_str(settings::kAskSecond) != "0";
+    g_ask_place = settings::get_str(settings::kAskPlace) != "0";
     g_display = display;
     g_rotated = settings::get_str(settings::kRotated) == "1";
     if (g_rotated.load()) lv_display_set_rotation(display, LV_DISPLAY_ROTATION_180);
@@ -4644,6 +5353,7 @@ bool set_brightness(int percent)
     g_brightness = percent;
     if (!lvgl_port_lock(1000)) return true;   // takes effect the next time the display turns on then
     if (!g_asleep) board_backlight_set(percent);
+    g_dimmed = false;
     lvgl_port_unlock();
     return true;
 }
@@ -4677,9 +5387,22 @@ bool set_screen_off(uint32_t seconds)
     return true;
 }
 
+bool ask_second() { return g_ask_second.load(); }
+bool ask_place() { return g_ask_place.load(); }
+
 namespace {
-lv_obj_t *g_update_overlay = nullptr;
+bool set_ask(std::atomic<bool> &what, const char *key, bool on)
+{
+    if (on == what.load()) return true;
+    if (settings::set_str(key, on ? "1" : "0") != ESP_OK) return false;
+    what = on;
+    return true;
 }
+lv_obj_t *g_update_overlay = nullptr;
+}  // namespace
+
+bool set_ask_second(bool on) { return set_ask(g_ask_second, settings::kAskSecond, on); }
+bool set_ask_place(bool on) { return set_ask(g_ask_place, settings::kAskPlace, on); }
 
 void update_begin()
 {

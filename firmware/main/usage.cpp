@@ -46,6 +46,7 @@ constexpr size_t kMaxListing = 32 * 1024;
 constexpr int kMaxScan = 20;                        // look through at most this many files
 constexpr int64_t kScanAfterUs = 45LL * 1000000;    // before that, the reported layer count may still be from the last print
 constexpr int64_t kSettleUs = 20LL * 1000000;   // delay after connecting to the printer
+constexpr int64_t kJudgeEveryUs = 2LL * 1000000;   // how often to compare the demand with the spools
 constexpr int64_t kLayersWaitUs = 10LL * 60 * 1000000;   // how long a cancel waits for the G-code
 // Sum from the G-code versus length from the slicer: further apart = don't use the table.
 constexpr float kMinRatio = 0.6f, kMaxRatio = 1.5f;
@@ -120,6 +121,12 @@ struct Ctx {
     uint16_t out_seen[4] = {core::slot::kNone, core::slot::kNone, core::slot::kNone, core::slot::kNone};   // runout messages shown now
     Switch switches[kMaxSwitches];
     int switch_count = 0, switches_total = 0;
+    // Are the spools enough for the running print? (working memory, not on the stack)
+    int64_t judged_us = 0;
+    core::enough::Demand demand[kMaxLines];
+    core::enough::Stock stock[state::kMaxUnits * state::kTraysPerUnit + state::kMaxExternal];
+    core::enough::Short shorts[core::enough::kMax];
+    int short_count = 0;
 #if CONFIG_SPULWART_DEV_API
     ReadTest test;               // protected by mu
 #endif
@@ -626,6 +633,55 @@ void account_locked(Ctx *g, Outcome outcome)
     g->ending = false;
     drop_layers_locked(g);
     reset_refill_locked(g);
+}
+
+// Will the spools last for the running print? The answer goes into the state, for display and web.
+// The consumption of a print is deducted at its end: until then the inventory says what was there before.
+void judge_stock_locked(Ctx *g)
+{
+    const int64_t now = esp_timer_get_time();
+    if (g->judged_us != 0 && now - g->judged_us < kJudgeEveryUs) return;
+    g->judged_us = now;
+    core::enough::Short found[core::enough::kMax];
+    int n = 0;
+    const Persist &c = g->cur;
+    if (g->tracker.active() && !g->ending && c.source == Source::File) {
+        for (int i = 0; i < c.count; i++) {
+            const Line &l = c.lines[i];
+            bool exact = false;
+            g->demand[i] = {l.filament, l.slot, l.spool != 0 ? l.spool : ams::spool_in(l.slot), l.grams,
+                            l.grams >= 0 ? l.grams * line_share_locked(g, i, false, c.job.percent, &exact) : 0};
+        }
+        int stocks = 0;
+        state::read_printer(g->printer, [&](const state::Printer &p) {
+            for (int u = 0; u < p.unit_count; u++) {
+                for (int t = 0; t < p.units[u].tray_count; t++) {
+                    g->stock[stocks++].content = content_of(p, ams::key(g->printer, p.units[u].id, p.units[u].trays[t].id));
+                }
+            }
+            for (int i = 0; i < p.external_count; i++) g->stock[stocks++].content = content_of(p, ams::key(g->printer, ams::kExternalUnit, i));
+            return 0;
+        });
+        for (int i = 0; i < stocks; i++) g->stock[i].spool = ams::spool_in(g->stock[i].content.slot);
+        inv::read([&](const core::Inventory &inv) {
+            for (int i = 0; i < stocks; i++) {
+                const core::Spool *s = g->stock[i].spool != 0 ? inv.find(g->stock[i].spool) : nullptr;
+                g->stock[i].left_g = s != nullptr ? s->remaining_g() : core::kUnknown;
+            }
+        });
+        n = core::enough::check(g->demand, c.count, g->stock, stocks, found);
+    }
+    const auto same = [](const core::enough::Short &a, const core::enough::Short &b) {
+        return a.spool == b.spool && a.slot == b.slot && a.missing_g == b.missing_g && a.reserve_g == b.reserve_g;
+    };
+    if (n == g->short_count && std::equal(found, found + n, g->shorts, same)) return;
+    if (n > g->short_count) ESP_LOGW(TAG, "%d spools will not last for this print", n);
+    std::copy(found, found + n, g->shorts);
+    g->short_count = n;
+    state::update_printer(g->printer, [&](state::Printer &p) {
+        p.short_count = static_cast<uint8_t>(n);
+        std::copy(found, found + n, p.shorts);
+    });
 }
 
 Outcome outcome_of(core::job::Event e)
@@ -1252,6 +1308,8 @@ void forget_printer(int printer)
     g->hist_count = 0;
     drop_layers_locked(g);
     reset_refill_locked(g);
+    g->judged_us = 0;
+    judge_stock_locked(g);
     nvs_handle_t h;
     if (nvs_open(kNs, NVS_READWRITE, &h) != ESP_OK) return;
     for (const char *k : {"job", "done", "hist", "rec"}) nvs_erase_key(h, Key(g, k));
@@ -1333,6 +1391,7 @@ void on_report(int printer, const core::job::Report &r)
     retry_search_locked(g);
     if (g->dirty && (g->tracker.active() || g->ending)) save_job_locked(g);
     if (g->ending && !waiting_locked(g, g->end_event)) account_locked(g, outcome_of(g->end_event));
+    judge_stock_locked(g);
 }
 
 void on_print_command(int printer, const char *url, const char *file)
@@ -1356,6 +1415,7 @@ void poll(int printer)
     if (g->dirty && (g->tracker.active() || g->ending)) save_job_locked(g);
     if (g->ending && !waiting_locked(g, g->end_event)) account_locked(g, outcome_of(g->end_event));
     date_records_locked(g);
+    judge_stock_locked(g);
 }
 
 #if CONFIG_SPULWART_DEV_API

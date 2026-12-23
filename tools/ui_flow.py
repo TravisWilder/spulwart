@@ -31,10 +31,11 @@ class Device:
 
     def __init__(self, password_set=True):
         self.password_set = password_set
+        self.setup_code = None   # first setup in the home network: signed in only with the code on the display
         self.cfg = {"wifi_ssid": "Testnetz", "wifi_pass_set": True, "hostname": "spulwart", "timezone": "CET-1CEST,M3.5.0,M10.5.0/3", "timezone_name": "",
                     "lang": "de", "printer_name": "Drucker", "printer_host": "printer.test", "printer_serial": "TEST0001",
                     "printer_code_set": True, "printer_pin": "ab" * 32, "slicer_set": False, "slicer_crl_set": False,
-                    "web_open": True, "screen_off": 300, "brightness": 80, "rotated": False}
+                    "web_open": True, "screen_off": 300, "brightness": 80, "rotated": False, "ask_second": True, "ask_place": True}
         self.posts = []
         self.online_at = 0.0
         self.cmd_seq = 0
@@ -80,6 +81,8 @@ class Device:
         self.auto = {"on": False}   # printer.dry_auto
         self.auto_unit = None       # units[0].auto
         self.goal = 0
+        self.printer_more = {}      # further fields of printer in /api/status
+        self.finding = None
 
     def brief(self):   # short form of all printers
         return [{"id": p["id"], "name": p["name"], "link": "online", "job_state": self.job if p["id"] == 0 else "PAUSE", "percent": 40,
@@ -106,13 +109,15 @@ class Device:
         ht = [{k: v for k, v in p.items() if k != "host"} | {"control": self.control == "ok"} for p in self.ht if p["host"]]
         if ht:
             pr["ht_plugs"] = ht
+        pr |= self.printer_more
         if self.cmd_seq:
             pr.update(cmd_seq=self.cmd_seq, last_cmd="ams_filament_setting", last_cmd_result=self.result)
         return {"device": {"version": "0.0.0", "idf": "v6", "uptime_s": 200000, "heap_internal": 150000, "heap_internal_min": 90000,
-                           "heap_psram": 1800000, "partition": "ota_0", "own_layout": True},
+                           "heap_psram": 1800000, "partition": "ota_1", "own_layout": True,
+                           "slots": [{"label": "ota_0", "version": "0.38.0", "state": "ready"}, {"label": "ota_1", "version": "0.39.0", "state": "active"}]},
                 "net": {"ssid": "Testnetz", "ip": "", "rssi": -80, "channel": 6, "hostname": "spulwart", "time": ""},
                 "nfc": {"reader": "not_found"}, "scale": {"connected": True, "calibrated": False, "raw": 1234},
-                "sd": {"mounted": False}, "inventory": {"spools": 1, "fs_used": 16384, "fs_total": 7208960, "weigh": 1}, "printer": pr, "printers": self.brief()}
+                "sd": {"mounted": False}, "inventory": {"spools": 1, "fs_used": 16384, "fs_total": 7208960, "weigh": 1}, "printer": pr, "printers": self.brief()} | ({"finding": self.finding} if self.finding else {})
 
     def handle(self, route):
         req = route.request
@@ -128,8 +133,11 @@ class Device:
         if path == "/api/wifi/reconnect":
             return route.fulfill(json={"ok": True})
         if path == "/api/session":
-            return route.fulfill(json={"password_set": self.password_set, "open": self.cfg["web_open"], "authorized": True,
+            return route.fulfill(json={"password_set": self.password_set, "open": self.cfg["web_open"], "authorized": not self.setup_code or self.signed_in,
                                        "control": self.control == "ok" or self.signed_in, "control_open": self.control == "ok"})
+        if path == "/api/login":
+            self.signed_in = body["password"] == (self.setup_code or "dummy-pass-1")
+            return route.fulfill(json={"ok": True}) if self.signed_in else route.fulfill(status=401, json={"error": "wrong_password"})
         if path == "/api/session/control":
             if body["allow"] and not self.signed_in and body.get("password") != "dummy-pass-1":
                 return route.fulfill(status=403, json={"error": "wrong_password"})
@@ -334,7 +342,7 @@ class Device:
                 found = {"version": "9.9.9", "notes": "Neu: Beispiel\nZweite Zeile", "size": 2200000}
                 self.update |= ({"phase": self.source} | found) if self.source in ("available", "current") else {"phase": "failed", "error": self.source}
             elif self.update["phase"] == "installing":
-                self.update |= {"percent": 60} if self.update["percent"] < 60 else {"phase": "done"}
+                self.update |= {"percent": 60} if self.update["percent"] < 60 else {"phase": "done"}   # 0, 60, done
             return route.fulfill(json=out)
         if path == "/api/update/source":
             if body["url"] and not body["url"].startswith("https://"):
@@ -348,7 +356,7 @@ class Device:
             self.update["auto"] = body["on"]
             return route.fulfill(json={"ok": True})
         if path == "/api/update/install":
-            self.update |= {"phase": "installing", "percent": 10}
+            self.update |= {"phase": "installing", "percent": 0}
             return route.fulfill(json={"ok": True})
         if path == "/api/printer/slicer":
             self.online_at = time.time() + 5
@@ -457,8 +465,11 @@ def test_forms(browser):
     page.screenshot(path=f"{OUT}/flow-unsaved.png")
     page.get_by_role("link", name="Allgemein").click()
     page.get_by_label("Display aus nach").select_option(label="nie")
+    expect(page.get_by_label("nach dem zweiten auf der anderen Seite")).to_be_checked()
+    page.get_by_label("nach dem Lagerort fragen").uncheck()
     page.get_by_role("button", name="Speichern", exact=True).click()
     expect(page.get_by_text("Gespeichert.")).to_be_visible()
+    assert dev.posts[-1][1]["ask_second"] is True and dev.posts[-1][1]["ask_place"] is False, dev.posts[-1]
     assert dev.posts[-1][1]["screen_off"] == 0 and dev.posts[-1][1]["timezone"] == BERLIN, dev.posts[-1]
 
 
@@ -1104,6 +1115,8 @@ def test_update_source(browser):
     expect(page.get_by_text("Version 9.9.9 ist da")).to_be_visible(timeout=5000)
     page.screenshot(path=f"{OUT}/flow-update.png", full_page=True)
     page.get_by_role("button", name="Einspielen").click()
+    expect(page.get_by_text("Verbindung zur Quelle wird aufgebaut")).to_be_visible()   # no "0 %" for seconds
+    expect(page.get_by_text("60 %")).to_be_visible(timeout=5000)
     expect(page.locator(".msg.ok")).to_be_visible(timeout=8000)
     assert [p for p, _ in dev.posts].count("/api/update/install") == 1, dev.posts
     # Back to the built-in source.
@@ -1696,7 +1709,182 @@ def test_first_setup(browser):
     assert "web_open" not in body and "screen_off" not in body, sorted(body)
 
 
-TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup)
+def test_setup_code(browser):
+    # Wi-Fi came over USB: without a password only the code on the display opens the setup.
+    dev = Device(password_set=False)
+    dev.setup_code = "ab3cd4ef"
+    page = open_page(browser, dev)
+    expect(page.get_by_role("heading", name="Ersteinrichtung")).to_be_visible()
+    page.get_by_label("Code vom Display").fill("falsch22")
+    page.get_by_role("button", name="Weiter").click()
+    expect(page.get_by_text("Der Code stimmt nicht.")).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-setup-code.png")
+    page.get_by_label("Code vom Display").fill("ab3cd4ef")
+    page.get_by_role("button", name="Weiter").click()
+    expect(page.get_by_label("Neues Passwort")).to_be_visible()
+    # The link of the install page and the QR code carry it; afterwards it is gone from the address.
+    dev.signed_in = False
+    page = open_page(browser, dev, "#setup=ab3cd4ef")
+    expect(page.get_by_label("Neues Passwort")).to_be_visible()
+    assert "ab3cd4ef" not in page.url, page.url
+
+
+def test_status(browser):
+    dev = Device()
+    page = open_page(browser, dev, "#status")
+    # Both places of the firmware, and which one is running.
+    places = page.get_by_role("list").filter(has_text="ota_0").get_by_role("listitem")
+    expect(places).to_have_text([re.compile(r"ota_0\s*0\.38\.0\s*bereit"), re.compile(r"ota_1\s*0\.39\.0\s*aktiv")])
+    expect(page.get_by_text("Ein Update kommt immer in den Bereich")).to_be_visible()
+    # What is wrong with reader and scale, with the remedy.
+    dev.finding = "loose"
+    expect(page.get_by_text("Die Waage setzt aus")).to_be_visible(timeout=6000)
+    expect(page.get_by_text("meist ein Wackelkontakt")).to_be_visible()
+    dev.finding = "scale"   # perhaps there is none: only on demand
+    expect(page.get_by_text("Keine Waage gefunden")).to_be_visible(timeout=6000)
+    expect(page.get_by_text("Hast du keine Waage eingebaut")).to_be_hidden()
+    page.get_by_text("Keine Waage gefunden").click()
+    expect(page.get_by_text("Hast du keine Waage eingebaut")).to_be_visible()
+    # Two nozzles and a spool that will not last.
+    expect(page.get_by_text("Filament reicht nicht")).to_have_count(0)
+    dev.printer_more = {"loaded": {"right": 2, "left": 0}, "short": [
+        {"spool": 7, "slot": 2, "where": "AMS 1-3", "missing_g": 85, "reserve_g": 20, "refill": False},
+        {"spool": 9, "slot": 0, "where": "AMS 1-1", "missing_g": 12, "reserve_g": 640, "refill": True}]}
+    expect(page.get_by_text("Spule #7 (AMS 1-3) reicht nicht: Es fehlen etwa 85 g.")).to_be_visible(timeout=6000)
+    expect(page.get_by_text("Gleiches Filament im AMS: 20 g, das reicht nicht. Der Drucker hält an")).to_be_visible()
+    expect(page.get_by_text("Der Drucker wechselt von selbst")).to_be_visible()
+    expect(page.get_by_title("Düse rechts")).to_have_text("R")
+    expect(page.get_by_title("Düse links")).to_have_text("L")
+    page.screenshot(path=f"{OUT}/flow-status.png", full_page=True)
+
+
+def test_theme(browser):
+    dev = Device()
+    page = open_page(browser, dev, "#overview")
+    dark = "rgb(16, 20, 24)"
+    light = "rgb(242, 244, 246)"
+    expect(page.locator("body")).to_have_css("background-color", dark)
+    page.get_by_role("button", name="Design: dunkel").click()
+    expect(page.locator("body")).to_have_css("background-color", light)
+    # Everything that is written must stay readable on the page and on the cards.
+    ratios = page.evaluate("""() => {
+      const css = getComputedStyle(document.documentElement), get = (n) => css.getPropertyValue(n).trim().replace(/^#(.)(.)(.)$/, '#$1$1$2$2$3$3');
+      const lum = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+        .reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0);
+      const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+      return ['--fg', '--dim', '--acc', '--bad', '--ok', '--warn'].flatMap((c) => ['--bg', '--card'].map((b) => [c, b, ratio(get(c), get(b))]));
+    }""")
+    assert all(r[2] >= 4.5 for r in ratios), ratios
+    for name in ("Inventar", "Lager", "Status", "Einstellungen"):
+        page.get_by_role("navigation").get_by_role("button", name=name).click()
+        page.wait_for_timeout(300)
+        page.screenshot(path=f"{OUT}/flow-light-{name.lower()}.png", full_page=True)
+    page.reload()
+    expect(page.locator("body")).to_have_css("background-color", light)   # remembered
+    page.get_by_role("button", name="Design: hell").click()
+    page.emulate_media(color_scheme="dark")
+    expect(page.locator("body")).to_have_css("background-color", dark)
+    page.emulate_media(color_scheme="light")
+    expect(page.locator("body")).to_have_css("background-color", light)
+    page.get_by_role("button", name="Design: wie das System").click()
+    expect(page.locator("body")).to_have_css("background-color", dark)
+
+
+def test_price(browser):
+    dev = Device()
+    dev.spools[1]["price"] = 24.5
+    page = open_page(browser, dev, "#settings/general")
+    page.get_by_label("Währung").fill("CHF")
+    page.get_by_label("Währung").press("Enter")
+    expect(page.get_by_text("Gespeichert.")).to_be_visible()
+    assert dev.store["views"]["currency"] == "CHF", dev.store
+    page.get_by_role("button", name="Übersicht").click()
+    expect(page.get_by_text("19,60 CHF")).to_be_visible()   # 800 of 1000 g
+    expect(page.get_by_text("2 ohne Preis")).to_be_visible()
+    page.get_by_role("button", name="Inventar").click()
+    page.get_by_role("searchbox").fill("preis>20")
+    expect(page.locator("table.inv tbody tr")).to_have_count(1)
+    page.get_by_role("button", name="Bearbeiten").click()
+    price = page.get_by_label("Preis", exact=True)
+    expect(price).to_have_value("24,50")
+    price.fill("zwanzig")
+    page.get_by_role("button", name="Speichern", exact=True).click()   # the browser refuses it
+    page.wait_for_timeout(200)
+    assert not any(p[0] == "/api/spool/save" for p in dev.posts), dev.posts
+    price.fill("19,9")
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    expect(price).to_have_count(0)
+    assert dev.posts[-1][1]["price"] == 19.9, dev.posts[-1]
+    # What a print costs
+    dev.usage_current = {"active": True, "name": "Teil", "source": "file", "percent": 40, "layers": "none", "lines": [
+        {"slot": 0, "slot_name": "AMS 1-1", "spool": 2, "grams": 100.0, "live_g": 40.0, "cost": 2.45},
+        {"slot": 1, "slot_name": "AMS 1-2", "spool": 1, "grams": 10.0, "live_g": 4.0}]}
+    dev.history = [{"time": 1767600000, "name": "Altes Teil", "outcome": "finished", "source": "layers", "percent": 100, "items": [
+        {"spool": 2, "g": 50.0, "cost": 1.23}, {"spool": 3, "g": 10.0, "cost": 0.4}]}]
+    page.get_by_role("button", name="Status").click()
+    expect(page.get_by_role("row").filter(has_text="zusammen")).to_contain_text("2,45 CHF")
+    expect(page.get_by_text("1,63 CHF")).to_be_visible()
+
+
+def pdf_pages(page):
+    """Pages of what would be printed, as (width, height) in mm."""
+    data = page.pdf(prefer_css_page_size=True, print_background=True)
+    boxes = re.findall(rb"/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)", data)
+    return [(round(float(w) / 72 * 25.4), round(float(h) / 72 * 25.4)) for w, h in boxes]
+
+
+def test_labels(browser):
+    dev = Device()
+    dev.spools = [dev.spools[0] | {"id": i, "color_name": f"Farbe {i}", "nozzle_min_c": 200, "nozzle_max_c": 220} for i in range(1, 27)]
+    page = open_page(browser, dev, "#inventory")
+    page.evaluate("void (window.print = () => { window.printed = (window.printed ?? 0) + 1; })")
+    page.get_by_role("button", name="Etiketten").click()
+    dlg = page.get_by_role("dialog")
+    expect(dlg.get_by_text("Spulen: 26 von 26 ausgewählt")).to_be_visible()
+    expect(dlg.get_by_role("img", name="http://spulwart.local/#spool=1", exact=True)).to_be_visible()
+    expect(dlg.get_by_text("26 Seiten")).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-labels.png")
+    dlg.get_by_role("button", name="Keine").click()
+    expect(dlg.get_by_role("button", name="Drucken")).to_be_disabled()
+    for i in (3, 5):
+        dlg.get_by_role("checkbox", name=re.compile(f"^#{i} ")).check()
+    dlg.get_by_label("Größe").select_option(label="62 × 29 mm")
+    dlg.get_by_label("Düsentemperatur").uncheck()
+    dlg.get_by_role("button", name="Drucken").click()
+    page.wait_for_function("window.printed === 1")
+    assert pdf_pages(page) == [(62, 29)] * 2, pdf_pages(page)
+    assert dev.store["views"]["label"] == {"kind": "roll", "w": 62, "h": 29, "sheet": "a24", "fields": ["qr", "number", "material", "brand", "color"]}, dev.store
+    page.evaluate("dispatchEvent(new Event('afterprint'))")
+    expect(page.locator(".print-labels")).to_have_count(0)
+    assert page.evaluate("document.body.className") == ""
+    # A sheet that is used in part: 26 labels from the 23rd place on need three sheets.
+    dlg.get_by_role("button", name="Alle").click()
+    dlg.get_by_label("Papier").select_option(label="Bogen DIN A4")
+    dlg.get_by_label("Schon benutzte Etiketten").fill("23")
+    expect(dlg.get_by_text("3 Seiten")).to_be_visible()
+    dlg.get_by_role("button", name="Drucken").click()
+    page.wait_for_function("window.printed === 2")
+    assert pdf_pages(page) == [(210, 297)] * 3, pdf_pages(page)
+    page.evaluate("dispatchEvent(new Event('afterprint'))")
+    dlg.get_by_role("button", name="Schließen").last.click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    # From the spool itself, with the settings of last time
+    page.get_by_role("row").filter(has_text="Farbe 7").get_by_role("button", name="Bearbeiten").click()
+    page.get_by_role("button", name="Etikett", exact=True).click()
+    one = page.get_by_role("dialog").last
+    expect(one.get_by_role("heading", name="Etikett #7")).to_be_visible()
+    expect(one.get_by_label("Papier")).to_have_value("sheet")
+    one.get_by_label("Papier").select_option(label="Rolle, ein Etikett pro Seite")
+    one.get_by_label("Größe").select_option(label="eigene Größe")
+    one.get_by_label("Breite mm").fill("25")
+    one.get_by_label("Höhe mm").fill("40")
+    page.screenshot(path=f"{OUT}/flow-label-one.png")
+    one.get_by_role("button", name="Drucken").click()
+    page.wait_for_function("window.printed === 3")
+    assert pdf_pages(page) == [(25, 40)], pdf_pages(page)
+
+
+TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_theme, test_price, test_labels)
 
 
 def run(test):

@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.39.0; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.40.0; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -59,13 +59,13 @@ The 16 MB of flash are divided like this:
 
 | Part of `spulwart.bin` | Size | Share |
 |---|---|---|
-| Spulwart's own code | 750 KB | 29 % |
-| LVGL with fonts and display connection | 419 KB | 17 % |
-| Wi-Fi (precompiled by Espressif) and WPA | 342 KB | 14 % |
+| Spulwart's own code | 756 KB | 29 % |
+| LVGL with fonts and display connection | 419 KB | 16 % |
+| Wi-Fi (precompiled by Espressif) and WPA | 342 KB | 13 % |
 | Encryption and certificates (Mbed TLS) | 208 KB | 8 % |
-| FreeRTOS, drivers and system start | 194 KB | 8 % |
-| Embedded files: web app, license texts, API description, icon | 181 KB | 7 % |
-| Text constants of all parts, merged by the linker | 146 KB | 6 % |
+| FreeRTOS, drivers and system start | 194 KB | 7 % |
+| Embedded files: web app, license texts, API description, icon | 201 KB | 8 % |
+| Text constants of all parts, merged by the linker | 146 KB | 5 % |
 | File systems, settings store, flash and SD card | 128 KB | 5 % |
 | TCP/IP and mDNS | 125 KB | 5 % |
 | MQTT and HTTP | 60 KB | 2 % |
@@ -129,6 +129,8 @@ There is no library behind these parts:
 - **Print files:** FTPS client, ZIP directory, consumption per layer from the G-code. Unpacking is done by a function in the chip's ROM
 - **Printer:** interpretation of the reports, commands and signatures on top of the MQTT library
 - **Smart plug and shelf light:** the interfaces of Shelly and WLED
+- **Wi-Fi over USB:** the open protocol [Improv](https://www.improv-wifi.com/serial/)
+- **Labels:** QR codes according to ISO/IEC 18004 in the browser
 
 ## Source code
 
@@ -151,7 +153,7 @@ webapp/
   src/lib/             logic, texts, access to the API
   tests/               tests of the logic
 installer/             page for installing over USB from the browser (tools/install_page.py)
-tests/                 core, touch interface, scale, smart plug and settings on the PC
+tests/                 core, touch interface, scale, smart plug, settings and update on the PC
 tools/                 installing, generators, checks, release
 docker/run.sh          every build step in a container
 docs/                  this documentation
@@ -173,6 +175,7 @@ Often there are files with the same name in both places: `core/plug.hpp` knows t
 | `state` | Shared state: one writer per section, everyone else gets copies |
 | `settings`, `backup` | Settings in NVS, encrypted backup, export and import |
 | `net`, `https` | Wi-Fi, setup network, name, time, own certificate |
+| `improv` | Wi-Fi over USB from the install page. Runs only while no network is stored |
 | `printer` | Connection to up to three printers, commands |
 | `ams`, `staging`, `slotset`, `bambu`, `cali` | Assign spools to slots, detect loading and removing, set slots, Bambu spools, K values |
 | `usage`, `printjob`, `ftps` | Consumption: follow the print and refills from another spool, find the print file and read it |
@@ -215,6 +218,7 @@ The touch interface, reader and scale run on core 1, Wi-Fi and most network serv
 | `ha` | 0 | 3 | 6 KB | Home Assistant, plus its own MQTT task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Smart plugs, only if one is set up |
 | `light` | 0 | 3 | 6 KB, PSRAM | Shelf light, only when used |
+| `improv` | any | 3 | 5 KB | Wi-Fi over USB, only until a network is stored |
 | `care` | 0 | 1 | 6 KB, PSRAM | Drying per spool, one look per minute |
 | `backup` | 0 | 2 | 6 KB | SD card, only if one is inserted |
 | `ota`, `updater` | 0 | 4 | 8 KB | Only during an update or the daily search for one |
@@ -223,10 +227,11 @@ ESP-IDF adds its own tasks for Wi-Fi, TCP/IP and timers.
 
 ### Memory
 
-- **Internal RAM is scarce:** Wi-Fi, TLS, the display buffers and all stacks that need flash access live there.
-- **PSRAM takes the rest:** inventory, JSON documents, LVGL objects, print files and buffers for TLS.
+- **Internal RAM is scarce:** Wi-Fi, TLS, the display buffers and all stacks that need flash access live there. Measured on a device with one printer, about 150 KB are free in operation, and never less than 80 KB under load and at startup.
+- **PSRAM takes the rest:** inventory, JSON documents, LVGL objects, print files, buffers for TLS and the fixed helper objects of the interface (`psram.hpp`).
 - **Tasks with a stack in PSRAM never access the flash,** because PSRAM cannot be reached while the flash is being written.
-- **Watchdog:** if a core does not get to rest for 5 seconds, the device restarts. Long flash work therefore takes regular breaks.
+- **Processor:** when idle, both cores are more than 90 percent free.
+- **Watchdog:** if a core does not get to rest for 5 seconds, the device restarts. Long flash work and long calculations therefore take regular breaks (`breathe.hpp`).
 
 ## Data on the device
 
@@ -262,6 +267,7 @@ Only the time and the update lead to the internet: once a day the device asks fo
 ## Security
 
 - **Password:** stored only as a salted hash (SHA-256, 10,000 rounds). Wrong attempts lead to growing waiting times, counted per sender.
+- **First setup:** without a password the web app is only open through the setup network, whose password is on the display. If Wi-Fi came over USB, it asks for the code on the display in the home network until a password is set.
 - **Sign-ins and access keys:** the device only stores the hash. The cookie cannot be read by scripts and is not sent along from other pages.
 - **Requests that change something** need an extra header. Another web page cannot trigger them in your browser.
 - **Access keys** may only use the paths listed in `core/access.cpp`. Everything not listed is blocked.
@@ -279,7 +285,7 @@ Only the time and the update lead to the internet: once a day the device asks fo
 
 ## Web app
 
-- **One file:** Vite packs script and styles into a single HTML file of about 447 KB. Compressed it takes 142 KB in the image, and the device delivers it that way.
+- **One file:** Vite packs script and styles into a single HTML file of about 498 KB. Compressed it takes 159 KB in the image, and the device delivers it that way.
 - **Nothing from outside:** no fonts, scripts or images from other servers.
 - **Current values:** the page asks for them regularly, every 1 to 5 seconds depending on the page, and pauses while it is hidden. There are no WebSockets.
 - **API:** JSON under `/api/`. The part that is open to your own programs is described as OpenAPI 3.1; you can download it from the device at `/api/openapi.json`.
@@ -303,6 +309,7 @@ All build steps run in containers, so nothing but Docker has to be installed.
 | `scale` | The real `scale.cpp` with a simulated load cell |
 | `plug` | The real `plug.cpp` against simulated Shelly plugs |
 | `settings` | The real `settings.cpp`: after erasing the setup, no password or key is left in the flash |
+| `ota` | The real `ota.cpp` with a simulated flash: the image arrives byte for byte, the progress moves steadily |
 | `web` | Build, `svelte-check` and tests of the web app's logic |
 | `flows` | Workflows in the browser against a simulated device |
 | `firmware` | Build without compiler warnings |

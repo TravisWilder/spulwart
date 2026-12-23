@@ -7,6 +7,15 @@ export const MAX_TAGS = 3;
 export const countOf = (s) => s.count ?? 1;
 export const isStock = (s) => countOf(s) >= 2;
 
+// Price: what the full spool cost. What is left of it is worth its share; 0 = no price or unknown weight.
+export const worthOf = (s) => (s.price > 0 && s.label_g > 0 && s.remaining_g > 0 ? s.price * Math.min(1, s.remaining_g / s.label_g) * countOf(s) : 0);
+export const validCurrency = (c) => (typeof c === 'string' && c.trim() ? c.trim().slice(0, 5) : '€');
+// Input with a comma or a point; anything else: null.
+export function parsePrice(text) {
+  const m = String(text ?? '').trim().match(/^\d+(?:[.,]\d{1,2})?$/);
+  return m ? Number(m[0].replace(',', '.')) : null;
+}
+
 // All tags of a spool, the first one first.
 export const allTags = (s) => [s.tag, ...(s.tags ?? [])].filter(Boolean);
 
@@ -81,6 +90,7 @@ export const CSV_COLUMNS = [
   ['label_g', (s) => grams(s.label_g)],
   ['empty_g', (s) => grams(s.empty_g)],
   ['gross_g', (s) => grams(s.gross_g)],
+  ['price', (s) => (s.price > 0 ? s.price : null)],
   ['csv_remaining', (s) => grams(s.remaining_g)],
   ['csv_used', (s) => s.used_g ?? 0],
   ['csv_printed', (s) => s.printed_g ?? 0],

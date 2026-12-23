@@ -1,7 +1,7 @@
 // Tests for color, empty weight suggestion and CSV. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allTags, swatch, suggestEmpty, fullSpoolEmpty, couldBeEmpty, csvField, toCsv, CSV_COLUMNS, spoolFromTag, materialFits, choicesForSlot } from '../src/lib/spools.js';
+import { allTags, swatch, suggestEmpty, fullSpoolEmpty, couldBeEmpty, csvField, parsePrice, toCsv, validCurrency, worthOf, CSV_COLUMNS, spoolFromTag, materialFits, choicesForSlot } from '../src/lib/spools.js';
 
 test('color swatch: opaque or translucent', () => {
   assert.equal(swatch({ colors: ['#ff0000'] }, 0), '#ff0000');
@@ -46,12 +46,21 @@ test('CSV fields', () => {
 
 test('CSV file', () => {
   const spool = { id: 7, material: 'PLA', subtype: '', brand: 'A;B', color_name: '', colors: ['#ff0000', '#00ff00'], alpha: [128, 255], td: 1.25,
-    label_g: 1000, empty_g: -1, gross_g: -1, remaining_g: 990, used_g: 10.5, printed_g: 10.5, tag: '04a1', tags: ['04b1'], note: '', dried: 1700100000, used_at: 1700200000, created: 1700000000 };
+    label_g: 1000, empty_g: -1, gross_g: -1, price: 24.9, remaining_g: 990, used_g: 10.5, printed_g: 10.5, tag: '04a1', tags: ['04b1'], note: '', dried: 1700100000, used_at: 1700200000, created: 1700000000 };
   const csv = toCsv([spool], { title: (k) => k, slots: { 7: '1-2' }, comma: true });
   assert.equal(csv.charCodeAt(0), 0xfeff);
   const [head, line] = csv.slice(1).trimEnd().split('\r\n');
   assert.equal(head.split(';').length, CSV_COLUMNS.length);
-  assert.equal(line, '7;1;PLA;;"A;B";;#ff000080 #00ff00;1,25;1000;;;990;10,5;10,5;;;;;;;1-2;04a1 04b1;;2023-11-16;2023-11-17;2023-11-14;0');
+  assert.equal(line, '7;1;PLA;;"A;B";;#ff000080 #00ff00;1,25;1000;;;24,9;990;10,5;10,5;;;;;;;1-2;04a1 04b1;;2023-11-16;2023-11-17;2023-11-14;0');
+});
+
+test('price', () => {
+  assert.equal(worthOf({ price: 20, label_g: 1000, remaining_g: 250 }), 5);
+  assert.equal(worthOf({ price: 20, label_g: 1000, remaining_g: 1000, count: 3 }), 60);
+  assert.equal(worthOf({ price: 20, label_g: 1000, remaining_g: 1015 }), 20);   // slightly more than on the label
+  for (const s of [{ label_g: 1000, remaining_g: 5 }, { price: 20, label_g: 0, remaining_g: 5 }, { price: 20, label_g: 1000, remaining_g: -1 }]) assert.equal(worthOf(s), 0);
+  assert.deepEqual(['19,90', ' 20 ', '1.5', '', 'abc', '1,234', '-3', undefined].map(parsePrice), [19.9, 20, 1.5, null, null, null, null, null]);
+  assert.deepEqual([undefined, '  ', 'CHF ', 'zu lang gewählt', 7].map(validCurrency), ['€', '€', 'CHF', 'zu la', '€']);
 });
 
 test('new spool from the details of a tag', () => {

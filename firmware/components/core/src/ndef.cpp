@@ -262,6 +262,21 @@ bool decode_uri(const uint8_t *payload, size_t n, std::string &out)
     return true;
 }
 
+uint8_t differences(const TagData &d, const Spool &s)
+{
+    uint8_t out = 0;
+    const auto text = [&](const char *tag, const char *spool, Diff bit) {
+        if (tag[0] != '\0' && strcasecmp(tag, spool) != 0) out |= bit;
+    };
+    text(d.material, s.material, kDiffMaterial);
+    text(d.subtype, s.subtype, kDiffType);
+    text(d.brand, s.brand, kDiffBrand);
+    if (d.color_count > 0 && (s.color_count == 0 || ((d.colors[0] ^ s.colors[0]) & 0xFFFFFF) != 0)) out |= kDiffColor;
+    if ((d.nozzle_min_c > 0 && d.nozzle_min_c != s.nozzle_min_c) || (d.nozzle_max_c > 0 && d.nozzle_max_c != s.nozzle_max_c)) out |= kDiffTemp;
+    if (d.weight_g != kUnknown && d.weight_g != s.label_g) out |= kDiffWeight;
+    return out;
+}
+
 const char *format_name(Format f)
 {
     switch (f) {

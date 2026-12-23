@@ -76,11 +76,14 @@ def main():
         parts.append({"path": path, "offset": address})
     for n in ("LICENSE", "THIRD-PARTY.txt"):
         shutil.copyfile(f"{firmware}/{n}", f"{TARGET}/{n}")
-    # The firmware does not speak Improv, so there is no point in waiting for it.
-    manifest = {"name": "Spulwart", "version": version, "new_install_improv_wait_time": 0,
+    manifest = {"name": "Spulwart", "version": version,
                 "builds": [{"chipFamily": "ESP32-S3", "parts": parts}]}
     # Without new_install_prompt_erase the whole device is erased first. For the update see installer/page.js.
-    for name, more in (("manifest.json", {}), ("update.json", {"new_install_prompt_erase": True})):
+    # After the first installation the page asks for Wi-Fi (firmware/main/improv.cpp); it waits up to 20 s for
+    # the device, which has to format its storage first. After an update Wi-Fi is already set: no waiting.
+    # The firmware reports another name than this manifest, otherwise the page would offer an update.
+    for name, more in (("manifest.json", {"new_install_improv_wait_time": 20}),
+                       ("update.json", {"new_install_improv_wait_time": 0, "new_install_prompt_erase": True})):
         with open(f"{TARGET}/{name}", "w", encoding="utf-8") as f:
             json.dump(manifest | more, f, indent=2)
             f.write("\n")

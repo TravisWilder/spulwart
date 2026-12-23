@@ -56,6 +56,9 @@ struct Info {
     const char *error = "";    // plug_connect, plug_answer, plug_auth, plug_switch, plug_blocked
 };
 Info info(int printer, int unit = kPrinterPlug);
+// The printer's plug says that it is off: nobody to connect to. Without a plug, or while it does not answer, false.
+bool cut_off(int printer);
+bool asking(int printer);                  // there is a plug, but it has not been asked yet (right after the start)
 std::vector<int> units(int printer);       // AMS HT with a plug, in ascending order
 Block block(int printer, int unit = kPrinterPlug);   // what stands in the way of switching off right now
 

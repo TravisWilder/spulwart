@@ -10,6 +10,7 @@
 
 #include "core/cali.hpp"
 #include "core/dry.hpp"
+#include "core/enough.hpp"
 #include "core/extruder.hpp"
 #include "core/hms.hpp"
 #include "core/ndef.hpp"
@@ -106,6 +107,11 @@ struct Printer {
     uint32_t print_error = 0;      // 0 = no error
     // Slot whose filament is in the extruder (ams::key format), 0xFFFF = none/unknown.
     uint16_t active_slot = 0xFFFF;
+    // Printers with two nozzles: the slot loaded for the right (0) and the left one (1), 0xFFFF = none.
+    uint16_t nozzle_slot[kMaxExtruders] = {0xFFFF, 0xFFFF};
+    // Spools that will not last for the running print (usage.cpp, core/enough.hpp).
+    uint8_t short_count = 0;
+    core::enough::Short shorts[core::enough::kMax];
     // Raw values for it (reports are changes: merged per extruder), for /api/status.
     int tray_now = -1;             // ams.tray_now
     int32_t ext_state = -1;        // device.extruder.state
@@ -129,6 +135,7 @@ struct Net {
     char hostname[33] = {};
     char ap_ssid[33] = {};
     char ap_pass[16] = {};
+    char setup_code[9] = {};  // only until a web password is set: signs in to the first setup (web.cpp). Never in /api
 };
 
 struct Scale {

@@ -2,6 +2,8 @@
 // NIST SP 800-38D (GCM), ESP-IDF documentation on NVS, eFuse and FAT.
 #include "json_alloc.hpp"
 #include "backup.hpp"
+#include "breathe.hpp"
+#include "core/pbkdf2.hpp"
 
 #include <cstdio>
 #include <cstring>
@@ -24,6 +26,7 @@
 #include "freertos/task.h"
 #include "mbedtls/base64.h"
 #include "psa/crypto.h"
+#include "sha/sha_core.h"
 #include "inventory.hpp"
 #include "settings.hpp"
 
@@ -120,39 +123,80 @@ bool device_key(uint8_t key[32])
     return ok;
 }
 
-// PBKDF2-HMAC-SHA256 with 32 bytes of output (one block), RFC 8018.
-bool pbkdf2(const std::string &pw, const uint8_t *salt, size_t salt_len, uint32_t iterations, uint8_t out[32])
+// The hash hardware, two blocks per round (core/pbkdf2.hpp). Through PSA the same took 12 s. The lock is
+// shared with TLS, so it is given back in every break.
+class HardwareSha {
+public:
+    HardwareSha() { take(); }
+    ~HardwareSha() { esp_sha_release_hardware(); }
+    HardwareSha(const HardwareSha &) = delete;
+    HardwareSha &operator=(const HardwareSha &) = delete;
+
+    void block(const core::pbkdf2::State *from, const core::pbkdf2::Block &data, core::pbkdf2::State &to)
+    {
+        if (from != nullptr) {
+            core::pbkdf2::State s = *from;   // the function takes no const
+            esp_sha_write_digest_state(SHA2_256, s.b);
+        }
+        esp_sha_block(SHA2_256, data.b, from == nullptr);
+        esp_sha_read_digest_state(SHA2_256, to.b);
+    }
+    void rest()
+    {
+        if (!breathe_due(rested_)) return;
+        esp_sha_release_hardware();
+        breathe(rested_);
+        take();
+    }
+
+private:
+    void take()
+    {
+        esp_sha_acquire_hardware();
+        esp_sha_set_mode(SHA2_256);
+    }
+    int64_t rested_ = esp_timer_get_time();
+};
+
+// One round as PSA computes it: proves that the hardware is used correctly.
+bool first_round(const std::string &pw, const uint8_t *salt, size_t salt_len, uint8_t out[32])
 {
-    if (pw.empty()) return false;
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
     psa_set_key_type(&attr, PSA_KEY_TYPE_HMAC);
     psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
     psa_set_key_algorithm(&attr, PSA_ALG_HMAC(PSA_ALG_SHA_256));
     psa_key_id_t id = 0;
-    if (psa_import_key(&attr, reinterpret_cast<const uint8_t *>(pw.data()), pw.size(), &id) != PSA_SUCCESS) {
-        return false;
-    }
-    const int64_t t0 = esp_timer_get_time();
+    if (psa_import_key(&attr, reinterpret_cast<const uint8_t *>(pw.data()), pw.size(), &id) != PSA_SUCCESS) return false;
     std::vector<uint8_t> first(salt, salt + salt_len);
     first.insert(first.end(), {0, 0, 0, 1});
-    uint8_t u[32];
-    uint8_t next[32];
     size_t n = 0;
-    bool ok = psa_mac_compute(id, PSA_ALG_HMAC(PSA_ALG_SHA_256), first.data(), first.size(), u, sizeof(u), &n) ==
-              PSA_SUCCESS;
-    memcpy(out, u, 32);
-    for (uint32_t i = 1; ok && i < iterations; i++) {
-        ok = psa_mac_compute(id, PSA_ALG_HMAC(PSA_ALG_SHA_256), u, sizeof(u), next, sizeof(next), &n) == PSA_SUCCESS;
-        memcpy(u, next, sizeof(u));
-        for (int k = 0; k < 32; k++) out[k] ^= u[k];
-        if (i % 1000 == 0) vTaskDelay(1);   // let the idle task run and feed the watchdog
-    }
+    const bool ok = psa_mac_compute(id, PSA_ALG_HMAC(PSA_ALG_SHA_256), first.data(), first.size(), out, 32, &n) == PSA_SUCCESS;
     psa_destroy_key(id);
-    wipe(u, sizeof(u));
-    wipe(next, sizeof(next));
+    return ok;
+}
+
+// PBKDF2-HMAC-SHA256 with 32 bytes of output.
+bool pbkdf2(const std::string &pw, const uint8_t *salt, size_t salt_len, uint32_t iterations, uint8_t out[32])
+{
+    uint8_t want[32];
+    if (pw.empty() || !first_round(pw, salt, salt_len, want)) return false;
+    const auto *key = reinterpret_cast<const uint8_t *>(pw.data());
+    const int64_t t0 = esp_timer_get_time();
+    bool right;
+    {
+        HardwareSha sha;
+        core::pbkdf2::derive(sha, key, pw.size(), salt, salt_len, 1, out, [] {});
+        right = memcmp(out, want, sizeof(want)) == 0;
+        if (right) core::pbkdf2::derive(sha, key, pw.size(), salt, salt_len, iterations, out, [&] { sha.rest(); });
+    }
+    if (!right) {
+        ESP_LOGE(TAG, "Key derivation: the hash hardware gives another result");
+        wipe(out, 32);
+        return false;
+    }
     ESP_LOGI(TAG, "Key derivation: %lu rounds in %lld ms", static_cast<unsigned long>(iterations),
              (esp_timer_get_time() - t0) / 1000);
-    return ok;
+    return true;
 }
 
 bool gcm(bool encrypt, const uint8_t key[32], const uint8_t nonce[12], const std::string &aad,

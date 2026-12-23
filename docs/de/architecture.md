@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.39.0; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.40.0; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -59,13 +59,13 @@ Die 16 MB Flash sind so aufgeteilt:
 
 | Teil von `spulwart.bin` | Größe | Anteil |
 |---|---|---|
-| Eigener Code von Spulwart | 750 KB | 29 % |
-| LVGL mit Schriften und Anbindung des Displays | 419 KB | 17 % |
-| WLAN (von Espressif vorkompiliert) und WPA | 342 KB | 14 % |
+| Eigener Code von Spulwart | 756 KB | 29 % |
+| LVGL mit Schriften und Anbindung des Displays | 419 KB | 16 % |
+| WLAN (von Espressif vorkompiliert) und WPA | 342 KB | 13 % |
 | Verschlüsselung und Zertifikate (Mbed TLS) | 208 KB | 8 % |
-| FreeRTOS, Treiber und Systemstart | 194 KB | 8 % |
-| Eingebettete Dateien: Web-App, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 181 KB | 7 % |
-| Textkonstanten aller Teile, vom Linker zusammengelegt | 146 KB | 6 % |
+| FreeRTOS, Treiber und Systemstart | 194 KB | 7 % |
+| Eingebettete Dateien: Web-App, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 201 KB | 8 % |
+| Textkonstanten aller Teile, vom Linker zusammengelegt | 146 KB | 5 % |
 | Dateisysteme, Einstellungsspeicher, Flash und SD-Karte | 128 KB | 5 % |
 | TCP/IP und mDNS | 125 KB | 5 % |
 | MQTT und HTTP | 60 KB | 2 % |
@@ -129,6 +129,8 @@ Hinter diesen Teilen steckt keine Bibliothek:
 - **Druckdateien:** FTPS-Client, ZIP-Verzeichnis, Verbrauch je Schicht aus dem G-Code. Das Entpacken erledigt eine Funktion im ROM des Chips
 - **Drucker:** Deutung der Berichte, Befehle und Unterschriften, aufgesetzt auf die MQTT-Bibliothek
 - **Steckdose und Regallicht:** die Schnittstellen von Shelly und WLED
+- **WLAN über USB:** das offene Protokoll [Improv](https://www.improv-wifi.com/serial/)
+- **Etiketten:** QR-Codes nach ISO/IEC 18004 im Browser
 
 ## Quelltext
 
@@ -151,7 +153,7 @@ webapp/
   src/lib/             Logik, Texte, Zugriff auf die Schnittstelle
   tests/               Tests der Logik
 installer/             Seite für die Installation über USB aus dem Browser (tools/install_page.py)
-tests/                 Logik, Touch-Oberfläche, Waage, Steckdose und Einstellungen am PC
+tests/                 Logik, Touch-Oberfläche, Waage, Steckdose, Einstellungen und Update am PC
 tools/                 Aufspielen, Generatoren, Prüfungen, Veröffentlichung
 docker/run.sh          jeder Bauschritt in einem Container
 docs/                  diese Dokumentation
@@ -173,6 +175,7 @@ Oft gibt es an beiden Stellen Dateien mit demselben Namen: `core/plug.hpp` kennt
 | `state` | Gemeinsamer Zustand: ein Schreiber je Abschnitt, alle anderen bekommen Kopien |
 | `settings`, `backup` | Einstellungen im NVS, verschlüsselte Sicherung, Export und Import |
 | `net`, `https` | WLAN, Einrichtungsnetz, Name, Uhrzeit, eigenes Zertifikat |
+| `improv` | WLAN über USB, von der Installationsseite aus. Läuft nur, solange kein Netz gespeichert ist |
 | `printer` | Verbindung zu bis zu drei Druckern, Befehle |
 | `ams`, `staging`, `slotset`, `bambu`, `cali` | Spulen den Fächern zuordnen, Einlegen und Entnehmen erkennen, Fächer einstellen, Bambu-Spulen, K-Werte |
 | `usage`, `printjob`, `ftps` | Verbrauch: Druck und Nachschub von einer anderen Spule verfolgen, Druckdatei finden und lesen |
@@ -215,6 +218,7 @@ Touch-Oberfläche, Leser und Waage laufen auf Kern 1, das WLAN und die meisten N
 | `ha` | 0 | 3 | 6 KB | Home Assistant, dazu ein eigener MQTT-Task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Steckdosen, nur wenn eine eingerichtet ist |
 | `light` | 0 | 3 | 6 KB, PSRAM | Regallicht, nur bei Gebrauch |
+| `improv` | beliebig | 3 | 5 KB | WLAN über USB, nur bis ein Netz gespeichert ist |
 | `care` | 0 | 1 | 6 KB, PSRAM | Trocknung je Spule, ein Blick je Minute |
 | `backup` | 0 | 2 | 6 KB | SD-Karte, nur wenn eine steckt |
 | `ota`, `updater` | 0 | 4 | 8 KB | Nur während eines Updates oder der täglichen Suche danach |
@@ -223,10 +227,11 @@ ESP-IDF bringt eigene Tasks für WLAN, TCP/IP und Zeitgeber mit.
 
 ### Arbeitsspeicher
 
-- **Interner Speicher ist knapp:** Dort liegen WLAN, TLS, die Bildpuffer und alle Stacks, die auf den Flash zugreifen.
-- **Der PSRAM nimmt den Rest:** Inventar, JSON-Dokumente, Objekte von LVGL, Druckdateien und Puffer für TLS.
+- **Interner Speicher ist knapp:** Dort liegen WLAN, TLS, die Bildpuffer und alle Stacks, die auf den Flash zugreifen. Gemessen an einem Gerät mit einem Drucker sind im Betrieb rund 150 KB frei, unter Last und beim Start nie weniger als 80 KB.
+- **Der PSRAM nimmt den Rest:** Inventar, JSON-Dokumente, Objekte von LVGL, Druckdateien, Puffer für TLS und die festen Zwischenspeicher der Oberfläche (`psram.hpp`).
 - **Tasks mit Stack im PSRAM greifen nie auf den Flash zu,** denn der PSRAM ist nicht erreichbar, während der Flash beschrieben wird.
-- **Wächter:** Kommt ein Kern 5 Sekunden lang nicht zur Ruhe, startet das Gerät neu. Lange Arbeiten am Flash machen deshalb regelmäßig Pausen.
+- **Prozessor:** Im Leerlauf sind beide Kerne zu über 90 Prozent frei.
+- **Wächter:** Kommt ein Kern 5 Sekunden lang nicht zur Ruhe, startet das Gerät neu. Lange Arbeiten am Flash und lange Berechnungen machen deshalb regelmäßig Pausen (`breathe.hpp`).
 
 ## Daten auf dem Gerät
 
@@ -262,6 +267,7 @@ Ins Internet führen nur die Uhrzeit und das Update: Einmal am Tag fragt das Ger
 ## Sicherheit
 
 - **Passwort:** Gespeichert ist nur eine Prüfsumme mit Zufallswert (SHA-256, 10.000 Runden). Falsche Versuche führen zu wachsenden Wartezeiten, gezählt je Absender.
+- **Erste Einrichtung:** Ohne Passwort ist die Web-App nur über das Einrichtungsnetz offen, dessen Passwort am Display steht. Kam das WLAN über USB, verlangt sie im Heimnetz den Code vom Display, bis ein Passwort festgelegt ist.
 - **Anmeldungen und Zugriffsschlüssel:** Das Gerät speichert nur die Prüfsumme. Das Cookie ist für Skripte nicht lesbar und wird von fremden Seiten aus nicht mitgeschickt.
 - **Anfragen, die etwas ändern,** brauchen eine zusätzliche Kopfzeile. Eine fremde Webseite kann sie in deinem Browser nicht auslösen.
 - **Zugriffsschlüssel** dürfen nur die Pfade benutzen, die in `core/access.cpp` stehen. Alles andere ist gesperrt.
@@ -279,7 +285,7 @@ Ins Internet führen nur die Uhrzeit und das Update: Einmal am Tag fragt das Ger
 
 ## Web-App
 
-- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 447 KB. Gepackt belegt sie 142 KB im Image, und so liefert das Gerät sie auch aus.
+- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 498 KB. Gepackt belegt sie 159 KB im Image, und so liefert das Gerät sie auch aus.
 - **Nichts von außen:** keine Schriften, Skripte oder Bilder von anderen Servern.
 - **Aktuelle Werte:** Die Seite fragt sie regelmäßig ab, je nach Seite alle 1 bis 5 Sekunden, und pausiert, solange sie verdeckt ist. WebSockets gibt es nicht.
 - **Schnittstelle:** JSON unter `/api/`. Der Teil, der eigenen Programmen offensteht, ist als OpenAPI 3.1 beschrieben; herunterladen kannst du die Beschreibung vom Gerät unter `/api/openapi.json`.
@@ -303,6 +309,7 @@ Alle Bauschritte laufen in Containern. Außer Docker muss nichts installiert sei
 | `scale` | Die echte `scale.cpp` mit einer simulierten Wägezelle |
 | `plug` | Die echte `plug.cpp` gegen simulierte Shellys |
 | `settings` | Die echte `settings.cpp`: Nach dem Löschen der Einrichtung steht kein Passwort und kein Schlüssel mehr im Flash |
+| `ota` | Die echte `ota.cpp` mit einem simulierten Flash: Das Image kommt Byte für Byte an, der Fortschritt läuft gleichmäßig |
 | `web` | Bau, `svelte-check` und Tests der Logik der Web-App |
 | `flows` | Abläufe im Browser gegen ein simuliertes Gerät |
 | `firmware` | Bau ohne Warnungen des Compilers |

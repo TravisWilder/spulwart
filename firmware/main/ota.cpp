@@ -1,4 +1,5 @@
 #include "ota.hpp"
+#include "breathe.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -7,6 +8,7 @@
 
 #include "esp_app_desc.h"
 #include "esp_app_format.h"
+#include "esp_image_format.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_timer.h"
@@ -23,35 +25,12 @@ std::atomic<bool> g_busy{false};
 constexpr size_t kDescOffset = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
 constexpr int64_t kShowFailureUs = 60LL * 1000000;
 constexpr size_t kEraseBlock = 64 * 1024;
-constexpr int64_t kWorkUs = 200000;
-constexpr int kBreakMs = 20;
 
 std::mutex g_mutex;   // only for the following, never held during flash access
 Progress g_progress;
 int64_t g_failed_at = 0;
-
-// A break for the idle task every 200 ms, otherwise the watchdog restarts the device after 5 s
-// (happened with 0.34.2): while erasing, ESP-IDF pauses only 1 ms per block, and while writing
-// this task never waits if the network is faster than the flash.
-void breathe(int64_t &rested)
-{
-    if (esp_timer_get_time() - rested < kWorkUs) return;
-    vTaskDelay(pdMS_TO_TICKS(kBreakMs));
-    rested = esp_timer_get_time();
-}
-
-// Erase the space for the image in advance, in large blocks: erasing each 4 KB sector while writing
-// limited the update to ~55 KB/s. Not in one go, as esp_ota_begin would do it (breathe).
-esp_err_t begin_erased(const esp_partition_t *p, size_t total, esp_ota_handle_t &ota, int64_t &rested)
-{
-    esp_err_t err = esp_ota_begin(p, p->erase_size, &ota);   // checks the target and erases only one sector
-    for (size_t at = 0; err == ESP_OK && at < total; at += kEraseBlock) {
-        const size_t rest = (total - at + p->erase_size - 1) / p->erase_size * p->erase_size;
-        err = esp_partition_erase_range(p, at, std::min(kEraseBlock, rest));
-        breathe(rested);
-    }
-    return err;
-}
+enum class Whole : uint8_t { Unknown, Yes, No };
+std::atomic<Whole> g_whole{Whole::Unknown};   // is the image in the other place complete?
 
 template <typename Change>
 void change(Change fn)
@@ -83,6 +62,52 @@ const char *phase_name(Phase p)
     return "";
 }
 
+const char *slot_state_name(SlotState s)
+{
+    switch (s) {
+    case SlotState::Active: return "active";
+    case SlotState::Ready: return "ready";
+    case SlotState::Failed: return "failed";
+    case SlotState::Broken: return "broken";
+    case SlotState::Empty: return "empty";
+    }
+    return "";
+}
+
+int slots(Slot (&out)[2])
+{
+    const esp_partition_t *run = esp_ota_get_running_partition(), *other = esp_ota_get_next_update_partition(nullptr);
+    if (run == nullptr) return 0;
+    Slot mine, spare;
+    strlcpy(mine.label, run->label, sizeof(mine.label));
+    strlcpy(mine.version, esp_app_get_description()->version, sizeof(mine.version));
+    mine.state = SlotState::Active;
+    out[0] = mine;
+    if (other == nullptr || other == run) return 1;
+
+    strlcpy(spare.label, other->label, sizeof(spare.label));
+    esp_app_desc_t desc;
+    if (busy()) {
+        spare.state = SlotState::Broken;   // is being overwritten
+    } else if (esp_ota_get_partition_description(other, &desc) == ESP_OK) {
+        strlcpy(spare.version, desc.version, sizeof(spare.version));
+        if (g_whole == Whole::Unknown) {
+            const esp_partition_pos_t at = {.offset = other->address, .size = other->size};
+            esp_image_metadata_t meta = {};
+            g_whole = esp_image_verify(ESP_IMAGE_VERIFY_SILENT, &at, &meta) == ESP_OK ? Whole::Yes : Whole::No;
+        }
+        esp_ota_img_states_t was = ESP_OTA_IMG_UNDEFINED;
+        esp_ota_get_state_partition(other, &was);
+        spare.state = g_whole != Whole::Yes                                               ? SlotState::Broken
+                      : was == ESP_OTA_IMG_INVALID || was == ESP_OTA_IMG_ABORTED ? SlotState::Failed
+                                                                                          : SlotState::Ready;
+    }
+    const bool first = run->address < other->address;
+    out[0] = first ? mine : spare;
+    out[1] = first ? spare : mine;
+    return 2;
+}
+
 const char *Writer::open(size_t total)
 {
     if (!web::own_layout()) return "foreign_layout";
@@ -95,6 +120,25 @@ const char *Writer::open(size_t total)
     t_start_ = esp_timer_get_time();
     change([](Progress &p) { p = {}; p.phase = Phase::Preparing; });
     return nullptr;
+}
+
+// Erases in large blocks, each right before it is written: erasing every 4 KB sector by itself limited
+// the update to ~55 KB/s, and erasing everything in advance left the progress at 0 % for almost 10 s
+// (0.39.0). esp_ota_write does not care when the space was erased.
+esp_err_t Writer::erase_to(size_t end)
+{
+    esp_err_t err = ESP_OK;
+    const int64_t t0 = esp_timer_get_time();
+    while (err == ESP_OK && erased_ < end) {
+        const size_t sector = target_->erase_size;
+        const size_t rest = (total_ - erased_ + sector - 1) / sector * sector;
+        const size_t n = std::min(kEraseBlock, rest);
+        err = esp_partition_erase_range(target_, erased_, n);
+        erased_ += n;
+        breathe(rested_);
+    }
+    erase_us_ += esp_timer_get_time() - t0;
+    return err;
 }
 
 const char *Writer::write(const void *data, size_t len)
@@ -114,16 +158,15 @@ const char *Writer::write(const void *data, size_t len)
         // Stop the display first: erasing disables the flash cache again and again,
         // and the LVGL task would otherwise wait for the display interrupt.
         ui::update_begin();
-        const int64_t t0 = esp_timer_get_time();
-        if (begin_erased(target_, total_, ota_, rested_) != ESP_OK) {
+        // Checks the target and erases only one sector; the rest follows bit by bit (erase_to).
+        if (esp_ota_begin(target_, target_->erase_size, &ota_) != ESP_OK) {
             ui::update_end();
             return "begin";
         }
         started_ = true;
-        stats_.erase_ms = static_cast<uint32_t>((esp_timer_get_time() - t0) / 1000);
-        ESP_LOGI(TAG, "Update %s to %s, %u bytes erased in %lu ms", desc.version, target_->label,
-                 static_cast<unsigned>(total_), static_cast<unsigned long>(stats_.erase_ms));
+        ESP_LOGI(TAG, "Update %s to %s, %u bytes", desc.version, target_->label, static_cast<unsigned>(total_));
     }
+    if (erase_to(written_ + len) != ESP_OK) return "begin";
     const int64_t t0 = esp_timer_get_time();
     if (esp_ota_write(ota_, data, len) != ESP_OK) return "write";
     write_us_ += esp_timer_get_time() - t0;
@@ -153,7 +196,9 @@ void Writer::close(const char *failure)
     if (!locked_) return;
     if (ota_ != 0) esp_ota_abort(ota_);
     ota_ = 0;
+    if (started_) g_whole = Whole::Unknown;
     stats_.bytes = static_cast<uint32_t>(written_);
+    stats_.erase_ms = static_cast<uint32_t>(erase_us_ / 1000);
     stats_.recv_ms = recv_ms;
     stats_.write_ms = static_cast<uint32_t>(write_us_ / 1000);
     stats_.total_ms = static_cast<uint32_t>((esp_timer_get_time() - t_start_) / 1000);

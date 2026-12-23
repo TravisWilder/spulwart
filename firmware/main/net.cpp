@@ -38,7 +38,8 @@ esp_timer_handle_t g_retry_timer = nullptr;
 esp_timer_handle_t g_fallback_timer = nullptr;
 esp_timer_handle_t g_rssi_timer = nullptr;
 esp_timer_handle_t g_reconnect_timer = nullptr;
-bool g_have_credentials = false;
+std::atomic<bool> g_have_credentials{false};
+std::atomic<bool> g_trying{false};   // network from the USB setup, not stored yet
 bool g_ap_active = false;
 int g_retry_delay_s = 1;
 char g_ssid[33] = {};            // network of the station
@@ -159,19 +160,20 @@ void on_scan_done()
 void on_event(void *, esp_event_base_t base, int32_t id, void *data)
 {
     if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
-        esp_wifi_connect();
+        if (g_have_credentials) esp_wifi_connect();   // without a network only for the search (scan)
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
         if (g_searching.exchange(false)) on_scan_done();
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
         const auto *ev = static_cast<wifi_event_sta_disconnected_t *>(data);
         xEventGroupClearBits(g_events, kConnectedBit);
-        events::add(events::Kind::WifiDown, {.value = ev->reason});
+        if (!g_trying && g_have_credentials) events::add(events::Kind::WifiDown, {.value = ev->reason});
         state::update([](state::Common &s) {
             s.net.sta_connected = false;
             s.net.ip[0] = '\0';
             s.net.rssi = 0;
             s.net.channel = 0;
         });
+        if (!g_have_credentials) return;   // the network from the USB setup did not work
         ESP_LOGW(TAG, "Wi-Fi disconnected (reason %d), next attempt in %d s", ev->reason, g_retry_delay_s);
         esp_timer_stop(g_retry_timer);
         esp_timer_start_once(g_retry_timer, static_cast<uint64_t>(g_retry_delay_s) * 1000000);
@@ -214,6 +216,22 @@ esp_err_t make_timer(esp_timer_cb_t cb, const char *name, esp_timer_handle_t *ou
     args.callback = cb;
     args.name = name;
     return esp_timer_create(&args, out);
+}
+
+void configure_station(const std::string &ssid, const std::string &pass)
+{
+    strlcpy(g_ssid, ssid.c_str(), sizeof(g_ssid));
+    wifi_config_t sta = {};
+    // Both fields may be filled completely, then without a terminating zero.
+    memcpy(sta.sta.ssid, ssid.data(), std::min(ssid.size(), sizeof(sta.sta.ssid)));
+    memcpy(sta.sta.password, pass.data(), std::min(pass.size(), sizeof(sta.sta.password)));
+    sta.sta.threshold.authmode = pass.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
+    sta.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
+    // Several access points with the same name: scan all channels and take the strongest,
+    // not the first. This makes connecting take about 2 s longer.
+    sta.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    sta.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
 }
 
 void start_services(const std::string &hostname)
@@ -268,18 +286,8 @@ esp_err_t start()
     ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, nullptr));
 
     if (g_have_credentials) {
-        strlcpy(g_ssid, ssid.c_str(), sizeof(g_ssid));
-        wifi_config_t sta = {};
-        strlcpy(reinterpret_cast<char *>(sta.sta.ssid), ssid.c_str(), sizeof(sta.sta.ssid));
-        strlcpy(reinterpret_cast<char *>(sta.sta.password), pass.c_str(), sizeof(sta.sta.password));
-        sta.sta.threshold.authmode = pass.empty() ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
-        sta.sta.sae_pwe_h2e = WPA3_SAE_PWE_BOTH;
-        // Several access points with the same name: scan all channels and take the strongest,
-        // not the first. This makes connecting take about 2 s longer.
-        sta.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
-        sta.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
         ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
-        ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta));
+        configure_station(ssid, pass);
         ESP_ERROR_CHECK(esp_wifi_start());
         esp_timer_start_once(g_fallback_timer, static_cast<uint64_t>(kFallbackAfterS) * 1000000);
     } else {
@@ -308,6 +316,54 @@ bool wait_connected(TickType_t timeout)
 void reconnect()
 {
     if (connected()) esp_timer_start_once(g_reconnect_timer, 800 * 1000);   // the answer should still reach the browser
+}
+
+std::vector<Network> scan()
+{
+    std::vector<Network> list;
+    if (!g_have_credentials && esp_wifi_set_mode(WIFI_MODE_APSTA) != ESP_OK) return list;
+    const wifi_scan_config_t all = {};
+    if (esp_wifi_scan_start(&all, true) != ESP_OK) return list;
+    static wifi_ap_record_t rec;   // large; only the task of the USB setup gets here
+    while (esp_wifi_scan_get_ap_record(&rec) == ESP_OK) {
+        const char *name = reinterpret_cast<const char *>(rec.ssid);
+        if (name[0] == '\0') continue;   // hidden
+        const auto same = std::find_if(list.begin(), list.end(), [&](const Network &n) { return strcmp(n.ssid, name) == 0; });
+        Network &n = same != list.end() ? *same : list.emplace_back();
+        if (same != list.end() && n.rssi >= rec.rssi) continue;
+        strlcpy(n.ssid, name, sizeof(n.ssid));
+        n.rssi = rec.rssi;
+        n.locked = rec.authmode != WIFI_AUTH_OPEN;
+    }
+    esp_wifi_clear_ap_list();
+    std::sort(list.begin(), list.end(), [](const Network &a, const Network &b) { return a.rssi > b.rssi; });
+    return list;
+}
+
+bool try_network(const std::string &ssid, const std::string &password)
+{
+    if (g_have_credentials || esp_wifi_set_mode(WIFI_MODE_APSTA) != ESP_OK) return false;
+    ESP_LOGI(TAG, "Trying the network from the USB setup");
+    configure_station(ssid, password);
+    g_retry_delay_s = 1;
+    g_trying = true;
+    g_have_credentials = true;
+    esp_wifi_connect();
+    const bool ok = wait_connected(pdMS_TO_TICKS(25000)) &&
+                    settings::set_str(settings::kWifiPass, password) == ESP_OK && settings::set_str(settings::kWifiSsid, ssid) == ESP_OK;
+    g_trying = false;
+    if (ok) {
+        state::update([&](state::Common &s) {
+            s.net.sta_configured = true;
+            strlcpy(s.net.ssid, ssid.c_str(), sizeof(s.net.ssid));
+        });
+        return true;
+    }
+    g_have_credentials = false;
+    esp_timer_stop(g_retry_timer);
+    esp_wifi_disconnect();
+    start_ap();   // if it was already off (network reached, but not stored)
+    return false;
 }
 
 }  // namespace net

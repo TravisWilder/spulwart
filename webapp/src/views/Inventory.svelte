@@ -3,6 +3,7 @@
   import { api, today } from '../lib/api.svelte.js';
   import { t, fmt, ui } from '../lib/i18n.svelte.js';
   import SpoolDialog from './SpoolDialog.svelte';
+  import LabelDialog from './LabelDialog.svelte';
   import AmsPanel from './AmsPanel.svelte';
   import Swatches from './Swatches.svelte';
   import { nfc, watchNfc } from '../lib/nfc.svelte.js';
@@ -13,7 +14,7 @@
   import { parseFilter } from '../lib/filter.js';
   import { COLUMNS, sortSpools } from '../lib/columns.js';
   import { filterOf } from '../lib/route.js';
-  import { views, loadViews, saveViews, MAX_VIEWS } from '../lib/views.svelte.js';
+  import { money, views, loadViews, saveViews, MAX_VIEWS } from '../lib/views.svelte.js';
   import { allTags, isStock, toCsv, spoolFromTag, MAX_TAGS } from '../lib/spools.js';
 
   let spools = $state([]);
@@ -78,6 +79,7 @@
     if (confirm(t('view_delete', { name: v.name }))) store((cur) => ({ list: cur.list.filter((x) => x.name !== v.name) }));
   }
   let columnsOpen = $state(false);
+  let labels = $state(false);   // label dialog
   function toggleColumn(k) {
     store((v) => ({ columns: Object.keys(COLUMNS).filter((c) => (c === k) !== v.columns.includes(c)) }));
   }
@@ -86,6 +88,7 @@
     const v = c.value(s, slots);
     if (v === null || v === undefined || v === '') return '';
     if (c.date) return day(v);
+    if (c.money) return money(v);
     return typeof v === 'number' ? fmt(v, c.digits ?? 0) + (c.unit ?? '') : v;
   }
 
@@ -266,7 +269,8 @@
     <p class="hint">{t('no_spools')}</p>
   {:else if loaded}
     <div class="hint count"><span>{t('count', { n: shown.length, t: spools.length })}</span>
-      <button class="small sec" onclick={exportCsv} disabled={!shown.length} title={t('csv_hint')}>{t('csv_export')}</button></div>
+      <span class="tools"><button class="small sec" onclick={() => (labels = true)} disabled={!shown.length} title={t('label_button_hint')}>{t('labels')}</button>
+      <button class="small sec" onclick={exportCsv} disabled={!shown.length} title={t('csv_hint')}>{t('csv_export')}</button></span></div>
     <div class="table-wrap">
       <table class="inv">
         <thead>
@@ -288,12 +292,12 @@
                 {#if k === 'color'}
                   <td><Swatches spool={s} /></td>
                 {:else if k === 'material'}
-                  <td>{#if isStock(s)}<b class="stock">{s.count} ×</b> {/if}{s.material}{#if s.subtype}<span class="hint gap">{s.subtype}</span>{/if}{#if s.tag}<span class="badge gap" title={allTags(s).join(', ')}>NFC{s.tags?.length ? ` ×${allTags(s).length}` : ''}</span>{/if}{#if slots[s.id] && !views.columns.includes('slot')}<span class="badge gap">{slots[s.id]}</span>{/if}{@render dryBadge(s)}</td>
+                  <td>{#if isStock(s)}<b class="stock">{s.count} ×</b>{' '}{/if}{s.material}{#if s.subtype}<span class="hint gap">{s.subtype}</span>{/if}{#if s.tag}<span class="badge gap" title={allTags(s).join(', ')}>NFC{s.tags?.length ? ` ×${allTags(s).length}` : ''}</span>{/if}{#if slots[s.id] && !views.columns.includes('slot')}<span class="badge gap">{slots[s.id]}</span>{/if}{@render dryBadge(s)}</td>
                 {:else if k === 'dried'}
                   <td class="num extra" data-label={t(c.title)}>{#if s.dried}<span class={['dry', dryState(s, views.care)]} title={dryText(s, t)}>{cell(c, s)}</span>{/if}</td>
                 {:else if k === 'remaining_g'}
                   <td class="num rest">
-                    {#if isStock(s)}<span class="hint">{t('stock_each')}</span> {/if}{grams(s.remaining_g)}{#if s.weigh_needed}<span class="badge warn gap" title={t('weigh_needed_hint')}>{t('weigh_badge')}</span>{/if}
+                    {#if isStock(s)}<span class="hint">{t('stock_each')}</span>{' '}{/if}{grams(s.remaining_g)}{#if s.weigh_needed}<span class="badge warn gap" title={t('weigh_needed_hint')}>{t('weigh_badge')}</span>{/if}
                     {#if fill(s) !== null}<span class={['meter', s.remaining_g < views.low && 'low']} title={`${Math.round(fill(s))} %`}><span style="width:{fill(s)}%"></span></span>{/if}
                   </td>
                 {:else if k === 'location'}
@@ -328,7 +332,10 @@
   <SpoolDialog spool={editing} {materials} {brands} {spools} slot={slotKeys[editing.id] ?? null} slotName={slots[editing.id] ?? ''} onsaved={saved} onclose={() => (editing = null)} />
 {/if}
 
+{#if labels}<LabelDialog spools={shown} onclose={() => (labels = false)} />{/if}
+
 <style>
+  .tools { display: inline-flex; gap: 6px; }
   .scan { margin-top: 10px; gap: 8px 12px; }
   .count { margin: 10px 0 4px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   td.rest .meter { width: 64px; margin-left: auto; }
@@ -339,7 +346,7 @@
   .view .x { margin-left: -1px; padding-inline: 8px; }
   .menu { position: relative; }
   .menu summary { cursor: pointer; font-size: 13px; color: var(--dim); padding: 4px 6px; }
-  .pop { position: absolute; z-index: 5; top: 100%; left: 0; width: max-content; max-width: min(420px, 86vw); display: grid; gap: 4px; padding: 10px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0008; }
+  .pop { position: absolute; z-index: 5; top: 100%; left: 0; width: max-content; max-width: min(420px, 86vw); display: grid; gap: 4px; padding: 10px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px var(--shade); }
   .help { grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13px; width: min(560px, 86vw); max-width: none; }
   .help .hint { grid-column: 1 / -1; margin: 4px 0 0; }
   .dry::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--dim); }

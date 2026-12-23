@@ -155,13 +155,13 @@
   .loc-list button.icon { padding: 2px 4px; }
   .marked { border-color: var(--acc); box-shadow: 0 0 0 1px var(--acc); }
   .loc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; margin-top: 12px; }
-  .loc { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; background: #ffffff03; }
+  .loc { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; background: var(--tint); }
   .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
   .bar span { display: block; height: 100%; background: var(--acc); border-radius: 3px; }
   .loc-list { list-style: none; margin: 0; padding: 0; display: grid; }
-  .loc-list li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; padding: 4px 2px; border-top: 1px solid #2a323b80; }
+  .loc-list li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; padding: 4px 2px; border-top: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
   .loc-list li:first-child { border-top: 0; }
-  .loc-list li:hover { background: #ffffff06; }
+  .loc-list li:hover { background: var(--tint); }
   .loc-list a { text-decoration: none; font-variant-numeric: tabular-nums; }
   .loc-list a:hover { text-decoration: underline; }
   .todo { max-width: 820px; margin-bottom: 16px; }

@@ -49,7 +49,7 @@ const TEXT = {
 const NUMBER = {
   id: (s) => s.id, left: (s) => known(s.remaining_g), label: (s) => known(s.label_g), empty: (s) => known(s.empty_g),
   gross: (s) => known(s.gross_g), used: (s) => s.used_g ?? 0, printed: (s) => s.printed_g ?? 0, td: (s) => (s.td > 0 ? s.td : null),
-  place: (s) => s.place || null, count: countOf, nozzle: (s) => s.nozzle_max_c || null,
+  place: (s) => s.place || null, price: (s) => (s.price > 0 ? s.price : null), count: countOf, nozzle: (s) => s.nozzle_max_c || null,
   dried: (s) => s.dried || null, used_at: (s) => s.used_at || null, created: (s) => s.created || null, updated: (s) => s.updated || null,
 };
 const DATES = ['created', 'updated', 'dried', 'used_at'];
@@ -66,7 +66,7 @@ const NAMES = {
   ort: 'location', location: 'location', notiz: 'note', note: 'note', profil: 'profile', profile: 'profile', tag: 'tag', fach: 'slot', slot: 'slot',
   nr: 'id', nummer: 'id', id: 'id', rest: 'left', left: 'left', remaining: 'left', nenn: 'label', label: 'label', leergewicht: 'empty', empty: 'empty',
   brutto: 'gross', gross: 'gross', verbraucht: 'used', used: 'used', gedruckt: 'printed', printed: 'printed', td: 'td', platz: 'place', place: 'place',
-  anzahl: 'count', count: 'count', düse: 'nozzle', duese: 'nozzle', nozzle: 'nozzle', angelegt: 'created', created: 'created',
+  preis: 'price', price: 'price', anzahl: 'count', count: 'count', düse: 'nozzle', duese: 'nozzle', nozzle: 'nozzle', angelegt: 'created', created: 'created',
   getrocknet: 'dried', dried: 'dried', benutzt: 'used_at', lastused: 'used_at', last_used: 'used_at',
   geändert: 'updated', geaendert: 'updated', updated: 'updated',
 };
@@ -103,7 +103,7 @@ function number(text, field) {
     const d = text.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
     return d ? new Date(Number(d[3]), Number(d[2]) - 1, Number(d[1])).getTime() / 1000 : NaN;
   }
-  const m = text.toLowerCase().match(/^(\d+(?:[.,]\d+)?)(kg|g|mm|°c|c)?$/);
+  const m = text.toLowerCase().match(/^(\d+(?:[.,]\d+)?)(kg|g|mm|°c|c|€|eur)?$/);
   return m ? Number(m[1].replace(',', '.')) * (m[2] === 'kg' ? 1000 : 1) : NaN;
 }
 

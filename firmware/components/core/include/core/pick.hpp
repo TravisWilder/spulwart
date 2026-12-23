@@ -17,12 +17,13 @@ struct Entry {
     bool material_ok = true;            // matches the material of the slot or tag
     bool taken = false;                 // is in another slot or already has a tag
     bool previous = false;              // was the last one in this slot
+    uint32_t weight_dist = UINT32_MAX;  // difference to the weight on the scale, UINT32_MAX = unknown
     uint32_t color_dist = UINT32_MAX;   // distance to the slot's color, UINT32_MAX = unknown
 };
 using List = std::vector<Entry, PsramAlloc<Entry>>;
 
 // The slot's previous spool first (if it is free), then matching material; within that
-// free ones before taken ones, then the closest color, then by number.
+// free ones before taken ones, then the closest weight, the closest color, then by number.
 void sort(List &list);
 
 // For a slot: material = as reported by the printer ("" = all match), rgb only with has_color.
@@ -49,6 +50,12 @@ List for_slot(const Inventory &inv, const char *material, uint32_t rgb, bool has
 }
 
 // For an unknown tag: spools without a tag first (stocks too, one is split off); material from the tag ("" = all).
-List for_tag(const Inventory &inv, const char *material);
+// gross_g: what lies on the scale meanwhile, 0 = nothing; the spool that should weigh about that comes first.
+List for_tag(const Inventory &inv, const char *material, int32_t gross_g = 0);
+
+// Templates for a new spool "like an existing one": each filament (material, type, brand, color) once,
+// represented by its latest spool. Used-up ones first, the most recent at the top: those get bought again.
+// Matching material as above.
+List templates(const Inventory &inv, const char *material);
 
 }  // namespace core::pick

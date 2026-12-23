@@ -9,6 +9,7 @@
 //                                     filament needed according to a print file,
 //                                     with layers=1 also the evaluation of the G-code
 //   GET /api/printer/readtest?path=…&runs=n   the same n times in the task "usage"
+#include <cmath>
 #include <cstring>
 #include <new>
 #include <string>
@@ -22,10 +23,12 @@
 #include "ftps.hpp"
 #include "printer.hpp"
 #include "ams.hpp"
+#include "inventory.hpp"
 #include "printjob.hpp"
 #include "settings.hpp"
 #include "usage.hpp"
 #include "web_internal.hpp"
+#include "psram.hpp"
 
 namespace web::internal {
 namespace {
@@ -263,7 +266,7 @@ esp_err_t get_job(httpd_req_t *req)
     ftps::Session s;
     esp_err_t r = ESP_OK;
     if (!open_session(s, req, r)) return r;
-    static core::slice::Plate p;   // 16 filaments: not on the stack
+    static core::slice::Plate &p = keep<core::slice::Plate>();   // 16 filaments: not on the stack
     const bool layers = query_param(req, "layers", "0") == "1";
     std::string err;
     JsonDocument doc(json_alloc());
@@ -323,6 +326,16 @@ esp_err_t get_read_test(httpd_req_t *req)
 }
 #endif  // CONFIG_SPULWART_DEV_API
 
+// What this much filament of the spool cost, from the price of the full spool. Nothing if that is unknown.
+void put_cost(JsonObject o, uint32_t spool, double grams)
+{
+    double cost = 0;
+    inv::read([&](const core::Inventory &inv) {
+        if (const core::Spool *s = inv.find(spool)) cost = s->cost_of(grams);
+    });
+    if (cost > 0) o["cost"] = std::round(cost * 100) / 100;
+}
+
 // Consumption: running job and the last ones accounted for.
 esp_err_t get_usage(httpd_req_t *req)
 {
@@ -366,6 +379,7 @@ esp_err_t get_usage(httpd_req_t *req)
                 o["grams"] = l.grams;
                 o["live_g"] = c.live[i];
                 if (c.live_exact[i]) o["exact"] = true;
+                put_cost(o, l.spool, l.grams);
             }
         }
         cur["layers"] = usage::layer_state_name(c.layers);
@@ -410,6 +424,7 @@ esp_err_t get_usage(httpd_req_t *req)
                 it["weigh"] = true;
             } else {
                 it["g"] = r.items[i].dg / 10.0;
+                put_cost(it, r.items[i].spool, r.items[i].dg / 10.0);
                 if (r.items[i].flags & usage::kItemWeigh) it["weigh"] = true;   // estimated
             }
             if (r.items[i].flags & usage::kItemRefill) it["from_layer"] = r.items[i].from_layer;

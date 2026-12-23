@@ -1,14 +1,23 @@
 :root {
   --bg: #101418; --card: #1a2027; --line: #2a323b; --fg: #e8eef2; --dim: #9aa7b2;
   --acc: #3fa7d6; --bad: #e5534b; --ok: #46b97a; --warn: #d6a33f;
+  --tint: #ffffff04; --hover: #ffffff0d; --row: #20272f; --foot: #161b21; --shade: #0008; --veil: #000a;
+  --head: color-mix(in srgb, var(--bg) 95%, transparent);
   color-scheme: dark;
+}
+/* Light design: the same roles, text and signal colours dark enough for a white background (lib/theme.svelte.js). */
+:root[data-theme=light] {
+  --bg: #f2f4f6; --card: #ffffff; --line: #d3dae0; --fg: #1a2027; --dim: #586570;
+  --acc: #17709c; --bad: #bf332b; --ok: #1d7a49; --warn: #8a5d00;
+  --tint: #00000005; --hover: #0000000d; --row: #f2f6f9; --foot: #f7f9fa; --shade: #0003; --veil: #0006;
+  color-scheme: light;
 }
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
 a { color: var(--acc); } a:visited { color: var(--acc); }
 /* The header stays visible while scrolling (long inventory lists). */
 header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
-  position: sticky; top: 0; z-index: 10; background: #101418f2; backdrop-filter: blur(6px); }
+  position: sticky; top: 0; z-index: 10; background: var(--head); backdrop-filter: blur(6px); }
 header h1 { font-size: 18px; margin: 0; font-weight: 650; letter-spacing: .2px; }
 /* State of the device (App.svelte): printer connected, none connected, device gone, update running. */
 header .lamp { --c: var(--dim); display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 9px 0 3px;
@@ -18,7 +27,7 @@ header .lamp.ok { --c: var(--ok); } header .lamp.lost { --c: var(--bad); } heade
 @media (prefers-reduced-motion: reduce) { header .lamp.update { animation: none; } }
 header nav { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
 header nav button { background: transparent; color: var(--dim); border-color: transparent; }
-header nav button:hover { color: var(--fg); background: #ffffff08; }
+header nav button:hover { color: var(--fg); background: var(--hover); }
 header nav button.active { color: var(--fg); border-color: var(--line); background: var(--card); }
 main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
@@ -37,17 +46,17 @@ input:disabled { color: var(--dim); }
 input[type=file] { padding: 6px; color: var(--dim); font-size: 14px; }
 input[type=file]::file-selector-button { margin-right: 10px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line);
   background: var(--card); color: var(--fg); font: inherit; cursor: pointer; }
-input[type=file]::file-selector-button:hover { background: #ffffff10; }
+input[type=file]::file-selector-button:hover { background: var(--hover); }
 input[type=color] { padding: 2px; height: 36px; width: 48px; }
 textarea { min-height: 70px; resize: vertical; }
 button { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--acc); color: #fff; font: inherit; cursor: pointer; }
 button:hover:not(:disabled) { filter: brightness(1.08); }
 button.sec { background: transparent; color: var(--fg); }
-button.sec:hover:not(:disabled) { background: #ffffff0d; filter: none; }
+button.sec:hover:not(:disabled) { background: var(--hover); filter: none; }
 /* Button with only an icon (duplicate, delete): the name is in title and aria-label. */
 button.icon { padding: 5px 6px; line-height: 0; color: var(--dim); vertical-align: middle; }
 button.icon:hover:not(:disabled) { color: var(--fg); }
-button.icon.danger-hover:hover:not(:disabled) { color: var(--bad); border-color: #e5534b66; }
+button.icon.danger-hover:hover:not(:disabled) { color: var(--bad); border-color: var(--bad); }
 button.icon svg { width: 16px; height: 16px; }
 button.danger { background: var(--bad); }
 a.btn { display: inline-block; padding: 8px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--acc); color: #fff; text-decoration: none; }
@@ -82,14 +91,14 @@ th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line
 th { color: var(--dim); font-weight: 500; cursor: pointer; user-select: none; white-space: nowrap; }
 td.num, th.num { text-align: right; }
 tr.archived td { color: var(--dim); }
-tbody tr:hover { background: #20272f; }
+tbody tr:hover { background: var(--row); }
 .table-wrap { overflow-x: auto; }
 .swatches { display: inline-flex; gap: 2px; }
 .swatch { display: inline-block; width: 18px; height: 18px; border-radius: 4px; border: 1px solid #0006; box-shadow: inset 0 0 0 1px #ffffff2e; vertical-align: middle; }
 .actions { white-space: nowrap; text-align: right; }
 .actions button { vertical-align: middle; }
 dialog { background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; width: min(720px, 96vw); padding: 0;
-  max-height: 92vh; box-shadow: 0 20px 60px #000a; }
+  max-height: 92vh; box-shadow: 0 20px 60px var(--shade); }
 dialog { overflow: hidden; }
 dialog.narrow { width: min(520px, 96vw); }
 dialog > form { display: flex; flex-direction: column; max-height: 92vh; }
@@ -97,20 +106,20 @@ dialog > form { display: flex; flex-direction: column; max-height: 92vh; }
 .dlg-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
 .dlg-head h2 { margin: 0; flex: 1; }
 .dlg-body { padding: 4px 16px 12px; overflow-y: auto; }
-.dlg-foot { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); background: #161b21; border-radius: 0 0 10px 10px; }
+.dlg-foot { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 12px 16px; border-top: 1px solid var(--line); background: var(--foot); border-radius: 0 0 10px 10px; }
 .dlg-section { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--dim); margin: 16px 0 2px; font-weight: 600; }
-dialog::backdrop { background: #000a; }
+dialog::backdrop { background: var(--veil); }
 .gap { margin-left: 6px; }
 .badge { font-size: 12px; padding: 1px 6px; border-radius: 10px; border: 1px solid var(--line); color: var(--dim); }
 .badge.warn { border-color: var(--warn); color: var(--warn); }
-.badge.acc { border-color: #3fa7d688; color: var(--acc); }
+.badge.acc { border-color: color-mix(in srgb, var(--acc) 55%, transparent); color: var(--acc); }
 .badge.bad { border-color: var(--bad); color: var(--bad); }
 
 /* Notice box (explanation, warning, scanned tag). */
 .callout { border: 1px solid var(--line); border-left: 3px solid var(--acc); border-radius: 6px; padding: 8px 12px; font-size: 13px; background: var(--bg); }
-.callout.warn { border-color: #d6a33f55; border-left-color: var(--warn); }
-.callout.ok { border-color: #46b97a55; border-left-color: var(--ok); }
-.callout.bad { border-color: #e5534b55; border-left-color: var(--bad); }
+.callout.warn { border-color: color-mix(in srgb, var(--warn) 35%, transparent); border-left-color: var(--warn); }
+.callout.ok { border-color: color-mix(in srgb, var(--ok) 35%, transparent); border-left-color: var(--ok); }
+.callout.bad { border-color: color-mix(in srgb, var(--bad) 35%, transparent); border-left-color: var(--bad); }
 
 /* Form in groups: heading and one sentence of explanation on the left, the fields on the right. */
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); margin-left: 6px; vertical-align: 2px; }   /* tab with unsaved input */
@@ -151,4 +160,11 @@ dialog::backdrop { background: #000a; }
   table.inv td.rest { margin-left: auto; font-weight: 600; white-space: nowrap; }
   table.inv td.where { flex-basis: 100%; color: var(--dim); font-size: 13px; }
   table.inv td.actions { flex-basis: 100%; text-align: left; }
+}
+
+/* Labels (LabelDialog.svelte): on paper only the labels, on the screen never. */
+@media screen { .print-labels { display: none; } }
+@media print {
+  body.labels { background: #fff; }
+  body.labels > :not(.print-labels) { display: none !important; }
 }

@@ -10,6 +10,7 @@
   import TimezoneField from './TimezoneField.svelte';
   import ScalePanel from './ScalePanel.svelte';
   import SpoolTypesPanel from './SpoolTypesPanel.svelte';
+  import PricePanel from './PricePanel.svelte';
   import PrinterSettings from './PrinterSettings.svelte';
   import ControlAccess from './ControlAccess.svelte';
   import HaPanel from './HaPanel.svelte';
@@ -23,12 +24,12 @@
 
   // Fields per form. secret: write-only, the stored value is never returned.
   const forms = {
-    general: { plain: ['web_open', 'screen_off', 'brightness', 'rotated', 'timezone', 'timezone_name'], secret: ['web_password'] },
+    general: { plain: ['web_open', 'screen_off', 'brightness', 'rotated', 'ask_second', 'ask_place', 'timezone', 'timezone_name'], secret: ['web_password'] },
     network: { plain: ['wifi_ssid', 'hostname'], secret: ['wifi_pass'] },
     printer: { plain: ['printer_name', 'printer_host', 'printer_serial'], secret: ['printer_code'] },
   };
   const defaults = {
-    web_password: '', web_open: false, screen_off: 300, brightness: 80, rotated: false, timezone: '', timezone_name: '',
+    web_password: '', web_open: false, screen_off: 300, brightness: 80, rotated: false, ask_second: true, ask_place: true, timezone: '', timezone_name: '',
     wifi_ssid: '', wifi_pass: '', hostname: '',
     printer_name: '', printer_host: '', printer_serial: '', printer_code: '',
   };
@@ -74,7 +75,7 @@
     const names = firstSetup ? Object.keys(forms) : [form];
     const body = {};
     for (const k of names.flatMap((n) => forms[n].plain)) {
-      if (firstSetup && ['web_open', 'screen_off', 'brightness', 'rotated'].includes(k)) continue;   // only configurable once the password is set
+      if (firstSetup && ['web_open', 'screen_off', 'brightness', 'rotated', 'ask_second', 'ask_place'].includes(k)) continue;   // only configurable once the password is set
       body[k] = typeof f[k] === 'string' ? f[k].trim() : f[k];
     }
     const secrets = names.flatMap((n) => forms[n].secret);
@@ -141,6 +142,9 @@
       </div>
       <p class="hint wide">{t('screen_off_hint')}</p>
       <label class="check wide"><input type="checkbox" bind:checked={f.rotated}> {t('rotated')}</label>
+      <h4 class="wide">{t('ask_title')}</h4>
+      <label class="check wide"><input type="checkbox" bind:checked={f.ask_second}> {t('ask_second')}</label>
+      <label class="check wide"><input type="checkbox" bind:checked={f.ask_place}> {t('ask_place')}</label>
     </div>
   </div>
 {/snippet}
@@ -235,6 +239,7 @@
         {@render savebar('general')}
       </form>
     </section>
+    <PricePanel />
   {:else if sub === 'network'}
     <section>
       <h2>{t('set_network')}</h2>
@@ -270,5 +275,6 @@
   .subtabs a:focus-visible { outline-offset: -2px; }
   .subtabs a.active { color: var(--fg); border-bottom-color: var(--acc); }
   .fields label:not(.check) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  h4 { margin: 6px 0 0; font-size: 14px; font-weight: 600; }
   .first-hint { margin-bottom: 12px; }
 </style>

@@ -19,12 +19,15 @@
 #include "drying.hpp"
 #include "json_alloc.hpp"
 #include "core/access.hpp"
+#include "core/extruder.hpp"
+#include "core/health.hpp"
 #include "core/json_text.hpp"
 #include "ams.hpp"
 #include "apikeys.hpp"
 #include "backup.hpp"
 #include "events.hpp"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_https_server.h"
@@ -204,8 +207,33 @@ Session *find_session(httpd_req_t *req)
     return nullptr;
 }
 
-// Without a password set, the device is in initial setup and open.
-// Initial setup requires a password before a Wi-Fi network is saved.
+// Without a password set, the device is in initial setup. Through its own access point (its password is
+// on the display) it is open. In the home network, after Wi-Fi was entered over USB (improv.cpp), the
+// setup asks for the code on the display, so that nobody else on the network can take the device over.
+bool open_setup()
+{
+    return !settings::password_set() && state::read([](const state::Common &s) { return !s.net.sta_configured && !s.net.sta_connected; });
+}
+
+void make_setup_code()
+{
+    // Without characters that are easily confused (0/O, 1/l/I).
+    static const char kAlphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
+    state::update([](state::Common &s) {
+        for (size_t i = 0; i + 1 < sizeof(s.net.setup_code); i++) s.net.setup_code[i] = kAlphabet[esp_random() % (sizeof(kAlphabet) - 1)];
+    });
+}
+
+bool setup_code_ok(const std::string &code)
+{
+    char want[sizeof(state::Net::setup_code)];
+    state::read([&](const state::Common &s) { memcpy(want, s.net.setup_code, sizeof(want)); return 0; });
+    if (want[0] == '\0' || code.size() != strlen(want)) return false;
+    unsigned diff = 0;
+    for (size_t i = 0; i < code.size(); i++) diff |= static_cast<unsigned char>(code[i]) ^ static_cast<unsigned char>(want[i]);
+    return diff == 0;
+}
+
 // Web access without a password (explicitly turned on by the user). A password
 // stays stored and applies again as soon as the setting is off.
 std::atomic<bool> g_web_open{false};
@@ -213,7 +241,7 @@ std::atomic<bool> g_web_open{false};
 bool authorized(httpd_req_t *req)
 {
     if (apikeys::present(req)) return apikeys::check(req) == apikeys::Check::Ok;
-    return !settings::password_set() || g_web_open.load() || find_session(req) != nullptr;
+    return open_setup() || g_web_open.load() || find_session(req) != nullptr;
 }
 
 std::atomic<bool> g_web_control{false};
@@ -316,7 +344,7 @@ bool password_ok(httpd_req_t *req, const std::string &password, const char *wron
         result = send_error(req, "429 Too Many Requests", "wait");
         return false;
     }
-    if (!settings::check_password(password)) {
+    if (settings::password_set() ? !settings::check_password(password) : !setup_code_ok(password)) {
         g_login_guard.failed(who, now);
         ESP_LOGW(TAG, "Login failed");
         events::add(events::Kind::LoginFailed);
@@ -486,6 +514,15 @@ esp_err_t get_status(httpd_req_t *req)
     dev["heap_psram"] = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
     dev["partition"] = esp_ota_get_running_partition()->label;
     dev["own_layout"] = own_layout();
+    ota::Slot slots[2];
+    const int places = ota::slots(slots);
+    JsonArray list = dev["slots"].to<JsonArray>();
+    for (int i = 0; i < places; i++) {
+        JsonObject o = list.add<JsonObject>();
+        o["label"] = core::text(slots[i].label);
+        o["version"] = core::text(slots[i].version);
+        o["state"] = ota::slot_state_name(slots[i].state);
+    }
 
     JsonObject net = doc["net"].to<JsonObject>();
     if (!apikeys::present(req)) {   // other programs don't need this
@@ -592,6 +629,27 @@ esp_err_t get_status(httpd_req_t *req)
         pr["active_slot"] = s.printer.active_slot;
         pr["active"] = where;
     }
+    // Two nozzles: the slot each one has loaded.
+    for (int e = 0; e < state::kMaxExtruders; e++) {
+        if (s.printer.nozzle_slot[e] == 0xFFFF) continue;
+        pr["loaded"][e == core::extruder::kRight ? "right" : "left"] = s.printer.nozzle_slot[e];
+    }
+    // Spools that will not last for the running print.
+    if (s.printer.short_count > 0) {
+        JsonArray list = pr["short"].to<JsonArray>();
+        for (int i = 0; i < s.printer.short_count; i++) {
+            const core::enough::Short &x = s.printer.shorts[i];
+            char where[16];
+            ams::short_name(x.slot, where, sizeof(where));
+            JsonObject o = list.add<JsonObject>();
+            o["spool"] = x.spool;
+            o["slot"] = x.slot;
+            o["where"] = where;
+            o["missing_g"] = x.missing_g;
+            o["reserve_g"] = x.reserve_g;   // on other spools of the same filament in the AMS
+            o["refill"] = x.refill_helps();
+        }
+    }
     // Raw values for the active slot (diagnostics).
     JsonObject ex = pr["extruder_raw"].to<JsonObject>();
     ex["tray_now"] = s.printer.tray_now;
@@ -658,6 +716,12 @@ esp_err_t get_status(httpd_req_t *req)
             scale["stable"] = s.scale.stable;
         }
     }
+    // What is wrong with the reader or the scale, like on the display.
+    using core::health::Finding;
+    if (const Finding f = core::health::find(s.nfc.reader == state::NfcReader::NotFound, s.scale.connected, s.scale.calibrated,
+                                             static_cast<Finding>(s.scale.finding)); f != Finding::None) {
+        doc["finding"] = core::health::name(f);
+    }
     return send_json(req, doc);
 }
 
@@ -684,6 +748,8 @@ esp_err_t get_config(httpd_req_t *req)
     doc["screen_off"] = ui::screen_off();
     doc["brightness"] = ui::brightness();
     doc["rotated"] = ui::rotated();
+    doc["ask_second"] = ui::ask_second();
+    doc["ask_place"] = ui::ask_place();
     return send_json(req, doc);
 }
 
@@ -768,6 +834,7 @@ esp_err_t post_config(httpd_req_t *req)
     if (!new_password.empty()) {
         if (settings::set_password(new_password) != ESP_OK) return send_error(req, "500 Internal Server Error", "storage");
         clear_sessions();   // end all sessions
+        state::update([](state::Common &s) { s.net.setup_code[0] = '\0'; });
     }
     // Can only be turned off after a password has been set (never open during initial setup).
     if (has_open && want_open != g_web_open.load() && settings::password_set()) {
@@ -801,6 +868,8 @@ esp_err_t post_config(httpd_req_t *req)
     if (has_screen_off) stored = ui::set_screen_off(screen_off) && stored;
     if (has_brightness) stored = ui::set_brightness(brightness) && stored;
     if (in["rotated"].is<bool>()) stored = ui::set_rotated(in["rotated"].as<bool>()) && stored;   // false: display busy
+    if (in["ask_second"].is<bool>()) stored = ui::set_ask_second(in["ask_second"].as<bool>()) && stored;
+    if (in["ask_place"].is<bool>()) stored = ui::set_ask_place(in["ask_place"].as<bool>()) && stored;
     if (lang) {
         put(settings::kLanguage, lang);
         i18n::set_lang(i18n::parse(lang));
@@ -946,7 +1015,7 @@ esp_err_t get_diag(httpd_req_t *req)
         for (uint32_t i = 0; i < c.count; i++) o["pc"].add(c.pc[i]);
     }
     {
-        static diag::Mark m[diag::kMaxMarks];   // httpd serves one request after the other
+        EXT_RAM_BSS_ATTR static diag::Mark m[diag::kMaxMarks];   // httpd serves one request after the other
         const size_t n = diag::marks(m, diag::kMaxMarks);
         JsonArray a = doc["marks"].to<JsonArray>();
         for (size_t i = 0; i < n; i++) {
@@ -958,7 +1027,7 @@ esp_err_t get_diag(httpd_req_t *req)
         }
     }
     {
-        static diag::Drop d[diag::kMaxDrops];
+        EXT_RAM_BSS_ATTR static diag::Drop d[diag::kMaxDrops];
         const size_t n = diag::drops(d, diag::kMaxDrops);
         JsonArray a = doc["drops"].to<JsonArray>();
         for (size_t i = 0; i < n; i++) {
@@ -969,7 +1038,7 @@ esp_err_t get_diag(httpd_req_t *req)
         }
     }
     {
-        static diag::Gap g[diag::kMaxGaps];
+        EXT_RAM_BSS_ATTR static diag::Gap g[diag::kMaxGaps];
         uint32_t longest[2] = {};
         const size_t n = diag::gaps(g, diag::kMaxGaps, longest);
         JsonObject o = doc["idle"].to<JsonObject>();
@@ -983,7 +1052,7 @@ esp_err_t get_diag(httpd_req_t *req)
         }
     }
     {
-        static diag::Load l[diag::kMaxTasks];
+        EXT_RAM_BSS_ATTR static diag::Load l[diag::kMaxTasks];
         uint32_t window_ms = 0;
         const size_t n = diag::load(l, diag::kMaxTasks, window_ms);
         JsonObject load = doc["load"].to<JsonObject>();
@@ -1258,6 +1327,7 @@ esp_err_t start()
         memset(g_sessions, 0, sizeof(g_sessions));
     }
     apikeys::load();
+    if (!settings::password_set()) make_setup_code();
     httpd_handle_t server = nullptr;
     // During setup (no Wi-Fi yet) always without HTTPS: the browser would show a warning there.
     const bool want_https = https::enabled() && settings::password_set() && !settings::get_str(settings::kWifiSsid).empty();

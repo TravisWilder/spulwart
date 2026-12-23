@@ -19,6 +19,7 @@ inline constexpr int kMoreTags = 2;          // additional tags besides the firs
 inline constexpr int32_t kUnknown = -1;     // weight unknown
 inline constexpr int32_t kMaxWeightG = 20000;
 inline constexpr int32_t kMaxKeptMin = 20 * 366 * 24 * 60;
+inline constexpr int32_t kMaxPriceCt = 99999999;
 inline constexpr int kMaxCount = 999;        // spools in one stock
 
 struct Spool {
@@ -36,6 +37,7 @@ struct Spool {
     uint16_t td_e2 = 0;            // TD value (transmission distance in mm, for HueForge) in 1/100, 0 = unknown
     int16_t nozzle_min_c = 0;      // 0 = unknown
     int16_t nozzle_max_c = 0;
+    int32_t price_ct = 0;          // what the full spool cost, in 1/100 of the currency, 0 = unknown
     int32_t label_g = kUnknown;    // nominal weight of the filament according to the label
     int32_t empty_g = kUnknown;    // empty weight of the spool
     int32_t gross_g = kUnknown;    // last weighed, including the spool
@@ -64,6 +66,7 @@ struct Spool {
     // otherwise unknown. The consumption since the weighing is subtracted from it.
     int32_t remaining_g() const;
     bool stock() const { return count >= 2; }
+    double cost_of(double grams) const { return price_ct > 0 && label_g > 0 && grams > 0 ? price_ct / 100.0 * grams / label_g : 0; }   // 0 = unknown
     // Without anything that belongs only to a single spool? Required for a stock.
     bool unused() const;
     // Book the consumption of a print (grams, rounded to 0.1 g).

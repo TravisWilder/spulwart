@@ -23,6 +23,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "i18n.hpp"
+#include "improv.hpp"
 #include "inventory.hpp"
 #include "light.hpp"
 #include "net.hpp"
@@ -126,6 +127,7 @@ extern "C" void app_main()
     heap_mark("net");
     plug::start();   // queries the smart plug right away
     ESP_ERROR_CHECK(web::start());
+    improv::start();    // Wi-Fi over USB, only while no network is stored
     updater::start();   // looks for a new version once a day
     heap_mark("web");
     printer::start();

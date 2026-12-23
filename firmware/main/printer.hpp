@@ -21,8 +21,8 @@ std::string hms_raw(int printer);
 // Read the settings again and reconnect; -1 = all. This also starts a new printer.
 void reload(int printer = -1);
 
-// The printer's smart plug was switched (plug.cpp): close the connection right away or,
-// after switching on, try more often for a while.
+// The printer's smart plug was switched (plug.cpp): close the connection right away and leave the printer
+// alone until it has power again; after switching on, try more often for a while.
 void power_changed(int printer, bool on);
 
 // Wakes the printer task for usage::poll() and autodry::poll() (work that needs an internal stack).

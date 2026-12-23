@@ -80,6 +80,7 @@
 
 {#snippet trayBox(tr)}
   {const active = $derived(tr.slot === s.printer.active_slot)}
+  {const nozzles = $derived(['left', 'right'].filter((n) => s.printer.loaded?.[n] === tr.slot))}
   <button type="button" class={['tray', !tr.loaded && 'empty', active && 'active']} title={active ? t('ams_active') : t('slot_open')}
     style={tr.loaded ? `background:${tr.color};color:${textColor(tr.color)}` : ''} onclick={() => openSlot(tr)}>
     <span class="sr">{tr.name}: </span>
@@ -87,6 +88,7 @@
     {#if tr.spool_id}<b>#{tr.spool_id}</b>{/if}
     {#if tr.spool_g !== undefined}<span class="g">{tr.spool_g} g</span>
     {:else if tr.remain_pct !== undefined}<span class="g">{tr.remain_pct} %</span>{/if}
+    {#if nozzles.length}<span class="nozzles">{#each nozzles as n (n)}<i title={t('nozzle_side', { side: t('nozzle_' + n) })}>{t(n === 'right' ? 'nozzle_r' : 'nozzle_l')}</i>{/each}</span>{/if}
   </button>
 {/snippet}
 
@@ -132,7 +134,7 @@
     <div class="devs">
       {@render card(icoWifi, t('wifi'), s.net.rssi ? t('wifi_q' + signal) : '–', s.net.rssi ? [`${s.net.rssi} dBm`, s.net.channel && t('wifi_channel', { n: s.net.channel })].filter(Boolean).join(' · ') : '', signal > 1 ? 'ok' : 'warn', s.net.ip, rejoinButton)}
       {#if s.nfc}
-        {@render card(icoNfc, t('nfc'), t('nfc_' + s.nfc.reader), s.nfc.reader === 'ready' ? t('nfc_chip', { fw: s.nfc.firmware }) : s.nfc.reader === 'not_found' ? t('nfc_check') : '',
+        {@render card(icoNfc, t('nfc'), t('nfc_' + s.nfc.reader), s.nfc.reader === 'ready' ? t('nfc_chip', { fw: s.nfc.firmware }) : s.nfc.reader === 'not_found' && !s.finding ? t('nfc_check') : '',
           s.nfc.reader === 'ready' ? 'ok' : s.nfc.reader === 'not_found' ? 'bad' : '')}
       {/if}
       {#if !s.scale.connected}
@@ -147,6 +149,24 @@
           t('storage_used', { used: fmtSize(s.inventory.fs_used), total: fmtSize(s.inventory.fs_total) }), 'ok')}
       {/if}
     </div>
+    {#if s.finding === 'scale'}   <!-- fine if there is none -->
+      <details><summary>{t('diag_scale')}</summary><p class="hint fix">{t('diag_scale_fix')}</p></details>
+    {:else if s.finding}
+      <div class="callout warn finding" role="status"><b>{t('diag_' + s.finding)}</b><br>{t(`diag_${s.finding}_fix`)}
+        {#if s.finding !== 'reader'}<a href="#settings/scale">{t('set_scale')}</a>{/if}</div>
+    {/if}
+    {#if s.device.slots?.length}
+      <h3 class="fw">{t('fw_slots')}</h3>
+      <ul class="slots">
+        {#each s.device.slots as x (x.label)}
+          <li class={{ on: x.state === 'active' }}>
+            <span class="mono">{x.label}</span><b>{x.version || '–'}</b>
+            <span class={['badge', { active: 'acc', failed: 'bad', broken: 'warn' }[x.state]]}>{t('fw_state_' + x.state)}</span>
+          </li>
+        {/each}
+      </ul>
+      <p class="hint fix">{t('fw_slots_hint')}</p>
+    {/if}
     {#if rejoining}<p class="hint" role="status">{t('wifi_rejoining')}</p>{/if}
     {#if rejoinError}<p class="msg err" role="alert">{t('wifi_rejoin')}: {rejoinError}</p>{/if}
     {#if s.inventory?.weigh}
@@ -157,7 +177,7 @@
       <dl>
         <dt>{t('memory')}</dt><dd>{fmtSize(s.device.heap_internal)} ({t('memory_min', { m: fmtSize(s.device.heap_internal_min) })})</dd>
         <dt>{t('memory_psram')}</dt><dd>{fmtSize(s.device.heap_psram)}</dd>
-        <dt>{t('partition')}</dt><dd>{s.device.partition}</dd>
+        {#if !s.device.slots?.length}<dt>{t('partition')}</dt><dd>{s.device.partition}</dd>{/if}
         <dt>ESP-IDF</dt><dd>{s.device.idf}</dd>
         <dt>{t('hostname')}</dt><dd data-private>{s.net.hostname}.local</dd>
         <dt>{t('ssid')}</dt><dd data-private>{s.net.ssid}</dd>
@@ -186,6 +206,15 @@
           {/each}
           {#if hmsErr}<li class="err">{t('print_error')} <span class="mono">{hmsErr}</span></li>{/if}
         </ul>
+      </div>
+    {/if}
+    {#if s.printer.short?.length}
+      <div class={['callout', 'hms', s.printer.short.some((x) => !x.refill) && 'warn']} role="status">
+        <b>{t('short_title')}</b>
+        {#each s.printer.short as x (x.spool)}
+          <div>{t(x.refill ? 'short_refill' : 'short_line', { id: x.spool, w: x.where, g: x.missing_g, r: x.reserve_g })}
+            {#if !x.refill}{#if x.reserve_g > 0}{t('short_reserve', { r: x.reserve_g })}{' '}{/if}{t('short_hint')}{/if}</div>
+        {/each}
       </div>
     {/if}
     {#if s.printer.plug}{#key s.printer.id}<PlugControl printer={s.printer} reload={load} />{/key}{/if}
@@ -253,7 +282,7 @@
 <style>
   .ptitle { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
   .ptitle h2 { margin: 0; }
-  .job { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 12px; background: #ffffff04; }
+  .job { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 12px; background: var(--tint); }
   .job-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
   .job-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .job-pct { font-variant-numeric: tabular-nums; font-weight: 600; }
@@ -267,7 +296,16 @@
   .dry.on, .dry.on svg { color: var(--warn); }
   .conn { margin: 10px 0 0; }
   .tap { margin: 8px 0 0; }
-  .unit .tray { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 66px; padding: 4px 2px; line-height: 1.35; min-width: 0; }
+  .nozzles { position: absolute; top: -6px; right: -5px; display: flex; gap: 2px; }
+  .nozzles i { font: 700 11px/16px system-ui, sans-serif; width: 16px; height: 16px; border-radius: 50%; background: var(--fg); color: var(--bg); }
+  .finding { margin-top: 10px; }
+  .fix { margin: 6px 0 0; }
+  h3.fw { margin: 14px 0 6px; font-size: 14px; }
+  .slots { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+  .slots li { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; color: var(--dim); font-size: 14px; }
+  .slots li.on { border-color: var(--acc); color: var(--fg); }
+  .slots b { font-variant-numeric: tabular-nums; }
+  .unit .tray { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 66px; padding: 4px 2px; line-height: 1.35; min-width: 0; }
   .tray.empty { background: transparent; }
   .tray .g { font-variant-numeric: tabular-nums; white-space: nowrap; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -283,12 +321,12 @@
   .dhead h2 { margin: 0; }
   .when { margin-left: auto; font-variant-numeric: tabular-nums; }
   .devs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-  .dev { display: flex; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: #ffffff04; min-width: 0; }
-  .ico { flex: none; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; color: var(--dim); background: #ffffff0a; }
+  .dev { display: flex; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--tint); min-width: 0; }
+  .ico { flex: none; width: 38px; height: 38px; border-radius: 10px; display: grid; place-items: center; color: var(--dim); background: var(--hover); }
   .ico svg { width: 21px; height: 21px; }
-  .ico.ok { color: var(--acc); background: #3fa7d61f; }
-  .ico.warn { color: var(--warn); background: #d6a33f1f; }
-  .ico.bad { color: var(--bad); background: #e5534b1f; }
+  .ico.ok { color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, transparent); }
+  .ico.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+  .ico.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
   .txt { min-width: 0; line-height: 1.35; }
   .rejoin { margin-left: auto; flex: none; }
   .txt > span { display: block; }

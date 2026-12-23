@@ -61,7 +61,7 @@ Red to E+, black to E−, white to A−, green to A+. If the scale shows less in
 
 The first time goes over USB, after that over Wi-Fi in the web interface. There are two ways:
 
-- **In the browser:** connect the device by USB, open the [install page](https://traviswilder.github.io/spulwart/) and choose **First installation**. This erases the whole device. You need nothing else but Chrome, Edge or Firefox on a computer. _(not yet tested on the device)_ Then continue with [step 3](#3-connect-to-wi-fi).
+- **In the browser:** connect the device by USB, open the [install page](https://traviswilder.github.io/spulwart/) and choose **First installation**. This erases the whole device. You need nothing else but Chrome, Edge or Firefox on a computer. Afterwards you also enter your Wi-Fi there, see [step 3](#3-connect-to-wi-fi). _(not yet tested on the device)_
 - **On the command line:** as described below. This way you can also back up the old firmware first. You need a computer with Linux or macOS, Python 3 and this repository (**Code → Download ZIP** or `git clone`). Run all commands in its main folder.
 
 ### Get the firmware
@@ -115,6 +115,24 @@ Use `--port` for a different port. The tool verifies every part it writes and re
 
 ## 3 Connect to Wi-Fi
 
+There are two ways. After installing in the browser, the first one is shorter.
+
+### Over USB, on the install page
+
+_(not yet tested on the device)_
+
+1. When the installation is complete, click **Next**. After a few seconds the page shows the networks nearby.
+2. Choose yours, enter the password and click **Connect**. The page sends both to the device over the USB cable only.
+3. Click **Visit Device**. Spulwart opens in the browser, and the first thing you do is choose a password for the web interface.
+
+If you skipped this step, click **Install** on the install page again and choose **Connect to Wi-Fi** instead of a new installation. This works as long as no Wi-Fi has been entered.
+
+Until the password is set, the display shows a QR code and a code of eight characters. Only with it can the setup be opened, in case you do not use **Visit Device**. This way nobody else on your network can take over the device.
+
+![Display after connecting over USB: QR code, address and code for the setup.](img/d-finish.png)
+
+### With your phone
+
 1. Scan the QR code on the display with your phone. It joins the Wi-Fi network that Spulwart opens for the setup. Name and password are shown next to it.
 2. Open `http://192.168.4.1` in the browser.
 3. First choose a password for the web interface (8 to 64 characters).
@@ -129,7 +147,7 @@ Language, brightness and the time until the display turns off are set on the dev
 
 When the display is dark, the first tap only wakes it up and does nothing else.
 
-![Settings on the display: language, screen off, brightness, web access, device.](img/d-settings.png)
+![Settings on the display: language, display, scale and reader, network, firmware, web access.](img/d-settings.png)
 
 ## 4 Connect the printer
 
@@ -226,6 +244,14 @@ If you simply take the spool off, nothing is saved. You also set under **Setting
 ![Question on the display: the spool is heavier than expected and was not saved.](img/d-heavy.png)
 
 If you notice a mistake only after saving, tap **Undo**; on the card of a spool it is behind **Change** next to the weight. This works until the next weighing, in the browser too.
+
+### Printing labels
+
+_(not yet tested on the device)_
+
+Open a spool in the browser and click **Label**, or **Labels** in the inventory for all spools in the list as shown. Choose paper, size and what should be on it; the preview shows the result. In the print window, set the same paper size, no margins and 100 percent. If an A4 sheet has already been started, enter how many labels are missing.
+
+The QR code contains the spool's address in your network. If you change the name of the device, old labels no longer work.
 
 ### The spool is empty
 
@@ -342,9 +368,9 @@ Both are under **Settings → Access**. An access key is only shown once. With H
 
 With a microSD card (FAT32) in the device, settings and inventory are saved to it automatically. The settings are encrypted and only fit this device. For another device, or to be safe, export both under **Settings → Backup**; you protect the settings file with a password of your own.
 
-Upload new firmware under **Settings → Update**: the file `spulwart-<version>.bin` from the [releases page](https://github.com/TravisWilder/spulwart/releases), or `firmware/build/spulwart.bin` if you built it yourself. The new version is running after about half a minute. If it does not start properly, the device returns to the old one. A running print is not affected.
+Upload new firmware under **Settings → Update**: the file `spulwart-<version>.bin` from the [releases page](https://github.com/TravisWilder/spulwart/releases), or `firmware/build/spulwart.bin` if you built it yourself. The new version is running after about half a minute. If it does not start properly, the device returns to the old one. A running print is not affected. Both versions are listed in the browser on the **Status** page under **Firmware on the device**.
 
-Spulwart can also fetch the update itself. Once a day it asks the project's releases on GitHub whether there is a newer version, and says so in the browser and on the display. **Install** under **Settings → Update** then loads it, checks its signature and restarts; nothing is installed by itself, and not during a print. For this the device contacts GitHub, which sees its internet address as with any download. You can turn the daily check off there, or enter a source and key of your own. _(not yet tested on the device)_
+Spulwart can also fetch the update itself. Once a day it asks the project's releases on GitHub whether there is a newer version, and says so in the browser and on the display. **Install** under **Settings → Update** then loads it, checks its signature and restarts; nothing is installed by itself, and not during a print. For this the device contacts GitHub, which sees its internet address as with any download. You can turn the daily check off there, or enter a source and key of your own.
 
 If the web interface can no longer be reached, choose **Update** on the [install page](https://traviswilder.github.io/spulwart/) with the device connected by USB. Settings and inventory stay. _(not yet tested on the device)_
 
@@ -357,6 +383,7 @@ If the web interface can no longer be reached, choose **Update** on the [install
 | NFC reader “not found” | Check the cable and power, then the switches on the module (SPI). Spulwart tries again every few seconds. |
 | Tag “not writable” | It is write-protected or a different type. NTAG213, 215 and 216 can be written. |
 | A note about the reader or the scale at the bottom of the display | Tap it. The card explains what you can check. |
+| “Not enough filament” | The print needs more than is left on the spool. If the same filament is in the AMS, the printer switches by itself if “Auto Refill” is on there. Otherwise it pauses when the spool is empty. |
 | Scale shows nonsense | Check that the load cell is free and nothing touches it. Then calibrate again. |
 | Printer rejects a setting | Repeat the test under **Printer write access**. Without a revocation list, the printer only knows the certificate again after a restart once Bambu Studio has connected. |
 | `spulwart.local` does not open | Look up the device's address on your router's page and enter it directly. Some networks do not pass such names on between subnets. |

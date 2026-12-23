@@ -2,8 +2,8 @@
   import { onMount } from 'svelte';
   import { api } from '../lib/api.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
-  import { countOf } from '../lib/spools.js';
-  import { views, loadViews, saveViews } from '../lib/views.svelte.js';
+  import { countOf, worthOf } from '../lib/spools.js';
+  import { money, views, loadViews, saveViews } from '../lib/views.svelte.js';
   import { FIELDS, MEASURES, MAX_CHARTS, chartRows, validCharts } from '../lib/dashboard.js';
   import { GROUPS, dryAge, dryState, dryText, validLimits } from '../lib/care.js';
   import { parseFilter } from '../lib/filter.js';
@@ -41,6 +41,8 @@
     const r = await saveViews(() => ({ care: next }));
     if (!r.ok) error = t(r.data.error || 'failed');
   }
+  const totalValue = $derived(active.reduce((a, s) => a + worthOf(s), 0));
+  const noPrice = $derived(sum(active.filter((s) => !(s.price > 0))));
   const unknownCount = $derived(total - sum(known));
 
   // Charts: field, measure, filter and number of rows are configurable.
@@ -48,7 +50,7 @@
   const charts = $derived(editing ?? views.charts);
   const ctx = $derived({ low, care: views.care });
   const nameOf = (c, r) => (r.rest ? t('ch_rest', { n: r.n }) : r.key === '' ? t('ov_none') : c.field === 'color' ? t('fam_' + r.key) : r.key);
-  const valueOf = (c, v) => (MEASURES[c.measure].kg ? kg(v) : grams(v));
+  const shownValue = (c, v) => (MEASURES[c.measure].kg ? kg(v) : MEASURES[c.measure].money ? money(v) : grams(v));
   const chartTitle = (c) => t('ch_title', { measure: t(MEASURES[c.measure].title), field: t(FIELDS[c.field].title) }) + (c.q ? ` · ${c.q}` : '');
   function move(i, by) {
     const [c] = editing.splice(i, 1);
@@ -77,14 +79,14 @@
   <h3>{chartTitle(c)}</h3>
   {#if !rows.length}<p class="hint">{t('ov_nothing')}</p>{:else}
     <table class="ov">
-      <thead><tr><th></th><th class="num">{t('ov_spools')}</th>{#if c.measure !== 'count'}<th class="num">{t('ov_kg')}</th>{/if}<th class="barcol"></th></tr></thead>
+      <thead><tr><th></th><th class="num">{t('ov_spools')}</th>{#if c.measure !== 'count'}<th class="num">{MEASURES[c.measure].money ? views.currency : t('ov_kg')}</th>{/if}<th class="barcol"></th></tr></thead>
       <tbody>
         {#each rows as r (r.rest ? '…' : r.key)}
           {const label = $derived(nameOf(c, r))}
-          <tr title={`${label}: ${valueOf(c, r.value)}${c.measure === 'count' ? '' : ' kg'}, ${r.count} ${t('ov_spools')}`}>
+          <tr title={`${label}: ${shownValue(c, r.value)}${MEASURES[c.measure].kg ? ' kg' : ''}, ${r.count} ${t('ov_spools')}`}>
             <td>{#if r.rest}<span class="hint">{label}</span>{:else}<a href={filterHash(r.q)}>{label}</a>{/if}</td>
             <td class="num">{r.count}</td>
-            {#if c.measure !== 'count'}<td class="num">{valueOf(c, r.value)}</td>{/if}
+            {#if c.measure !== 'count'}<td class="num">{shownValue(c, r.value)}</td>{/if}
             <td class="barcol">{#if !r.rest}<span class="bar" style="width:{(r.value / maxOf(rows)) * 100}%"></span>{/if}</td>
           </tr>
         {/each}
@@ -102,8 +104,9 @@
     <div class="kpis">
       <div class="kpi"><div class="v">{total}</div><div class="k">{t('ov_active')}</div></div>
       <div class="kpi"><div class="v">{kg(totalG)} kg</div><div class="k">{t('ov_total')}{#if unknownCount}<br><span class="hint">{t('ov_unknown', { n: unknownCount })}</span>{/if}</div></div>
-      <div class="kpi"><div class={['v', lowList.length && 'warn']}>{#if lowList.length}⚠ {/if}{lowList.length}</div><div class="k">{t('ov_low', { g: low })}</div></div>
-      <div class="kpi"><div class={['v', weighList.length && 'warn']}>{#if weighList.length}⚖ {/if}{weighList.length}</div><div class="k">{t('ov_weigh')}</div></div>
+      {#if totalValue > 0}<div class="kpi"><div class="v">{money(totalValue)}</div><div class="k">{t('ov_value')}{#if noPrice}<br><span class="hint">{t('ov_no_price', { n: noPrice })}</span>{/if}</div></div>{/if}
+      <div class="kpi"><div class={['v', lowList.length && 'warn']}>{lowList.length ? '⚠ ' : ''}{lowList.length}</div><div class="k">{t('ov_low', { g: low })}</div></div>
+      <div class="kpi"><div class={['v', weighList.length && 'warn']}>{weighList.length ? '⚖ ' : ''}{weighList.length}</div><div class="k">{t('ov_weigh')}</div></div>
       <div class="kpi"><div class={['v', dampList.length && 'warn']}>{dampList.length}</div><div class="k">{t('ov_damp')}</div></div>
     </div>
 
@@ -196,12 +199,12 @@
 
 <style>
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }
-  .kpi { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: #ffffff04; }
+  .kpi { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; background: var(--tint); }
   .kpi .v { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .kpi .v.warn { color: var(--warn); }
   .kpi .k { color: var(--dim); font-size: 13px; }
   .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; margin-bottom: 12px; }
-  .card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 0; background: #ffffff03; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 0; background: var(--tint); }
   h3 { font-size: 15px; margin: 4px 0 8px; }
   table.ov { width: 100%; border-collapse: collapse; }
   table.ov td, table.ov th { padding: 3px 6px; border-bottom: 1px solid var(--line); }

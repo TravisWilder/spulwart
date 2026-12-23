@@ -437,6 +437,18 @@ Info info(int printer, int unit)
     return i < 0 ? Info{} : g_plugs[i].info;
 }
 
+bool cut_off(int printer)
+{
+    const Info i = info(printer);
+    return i.configured && i.known && !i.on;
+}
+
+bool asking(int printer)
+{
+    const Info i = info(printer);
+    return i.configured && !i.known && i.error[0] == '\0';
+}
+
 Result turn(int printer, bool on, Block *block, int unit, const char *by)
 {
     if (block != nullptr) *block = Block::None;

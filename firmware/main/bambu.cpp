@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "inventory.hpp"
 #include "state.hpp"
+#include "psram.hpp"
 
 namespace bambu {
 namespace {
@@ -291,8 +292,8 @@ uint32_t announce_seq(uint16_t *slot)
 core::Result create(uint16_t slot, uint32_t *id)
 {
     static std::mutex mu;   // web and display; the spool is kept off their stacks
-    static Info info;
-    static core::Spool s;
+    static Info &info = keep<Info>();
+    static core::Spool &s = keep<core::Spool>();
     std::lock_guard<std::mutex> lock(mu);
     if (!get(slot, &info)) return core::Result::NotFound;
     if (info.spool != 0) {
@@ -317,7 +318,7 @@ core::Result create(uint16_t slot, uint32_t *id)
 std::vector<uint32_t> candidates(uint16_t slot, size_t max)
 {
     static std::mutex mu;
-    static Info info;
+    static Info &info = keep<Info>();
     std::lock_guard<std::mutex> lock(mu);
     if (!get(slot, &info)) return {};
     const uint32_t assigned = ams::spool_in(slot);

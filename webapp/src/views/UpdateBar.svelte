@@ -54,10 +54,10 @@
 
 <style>
   .bar { flex-basis: 100%; order: 9; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 14px; padding: 8px 12px;
-    border: 1px solid #3fa7d666; border-radius: 6px; background: #3fa7d61f; }
-  .bar.ok { border-color: #46b97a66; background: #46b97a1f; }
-  .bar.warn { border-color: #d6a33f66; background: #d6a33f1f; }
-  .bar.bad { border-color: #e5534b66; background: #e5534b1f; }
+    border: 1px solid color-mix(in srgb, var(--acc) 40%, transparent); border-radius: 6px; background: color-mix(in srgb, var(--acc) 12%, transparent); }
+  .bar.ok { border-color: color-mix(in srgb, var(--ok) 40%, transparent); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+  .bar.warn { border-color: color-mix(in srgb, var(--warn) 40%, transparent); background: color-mix(in srgb, var(--warn) 12%, transparent); }
+  .bar.bad { border-color: color-mix(in srgb, var(--bad) 40%, transparent); background: color-mix(in srgb, var(--bad) 12%, transparent); }
   progress { flex: 1 1 160px; width: auto; height: 8px; accent-color: var(--acc); }
   .pct { font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
 </style>

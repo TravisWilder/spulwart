@@ -94,6 +94,7 @@ extern "C" void app_main()
     set_printer("IDLE", 25);
     plug::start();
     CHECK(!plug::info(0).configured && plug::turn(0, true) == plug::Result::NotConfigured);
+    CHECK(!plug::cut_off(0) && !plug::asking(0));   // without a plug the printer is always tried
 
     // Both generations without and with password: read, off, on.
     const struct { const char *host; bool auth; int gen; } kinds[] = {
@@ -111,9 +112,9 @@ extern "C" void app_main()
         joined();
         CHECK(plug::turn(0, false) == plug::Result::Sent && plug::info(0).busy);
         CHECK(shows(false) && plug::info(0).error[0] == '\0');
-        CHECK(joined() == "plug_off,stromlos");
+        CHECK(joined() == "plug_off,stromlos" && plug::cut_off(0) && !plug::asking(0));
         CHECK(plug::turn(0, true) == plug::Result::Sent && shows(true));
-        CHECK(joined() == "plug_on,strom");
+        CHECK(joined() == "plug_on,strom" && !plug::cut_off(0));
     }
 
     // Block: the printer is working. And: it only starts while the command is already on its way.
@@ -167,7 +168,7 @@ extern "C" void app_main()
     CHECK(shows(true));
     CHECK(system("python3 -I /work/tests/plug/press.py 8001 off") == 0);
     CHECK(until([] { return !plug::info(0).on; }));
-    CHECK(until([] { return joined() == "plug_off:extern,stromlos"; }, 200));
+    CHECK(until([] { return joined() == "plug_off:extern,stromlos"; }, 200) && plug::cut_off(0));
     CHECK(system("python3 -I /work/tests/plug/press.py 8001 on") == 0);
     CHECK(shows(true));
 
@@ -175,9 +176,10 @@ extern "C" void app_main()
     plug::configure(0, "127.0.0.1:8005", nullptr);
     CHECK(error_is("plug_answer"));
     plug::configure(0, "127.0.0.1:8099", nullptr);
-    CHECK(error_is("plug_connect"));
+    CHECK(error_is("plug_connect") && !plug::asking(0) && !plug::cut_off(0));   // nobody knows: the printer is tried
     plug::configure(0, "127.0.0.1:8006", nullptr);
-    CHECK(error_is("plug_connect"));
+    CHECK(plug::asking(0) && !plug::cut_off(0));   // no answer yet
+    CHECK(error_is("plug_connect") && !plug::asking(0));
     set_printer("IDLE", 25);
     plug::configure(0, "127.0.0.1:8007", nullptr);
     CHECK(shows(true) && plug::turn(0, false) == plug::Result::Sent && error_is("plug_switch") && plug::info(0).on);

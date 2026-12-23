@@ -31,6 +31,7 @@
 #include "mqtt_client.h"
 #include "net.hpp"
 #include "psa/crypto.h"
+#include "plug.hpp"
 #include "settings.hpp"
 #include "core/jobctl.hpp"
 #include "core/dry.hpp"
@@ -55,11 +56,13 @@ constexpr uint32_t kNotifyConnected = 1u << 1;
 constexpr uint32_t kNotifyDisconnected = 1u << 2;
 constexpr uint32_t kNotifyUsage = 1u << 3;
 constexpr uint32_t kNotifyPowerOff = 1u << 4;   // the printer's smart plug was switched off
+constexpr uint32_t kNotifyPowerOn = 1u << 5;
 constexpr int kMinBackoffS = 2;
 constexpr int kMaxBackoffS = 60;
 constexpr int kAuthBackoffS = 300;
 constexpr int kHurryS = 5;                 // interval between attempts after the printer got power
 constexpr int64_t kHurryUs = 240'000'000;
+constexpr int kAskPlugS = 6;               // after the start: how long to wait for the plug's first answer
 constexpr size_t kMaxMessage = 64 * 1024;
 // The H2C does not answer MQTT PINGREQ (observed on the device: esp-mqtt disconnected every
 // 40 to 46 s with "No PING_RESP"). So there is no MQTT ping; instead, the subscription is
@@ -501,6 +504,19 @@ void apply_present(JsonObjectConst p, state::Printer &pr)
     }
 }
 
+// Slot key for what core/extruder.hpp returns; 0xFFFF = none.
+uint16_t slot_of_extruder(int printer, uint16_t a, const state::Printer &pr)
+{
+    if (a == core::extruder::kNone) return 0xFFFF;
+    const unsigned unit = a >> 8;
+    if (unit < 254) return core::slot::from_printer(a, printer);
+    // External spool holders: the slot key is the index in the printer's list.
+    for (int i = 0; i < pr.external_count; i++) {
+        if (pr.external[i].id == static_cast<int>(unit)) return ams::key(printer, ams::kExternalUnit, i);
+    }
+    return pr.external_count == 1 ? ams::key(printer, ams::kExternalUnit, 0) : 0xFFFF;
+}
+
 // Active slot from ams.tray_now or device.extruder; missing fields keep their value.
 void apply_active(int printer, JsonObjectConst p, state::Printer &pr)
 {
@@ -525,21 +541,13 @@ void apply_active(int printer, JsonObjectConst p, state::Printer &pr)
             if (!e["temp"].isNull()) pr.ext_temp[k] = static_cast<int16_t>(core::plug::nozzle_from_packed(e["temp"].as<int64_t>()));
         }
     }
-    const uint16_t a = core::extruder::active(pr.ext_state, pr.ext, pr.ext_count, pr.tray_now);
-    uint16_t slot = 0xFFFF;
-    if (a != core::extruder::kNone) {
-        const unsigned unit = a >> 8;
-        if (unit >= 254) {
-            // External spool holders: the slot key is the index in the printer's list.
-            for (int i = 0; i < pr.external_count; i++) {
-                if (pr.external[i].id == static_cast<int>(unit)) slot = ams::key(printer, ams::kExternalUnit, i);
-            }
-            if (slot == 0xFFFF && pr.external_count == 1) slot = ams::key(printer, ams::kExternalUnit, 0);
-        } else {
-            slot = core::slot::from_printer(a, printer);
-        }
+    pr.active_slot = slot_of_extruder(printer, core::extruder::active(pr.ext_state, pr.ext, pr.ext_count, pr.tray_now), pr);
+    // With two nozzles both can be loaded, whichever is in use.
+    static_assert(state::kMaxExtruders == 2 && core::extruder::kRight == 0 && core::extruder::kLeft == 1);
+    for (uint8_t e = 0; e < state::kMaxExtruders; e++) {
+        pr.nozzle_slot[e] = pr.ext_count < 2 ? 0xFFFF
+                                             : slot_of_extruder(printer, core::extruder::loaded(pr.ext, pr.ext_count, e), pr);
     }
-    pr.active_slot = slot;
 }
 
 // The printer has told us whether it accepts commands without a signature (or has rejected one).
@@ -898,6 +906,26 @@ bool sleep_or_reload(int seconds)
     }
 }
 
+// While the printer's smart plug is off, nobody can answer: no attempts to connect until it is on again.
+// The plug itself is asked all the time (plug.cpp), so switching it on elsewhere is noticed as well; if it
+// does not answer, or without a plug, everything goes on as usual. true = reload the settings.
+bool wait_for_power(Conn &cn)
+{
+    if (!plug::cut_off(cn.index)) return false;
+    ESP_LOGI(TAG, "Printer %d has no power, waiting for its smart plug", cn.index + 1);
+    set_link(cn, state::PrinterLink::Offline);
+    while (plug::cut_off(cn.index)) {
+        // What the schedule for drying needs to switch the printer on, and what is left of the last print.
+        usage::poll(cn.index);
+        autodry::poll(cn.index);
+        uint32_t bits = 0;
+        xTaskNotifyWait(0, UINT32_MAX, &bits, pdMS_TO_TICKS(kHeartbeatS * 1000));
+        if (bits & kNotifyReload) return true;
+    }
+    ESP_LOGI(TAG, "Printer %d: connecting again", cn.index + 1);
+    return false;
+}
+
 // Installs the app certificate chain (3 PEMs) + CRL in the trust store, which is empty
 // after a printer reboot, so that signed write commands are accepted without
 // Bambu Studio having to run. Sent unsigned (it only bootstraps the trust),
@@ -931,6 +959,10 @@ void run_connection(Conn &cn, const Config &c)
 {
     cn.report_topic = "device/" + c.serial + "/report";
     cn.request_topic = "device/" + c.serial + "/request";
+    for (int i = 0; i < kAskPlugS && plug::asking(cn.index); i++) {
+        if (sleep_or_reload(1)) return;
+    }
+    if (wait_for_power(cn)) return;
 
     char client_id[24];
     snprintf(client_id, sizeof(client_id), "spulwart-%08lx", static_cast<unsigned long>(esp_random()));
@@ -1034,7 +1066,11 @@ void run_connection(Conn &cn, const Config &c)
         autodry::poll(cn.index);
         // Just switched on: the printer needs about a minute, then it should connect quickly.
         if (esp_timer_get_time() < cn.hurry_until_us) wait_s = std::min(wait_s, kHurryS);
-        if (sleep_or_reload(wait_s)) break;
+        if (!plug::cut_off(cn.index) && sleep_or_reload(wait_s)) break;
+        if (plug::cut_off(cn.index)) {
+            if (wait_for_power(cn)) break;
+            backoff = kMinBackoffS;
+        }
         while (!net::connected()) {
             if (sleep_or_reload(2)) goto done;
         }
@@ -1185,7 +1221,7 @@ void power_changed(int printer, bool on)
     Conn *cn = conn(printer);
     if (cn == nullptr || cn->task == nullptr) return;
     if (on) cn->hurry_until_us = esp_timer_get_time() + kHurryUs;
-    else xTaskNotify(cn->task, kNotifyPowerOff, eSetBits);
+    xTaskNotify(cn->task, on ? kNotifyPowerOn : kNotifyPowerOff, eSetBits);
 }
 
 void notify_usage(int printer)

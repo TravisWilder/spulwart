@@ -24,6 +24,25 @@ struct Progress {
 Progress progress();
 const char *phase_name(Phase p);
 
+// The two places for the firmware: one runs, the other keeps the version before and is overwritten by
+// the next update. The device goes back to it if a new version does not start.
+enum class SlotState : uint8_t {
+    Active,    // running
+    Ready,     // a complete image, could be started
+    Failed,    // was started after an update and did not come up
+    Broken,    // incomplete, e.g. after an interrupted update
+    Empty,
+};
+struct Slot {
+    char label[17] = {};     // ota_0, ota_1
+    char version[32] = {};   // empty if there is none
+    SlotState state = SlotState::Empty;
+};
+// Returns the number (0 to 2), in the order of the partitions. The first call after a start or an update reads
+// the whole other image once (~0.3 s). Needs a stack in internal RAM.
+int slots(Slot (&out)[2]);
+const char *slot_state_name(SlotState s);
+
 class Writer {
 public:
     // total: size of the image. Error code or nullptr.
@@ -42,11 +61,13 @@ public:
     const char *version() const { return stats_.version; }
 
 private:
+    esp_err_t erase_to(size_t end);
+
     const esp_partition_t *target_ = nullptr;
     esp_ota_handle_t ota_ = 0;
-    size_t total_ = 0, written_ = 0;
+    size_t total_ = 0, written_ = 0, erased_ = 0;
     bool locked_ = false, started_ = false;
-    int64_t t_start_ = 0, write_us_ = 0;
+    int64_t t_start_ = 0, write_us_ = 0, erase_us_ = 0;
     int64_t rested_ = 0;     // end of the last break for the idle task
     diag::Ota stats_{};
 };

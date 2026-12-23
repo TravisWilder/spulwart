@@ -28,6 +28,13 @@ bool set_brightness(int percent);
 bool rotated();
 bool set_rotated(bool on);
 
+// Questions the display asks by itself: after linking a tag for the one on the other side of the
+// spool, and after weighing where the spool goes. Call like set_screen_off.
+bool ask_second();
+bool set_ask_second(bool on);
+bool ask_place();
+bool set_ask_place(bool on);
+
 // Firmware update: show a notice and stop the LVGL timers. Otherwise LVGL,
 // while drawing, waits for the display, whose interrupt is masked during the
 // many flash writes, and the watchdog of core 1 fires.

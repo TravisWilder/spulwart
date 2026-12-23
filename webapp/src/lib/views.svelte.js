@@ -1,12 +1,16 @@
-// Saved views, columns and charts: stored on the device so that all browsers
+// Saved views, columns, charts, limits, currency and label settings: stored on the device so that all browsers
 // show the same (/api/store?name=views).
 import { api } from './api.svelte.js';
+import { fmt } from './i18n.svelte.js';
 import { validLimits } from './care.js';
 import { validColumns } from './columns.js';
 import { validCharts } from './dashboard.js';
+import { validLabel } from './labels.js';
+import { validCurrency } from './spools.js';
 
 export const MAX_VIEWS = 20;
-export const views = $state({ loaded: false, list: [], columns: validColumns(), charts: validCharts(), low: 150, care: validLimits() });
+export const views = $state({ loaded: false, list: [], columns: validColumns(), charts: validCharts(), low: 150, care: validLimits(),
+  currency: validCurrency(), label: validLabel() });
 
 // Check stored data: if something is missing or broken, the default applies.
 export function readViews(d) {
@@ -20,8 +24,12 @@ export function readViews(d) {
     charts: validCharts(d?.charts),
     low: low > 0 && low <= 5000 ? low : 150,
     care: validLimits(d?.care),
+    currency: validCurrency(d?.currency),
+    label: validLabel(d?.label),
   };
 }
+
+export const money = (v) => `${fmt(v, 2)} ${views.currency}`;
 
 export async function loadViews() {
   const r = await api('/api/store?name=views');
@@ -42,5 +50,5 @@ async function save(change) {
   if (!cur.ok) return cur;
   Object.assign(views, readViews(cur.data), { loaded: true });
   Object.assign(views, change(views));
-  return api('/api/store?name=views', { views: views.list, columns: views.columns, charts: views.charts, low: views.low, care: views.care });
+  return api('/api/store?name=views', { views: views.list, columns: views.columns, charts: views.charts, low: views.low, care: views.care, currency: views.currency, label: views.label });
 }

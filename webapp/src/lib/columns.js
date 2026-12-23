@@ -17,6 +17,7 @@ export const COLUMNS = {
   gross_g: { title: 'gross_g', num: true, unit: ' g', value: (s) => g(s.gross_g) },
   used_g: { title: 'csv_used', num: true, unit: ' g', digits: 1, value: (s) => s.used_g ?? 0 },
   printed_g: { title: 'csv_printed', num: true, unit: ' g', digits: 1, value: (s) => s.printed_g ?? 0 },
+  price: { title: 'price', num: true, digits: 2, money: true, value: (s) => (s.price > 0 ? s.price : null) },
   td: { title: 'td', num: true, digits: 1, value: (s) => (s.td > 0 ? s.td : null) },
   nozzle: { title: 'col_nozzle', num: true, unit: ' °C', value: (s) => s.nozzle_max_c || null },
   profile: { title: 'col_profile', value: (s) => s.slicer_profile },

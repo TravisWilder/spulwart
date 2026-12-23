@@ -42,6 +42,7 @@
 #include "staging.hpp"
 #include "state.hpp"
 #include "events.hpp"
+#include "psram.hpp"
 
 namespace nfc {
 namespace {
@@ -558,7 +559,7 @@ void drop_job(WriteResult r)
 // Build the data area for a spool in s_area.
 WriteResult spool_area(uint32_t id, const char *host, size_t capacity, size_t &n, bool *with_data)
 {
-    static core::Spool sp;   // this task only
+    static core::Spool &sp = keep<core::Spool>();   // this task only
     bool found = false;
     inv::read([&](const core::Inventory &inv) {
         const core::Spool *p = inv.find(id);

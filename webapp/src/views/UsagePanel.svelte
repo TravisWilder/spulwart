@@ -1,7 +1,9 @@
 <script>
+  import { onMount } from 'svelte';
   import { api, poll } from '../lib/api.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
   import { at, current, printers, several } from '../lib/printers.svelte.js';
+  import { loadViews, money, views } from '../lib/views.svelte.js';
 
   let u = $state(null);
 
@@ -14,6 +16,9 @@
   const g1 = (v) => (Math.round(v * 10) / 10).toLocaleString(undefined, { maximumFractionDigits: 1 });
   const when = (ts) => (ts ? new Date(ts * 1000).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }) : t('usage_no_time'));
   const c = $derived(u?.current);
+  const total = (items) => items.reduce((a, x) => a + (x.cost ?? 0), 0);
+  const planned = $derived(c?.lines ? total(c.lines) : 0);
+  onMount(() => { if (!views.loaded) loadViews(); });   // currency
   let busy = $state(false);
   async function refetch() {
     busy = true;
@@ -39,7 +44,7 @@
       {#if c.lines.length}
         <div class="table-wrap">
           <table>
-            <thead><tr><th>{t('usage_slot')}</th><th>{t('usage_spool')}</th><th class="num">{t('usage_planned')}</th><th class="num">{t('usage_so_far')}</th></tr></thead>
+            <thead><tr><th>{t('usage_slot')}</th><th>{t('usage_spool')}</th><th class="num">{t('usage_planned')}</th><th class="num">{t('usage_so_far')}</th>{#if planned > 0}<th class="num">{t('usage_cost')}</th>{/if}</tr></thead>
             <tbody>
               {#each c.lines as l, i (i)}
                 <tr>
@@ -47,8 +52,10 @@
                   <td>{#if l.spool}#{l.spool}{:else}<span class="hint">{t('usage_no_spool')}</span>{/if}</td>
                   <td class="num">{l.grams !== undefined ? g1(l.grams) + ' g' : '–'}</td>
                   <td class="num">{l.live_g !== undefined ? g1(l.live_g) + ' g' : '–'}</td>
+                  {#if planned > 0}<td class="num">{l.cost !== undefined ? money(l.cost) : '–'}</td>{/if}
                 </tr>
               {/each}
+              {#if planned > 0 && c.lines.length > 1}<tr><td colspan="4" class="num hint">{t('usage_total')}</td><td class="num"><b>{money(planned)}</b></td></tr>{/if}
             </tbody>
           </table>
         </div>
@@ -68,6 +75,7 @@
                 <span class="badge" title={it.from_layer !== undefined ? t('usage_refill', { n: it.from_layer }) : undefined}>#{it.spool}
                   {it.g !== undefined ? `−${g1(it.g)} g` : ''}{it.emptied ? ` ${t('usage_emptied')}` : ''}{it.weigh ? ` ${t('usage_weigh')}` : ''}{it.from_layer !== undefined ? ` ${t('usage_from', { n: it.from_layer })}` : ''}</span>
               {/each}
+              {#if total(h.items) > 0}<span class="hint">{money(total(h.items))}</span>{/if}
               {#if h.source === 'layers'}<span class="hint">{t('usage_exact')}</span>{/if}
             </span>
             <span class={['out', h.outcome]}>{outcome(h)}</span>

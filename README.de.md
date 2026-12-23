@@ -112,8 +112,9 @@ Dass Spulwart den Drucker versteht, liegt an Projekten, die dessen Protokoll öf
 - **[ha-bambulab](https://github.com/greghesp/ha-bambulab)** und **[bambino](https://github.com/vena/bambino):** Einzelheiten zu den H2-Druckern, zum AMS und zum Trocknen
 - **[RFID-Tag-Guide](https://github.com/Bambu-Research-Group/RFID-Tag-Guide):** Aufbau der Tags an Bambu-Spulen
 - **[OpenPrintTag](https://github.com/OpenPrintTag/openprinttag-specification):** das offene Tag-Format von Prusa Research
+- **[Improv Wi-Fi](https://www.improv-wifi.com/serial/):** das offene Protokoll, mit dem die Installationsseite das WLAN über USB einträgt
 
-Ideen für das Wiegen und die Trocknung je Spule stammen von **[SpoolmanScale](https://github.com/Niko11111/SpoolmanScale)**: nachfragen, wenn ein Gewicht nicht passt, Rückgängig, das Gewicht des Beutels und die Ampel fürs Trocknen. Übernommen sind nur die Ideen, weder Code noch Texte.
+Ideen für das Wiegen und die Trocknung je Spule stammen von **[SpoolmanScale](https://github.com/Niko11111/SpoolmanScale)**: nachfragen, wenn ein Gewicht nicht passt, Rückgängig, das Gewicht des Beutels, die Ampel fürs Trocknen, der zweite Tag, das Ansehen eines Tags und die Etiketten. Übernommen sind nur die Ideen, weder Code noch Texte.
 
 ## Mit Hilfe von KI entstanden
 

@@ -70,7 +70,11 @@
             {#if st.notes}<div class="notes">{st.notes}</div>{/if}
           </div>
         {:else if st.phase === 'installing'}
-          <div class="wide prog"><progress value={st.percent} max="100"></progress><span>{st.percent} %</span></div>
+          <!-- Until the first bytes arrive there is nothing to count: say what is going on instead of 0 %. -->
+          <div class="wide prog" role="status">
+            {#if st.percent > 0}<progress value={st.percent} max="100" aria-label={t('upd_loading')}></progress><span>{st.percent} %</span>
+            {:else}<span>{t('upd_connecting')}</span><progress aria-label={t('upd_connecting')}></progress>{/if}
+          </div>
         {:else if st.phase === 'done' || started}<div class="msg ok wide">{t('update_done')}</div>
         {:else if st.phase === 'failed'}<div class="msg err wide" role="alert">{t(st.error)}</div>{/if}
         <div class="wide actions-row">

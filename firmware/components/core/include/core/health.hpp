@@ -41,5 +41,6 @@ private:
 
 // Overall finding. watch: result of ScaleWatch.
 Finding find(bool reader_missing, bool scale_connected, bool scale_calibrated, Finding watch);
+const char *name(Finding f);   // for the web app: reader, scale, loose, uncalibrated, zero, restless; "" for None
 
 }  // namespace core::health

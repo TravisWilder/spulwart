@@ -93,6 +93,9 @@ struct TagData {
 Spool spool_from(const TagData &d);
 // A spool's details as tag content (for tags without NDEF, e.g. Bambu).
 void fill(TagData &d, const Spool &s);
+// Where the content of a tag differs from the spool, as a bit set. What the tag does not say is no difference.
+enum Diff : uint8_t { kDiffMaterial = 1, kDiffType = 2, kDiffBrand = 4, kDiffColor = 8, kDiffTemp = 16, kDiffWeight = 32 };
+uint8_t differences(const TagData &d, const Spool &s);
 
 // Interprets an NDEF message. JSON is read with `alloc` (nullptr = default).
 void interpret(const uint8_t *msg, size_t n, TagData &out, ArduinoJson::Allocator *alloc = nullptr);
