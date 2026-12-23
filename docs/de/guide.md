@@ -1,0 +1,274 @@
+[Überblick](../../README.de.md) · **Anleitung** · [Funktionen](features.md) · [Technischer Aufbau](architecture.md) · [English](../en/guide.md)
+
+# Anleitung
+
+Von den Einzelteilen bis zur ersten gewogenen Spule. Steht das Gerät schon, beginne bei [Schritt 3](#3-ins-wlan-bringen); läuft es schon, bei [Schritt 8](#8-der-tägliche-ablauf).
+
+**Inhalt**
+
+- [1 Verdrahten](#1-verdrahten)
+- [2 Firmware aufspielen](#2-firmware-aufspielen)
+- [3 Ins WLAN bringen](#3-ins-wlan-bringen)
+- [4 Drucker verbinden](#4-drucker-verbinden)
+- [5 Waage kalibrieren](#5-waage-kalibrieren)
+- [6 Lagerorte anlegen](#6-lagerorte-anlegen)
+- [7 Spulen anlegen](#7-spulen-anlegen)
+- [8 Der tägliche Ablauf](#8-der-tägliche-ablauf)
+- [9 Verbrauch zählen](#9-verbrauch-zählen)
+- [10 Steckdose und andere Zusätze](#10-steckdose-und-andere-zusätze)
+- [11 Sichern und aktualisieren](#11-sichern-und-aktualisieren)
+- [12 Wenn etwas klemmt](#12-wenn-etwas-klemmt)
+
+## 1 Verdrahten
+
+Der NFC-Leser kommt an den 8-poligen Erweiterungsstecker, die Waage an den 7-poligen Debug-Stecker. Verbinde nach den Namen der Signale, nicht nach den Farben der Kabel. Zieh vorher das USB-Kabel ab.
+
+Die Verdrahtung ist dieselbe wie beim SpoolEase Duo. Dessen [Bauanleitung](https://www.spoolease.io/docs/build-setup/duo-build) (Englisch) zeigt auch, wie die Teile in ein Gehäuse kommen; für Spulwart gelten daraus nur Verdrahtung und Zusammenbau, nicht die Schritte zur Software.
+
+![Schaltplan: PN532 am 8-poligen Stecker, HX711 am 7-poligen Stecker des WT32-SC01 Plus, Wägezelle am HX711. Dieselben Angaben stehen in den Tabellen darunter.](img/wiring.svg)
+
+### NFC-Leser PN532 am 8-poligen Stecker
+
+| Pin | WT32-SC01 Plus | PN532 |
+|---|---|---|
+| 1 | 5 V | VCC |
+| 2 | GND | GND |
+| 3 | GPIO 10 | SS (CS) |
+| 4 | GPIO 11 | MOSI |
+| 5 | GPIO 12 | MISO |
+| 6 | GPIO 13 | SCK |
+| 7 | GPIO 14 | IRQ |
+
+Der PN532 muss auf SPI stehen. Dafür hat das Modul zwei kleine Schalter; welche Stellung SPI ist, steht auf der Platine. Prüfe auch, ob dein Modul 5 V verträgt. Die Signale arbeiten mit 3,3 V.
+
+### Waage HX711 am 7-poligen Stecker
+
+| Pin | WT32-SC01 Plus | HX711 |
+|---|---|---|
+| 2 | 3,3 V | VCC |
+| 3 | GPIO 43 | SCK |
+| 4 | GPIO 44 | DT |
+| 7 | GND | GND |
+
+> [!NOTE]
+> Pin 1 des Debug-Steckers führt 5 V, Pin 2 führt 3,3 V. Am Erweiterungsstecker ist Pin 2 dagegen GND. Die Kabel der beiden Stecker lassen sich also nicht tauschen.
+
+### Wägezelle am HX711
+
+Rot an E+, schwarz an E−, weiß an A−, grün an A+. Zeigt die Waage beim Auflegen weniger statt mehr an, gleicht das die Kalibrierung in Schritt 5 aus.
+
+## 2 Firmware aufspielen
+
+Das erste Mal geht es über USB, danach nur noch über den Browser. Du brauchst einen Rechner mit Linux oder macOS, Docker und Python 3. Alle Befehle gibst du im Hauptordner des Repos ein.
+
+### Bauen
+
+```bash
+docker/run.sh build
+```
+
+Das Ergebnis liegt in `firmware/build/`. Der erste Aufruf lädt die Entwicklungsumgebung (rund 13 GB) und dauert entsprechend.
+
+### Werkzeug zum Aufspielen einrichten
+
+```bash
+python3 -m venv .cache/venv
+.cache/venv/bin/pip install "esptool<5"
+```
+
+### Vorhandenen Inhalt sichern
+
+War vorher eine andere Firmware auf dem Gerät, sichere den ganzen Speicher. Nur damit kommst du später zurück.
+
+```bash
+.cache/venv/bin/esptool.py --chip esp32s3 --port /dev/ttyACM0 \
+  read_flash 0x0 0x1000000 sicherung.bin
+```
+
+Die Datei enthält auch WLAN-Name und Passwort. Gib sie nicht weiter.
+
+### Aufspielen
+
+```bash
+# nur prüfen, schreibt nichts
+.cache/venv/bin/python tools/flash_app.py --full firmware/build --dry-run
+
+# schreiben
+.cache/venv/bin/python tools/flash_app.py --full firmware/build
+```
+
+Hast du fertige Images bekommen, gib statt `firmware/build` den Ordner `firmware` an, in dem sie liegen. Einen anderen Anschluss gibst du mit `--port` an. Das Werkzeug prüft jeden geschriebenen Teil und startet das Gerät neu.
+
+> [!NOTE]
+> Beim ersten Aufspielen mit `--full` gehen alle Einstellungen der alten Firmware verloren.
+
+## 3 Ins WLAN bringen
+
+1. Scanne den QR-Code auf dem Display mit dem Telefon. Es verbindet sich mit dem WLAN, das Spulwart zum Einrichten aufspannt. Name und Passwort stehen auch daneben.
+2. Öffne im Browser `http://192.168.4.1`.
+3. Lege zuerst ein Passwort für die Weboberfläche fest (8 bis 64 Zeichen).
+4. Trage dein WLAN ein und wähle die Zeitzone. Den Drucker kannst du gleich mit eintragen oder später.
+5. Tippe auf **Speichern**. Das Gerät startet neu und verbindet sich.
+
+![Display bei der Einrichtung mit QR-Code, Netzname und Passwort.](img/d-setup.png)
+
+Ab jetzt erreichst du Spulwart im eigenen Netz unter `http://spulwart.local`. Den Namen kannst du unter **Einstellungen → Netzwerk** ändern. Findet das Gerät dein WLAN 60 Sekunden lang nicht, erscheint die Einrichtung von selbst wieder.
+
+Sprache, Helligkeit und die Zeit, nach der das Display ausgeht, stellst du am Gerät über das Zahnrad ein oder im Browser unter **Einstellungen → Allgemein**. Hängt das Gerät über Kopf, dreht **Drehen** das Bild um 180 Grad.
+
+Ist das Display dunkel, schaltet der erste Tipp es nur ein und löst nichts aus.
+
+![Einstellungen am Display: Sprache, Display aus, Helligkeit, Web-Zugang, Gerät.](img/d-settings.png)
+
+## 4 Drucker verbinden
+
+1. Suche am Drucker in den Einstellungen Seriennummer, Zugangscode und Netzwerkadresse heraus. Gib ihm im Router am besten eine feste Adresse.
+2. Trage alles unter **Einstellungen → Drucker** ein und speichere.
+3. Der Punkt neben „Spulwart“ wird grün, auf der Seite **Status** erscheinen Drucker und AMS.
+
+Beim ersten Verbinden merkt sich Spulwart das Zertifikat des Druckers. Meldet es später „Zertifikat geändert“, prüfe erst, ob das einen Grund hat, zum Beispiel ein Zurücksetzen des Druckers. Dann hilft **Neu lernen**.
+
+### Schreibzugriff, wenn du ihn möchtest
+
+Zum Lesen reicht der Zugangscode. Damit Spulwart auch Fächer einstellen, trocknen und den Druck steuern darf, gibt es zwei Wege. Unter **Einstellungen → Drucker → Drucker-Schreibzugriff** steht, was dein Drucker verlangt.
+
+- **Entwicklermodus:** der von Bambu Lab vorgesehene Weg. Schalte am Drucker unter **Einstellungen → Nur LAN** erst „Nur LAN“ und dann den Entwicklermodus ein. Spulwart erkennt ihn von selbst und braucht kein Zertifikat. Dafür entfallen Bambu Cloud und Handy-App, und für den Schutz im Netz sorgst du selbst. _(am Gerät noch nicht geprüft)_
+- **Zertifikat:** Der Drucker bleibt an der Cloud und nimmt nur unterschriebene Befehle an. Dafür trägst du Zertifikat, Schlüssel und nach Wunsch die Sperrliste deines eigenen Bambu Studio ein. Spulwart bringt keinen Schlüssel mit und zeigt gespeicherte nie wieder an.
+
+> [!WARNING]
+> **Zertifikat auf eigenes Risiko:** Bambu Lab hat diesen Weg nicht freigegeben. Er kann gegen die Nutzungsbedingungen von Bambu Lab verstoßen, und ein Firmware-Update des Druckers kann ihn beenden. Alles Lesen funktioniert auch ohne ihn. Gib den Schlüssel nie weiter.
+
+Mit **Werte zurückschreiben** prüfst du den Zugriff. Der Test schreibt die vorhandenen Werte eines Fachs unverändert zurück.
+
+![Einstellungen für den Drucker im Browser mit Name, Adresse, Seriennummer und Zugangscode.](img/w-printer.png)
+
+## 5 Waage kalibrieren
+
+Einmal nach dem Einbau. Du brauchst ein bekanntes Gewicht, am besten 500 g oder mehr; eine volle Getränkeflasche, vorher auf der Küchenwaage gewogen, genügt.
+
+1. Tippe unten am Display auf die Anzeige der Waage und dann auf **Kalibrieren**.
+2. Räume die Waage leer und tippe auf **Nullpunkt**.
+3. Lege das Gewicht auf, gib es in Gramm ein und tippe auf den Haken.
+
+Im Browser geht dasselbe unter **Einstellungen → Waage**. Steht später bei leerer Waage nicht 0, genügt **Tara**.
+
+![Kalibrieren am Display mit Knopf Nullpunkt und Ziffernfeld.](img/d-calibrate.png)
+
+## 6 Lagerorte anlegen
+
+Im Browser unter **Lager → Neuer Ort**. Ein Regal bekommt so viele Plätze, wie es Fächer hat; eine Kiste bekommt 0 Plätze und hat dann keine Nummern.
+
+Klebst du einen NFC-Tag an das Regal und trägst ihn beim Ort ein, räumst du viele Spulen auf einmal ein: erst den Tag des Regals scannen, dann eine Spule nach der anderen. Jede bekommt ihren eigenen oder den nächsten freien Platz.
+
+![Karte des Lagerorts Regal mit belegten und freien Plätzen.](img/d-location.png)
+
+## 7 Spulen anlegen
+
+### Am Gerät, mit einem neuen Tag
+
+1. Klebe einen NFC-Tag auf die Spule und halte ihn an den Leser.
+2. Tippe auf **Neue Spule**.
+3. Steckt die Spule schon im AMS, tippe auf ihr Fach: Material und Farbe kommen von dort. Sonst wähle nur das Material und ergänze den Rest im Browser.
+4. Lege die Spule auf die Waage. Ist sie voll und neu, rechnet Spulwart ihr Leergewicht gleich mit aus.
+5. **Tag beschreiben** speichert Adresse und Angaben auf dem Tag. Danach öffnet auch das Telefon damit die Seite der Spule.
+
+![Neue Spule am Display anlegen: Angaben aus einem AMS-Fach übernehmen oder nur das Material wählen.](img/d-new-spool.png)
+
+### Im Browser
+
+**Inventar → Neue Spule**. Pflicht ist nur das Material. Gleiche, unbenutzte Spulen legst du als Vorrat in einer Zeile an und teilst später eine ab, wenn du sie brauchst.
+
+![Dialog einer Spule: Filament, Gewicht mit Rechenweg, Slicer-Profil, Ort und Tag.](img/w-spool.png)
+
+### Aus SpoolEase übernehmen
+
+Stecke die alte SD-Karte ein und öffne **Einstellungen → Sicherung → Von SpoolEase übernehmen**. Du siehst erst eine Vorschau. Schon übernommene Spulen werden übersprungen, die Dateien auf der Karte bleiben, wie sie sind.
+
+## 8 Der tägliche Ablauf
+
+### Spule einlegen
+
+1. Halte die Spule an den Leser.
+2. Stecke sie innerhalb von zwei Minuten in ein leeres Fach. Mehr ist nicht zu tun: Spulwart erkennt das Fach und stellt es mit Schreibzugriff auch am Drucker ein.
+
+Andersherum geht es auch: erst das Fach antippen, dann die Spule scannen. Ohne Tag wählst du sie über **Spule wählen** oder im Browser durch Antippen des Fachs auf der Seite **Status**.
+
+### Spule herausnehmen
+
+1. Zieh sie heraus. Ihre Karte erscheint von selbst.
+2. Lege sie auf die Waage. Das Gewicht wird übernommen, sobald es ruhig steht.
+3. Tippe auf **Einlagern**. Das Display schlägt den Ort vor und zeigt danach groß die Nummer des Platzes.
+
+![Spule 2 eingelagert: Regal, Platz 4.](img/d-stored.png)
+
+### Spule ist leer
+
+Lege die leere Spule auf die Waage und tippe auf **Leer**. Sie gilt dann als aufgebraucht, und ihr Gewicht wird als Leergewicht gemerkt. Das hilft bei der nächsten Spule derselben Marke.
+
+### Spule ohne Tag öffnen
+
+Tippe am Display auf **Nr.** und gib ihre Nummer ein.
+
+![Ziffernfeld für die Nummer der Spule.](img/d-number.png)
+
+### Filament trocknen
+
+1. Tippe auf die Zeile über den Fächern des AMS, dort wo der Tropfen steht. Im Browser gibt es dafür auf der Seite **Status** den Knopf **Trocknen**.
+2. Vorgeschlagen sind Werte für das empfindlichste Material im AMS. Liegt PLA darin, sind höchstens 50 °C möglich, sonst würde es weich.
+3. **Trocknen starten**. Sobald das AMS heizt, siehst du die Restzeit.
+
+Das können nur AMS 2 Pro und AMS HT, je nach Modell mit eigenem Netzteil. Es braucht den Schreibzugriff aus Schritt 4.
+
+![AMS 1 trocknen: 45 °C, 12 Stunden, höchstens 50 °C wegen PLA.](img/d-drying.png)
+
+> [!WARNING]
+> **Sicherheit:** Drucker und AMS heizen. Lass Drucken und Trocknen nicht unbeaufsichtigt laufen, auch wenn du beides aus der Ferne starten, beenden oder über die Steckdose abschalten kannst. Spulwart ersetzt keine Schutzeinrichtung und kommt ohne Gewähr.
+
+### Druck anhalten oder abbrechen
+
+Tippe auf die Zeile mit dem Druckernamen. Die Karte des Auftrags hat **Pause** und **Stopp**; Stopp fragt noch einmal nach. Im Browser stehen dieselben Knöpfe auf der Seite **Status**. Das braucht den Schreibzugriff aus Schritt 4.
+
+## 9 Verbrauch zählen
+
+Spulwart liest aus der Druckdatei, wie viel Gramm jedes Filament braucht, und zieht sie am Ende von den Spulen ab. Dafür muss die Datei auf der SD-Karte oder dem USB-Stick des Druckers liegen:
+
+- Schalte am Drucker ein, dass gesendete Dateien auf dem externen Speicher abgelegt werden. Dann klappt es auch mit Cloud-Drucken; die Datei kommt manchmal erst einige Minuten nach dem Start an.
+- Oder wähle in Bambu Studio **Senden** mit dem Ziel „Extern“ und starte den Druck danach.
+
+Findet Spulwart keine Datei, markiert es die beteiligten Spulen mit „bitte wiegen“. Einmal auflegen, und der Rest stimmt wieder. Brichst du einen Druck ab, zählt die erreichte Schicht.
+
+## 10 Steckdose und andere Zusätze
+
+### Drucker ein- und ausschalten
+
+Hängt der Drucker an einem Shelly-Zwischenstecker, trägst du dessen Adresse unter **Einstellungen → Drucker → Steckdose (Shelly)** ein. Ausschalten geht nur, wenn nichts druckt, die Düse unter 50 °C ist und kein AMS trocknet. **Nach Druck aus** auf der Karte des Auftrags gilt nur für diesen einen Druck.
+
+### Home Assistant
+
+Unter **Einstellungen → Home Assistant** die Adresse deines MQTT-Brokers eintragen. Das Gerät „Spulwart“ erscheint dann von selbst.
+
+### Zugriff für eigene Programme, HTTPS
+
+Beides steht unter **Einstellungen → Zugang**. Ein Zugriffsschlüssel wird nur einmal angezeigt. Bei HTTPS warnt der Browser beim ersten Besuch, weil das Gerät sein Zertifikat selbst erzeugt.
+
+## 11 Sichern und aktualisieren
+
+Steckt eine microSD-Karte (FAT32) im Gerät, liegen Einstellungen und Inventar von selbst darauf. Die Einstellungen sind verschlüsselt und passen nur zu diesem Gerät. Für ein anderes Gerät oder zur Sicherheit exportierst du beides unter **Einstellungen → Sicherung**; die Datei mit den Einstellungen schützt du dabei mit einem eigenen Passwort.
+
+Neue Firmware lädst du unter **Einstellungen → Update** hoch: die Datei `firmware/build/spulwart.bin`. Nach etwa einer halben Minute läuft die neue Version. Startet sie nicht richtig, kehrt das Gerät zur alten zurück. Ein laufender Druck wird davon nicht gestört.
+
+## 12 Wenn etwas klemmt
+
+| Was du siehst | Was hilft |
+|---|---|
+| Drucker „nicht erreichbar“ | Ist er an? Stimmt die Adresse noch? Steht er in einem anderen Netz, muss dein Router die Verbindung dorthin erlauben. |
+| „Zugangscode falsch“ | Den Code am Drucker neu ablesen und eintragen. Er ändert sich zum Beispiel, wenn du am Drucker einen neuen erzeugst. |
+| NFC-Leser „nicht gefunden“ | Kabel und Stromversorgung prüfen, dann die Schalter am Modul (SPI). Spulwart versucht es alle paar Sekunden neu. |
+| Tag „nicht beschreibbar“ | Er ist schreibgeschützt oder ein anderer Typ. Zum Beschreiben eignen sich NTAG213, 215 und 216. |
+| Waage zeigt Unsinn | Prüfen, ob die Wägezelle frei liegt und nichts streift. Dann neu kalibrieren. |
+| Drucker lehnt eine Einstellung ab | Unter **Drucker-Schreibzugriff** den Test wiederholen. Ohne Sperrliste kennt der Drucker das Zertifikat nach einem Neustart erst wieder, wenn Bambu Studio verbunden war. |
+| `spulwart.local` öffnet sich nicht | Auf der Seite deines Routers die Adresse des Geräts nachsehen und direkt eingeben. Manche Netze leiten solche Namen nicht zwischen Teilnetzen weiter. |
+| Weboberfläche ist langsam | Auf der Seite **Status** den WLAN-Empfang ansehen. Bei „schwach“ sucht das Gerät selbst nach einem stärkeren Access Point; der Knopf daneben stößt das sofort an. |
+| Passwort vergessen | Am Display Zahnrad, dann **Einrichtung löschen**. Damit sind WLAN, Drucker und Passwort weg, auch ihre Sicherung auf der SD-Karte. Das Inventar bleibt. |
+
+Was zuletzt geschah, steht im Browser unter **Status → Ereignisse**.

@@ -1,0 +1,18 @@
+menu "Spulwart"
+
+config SPULWART_DEV_API
+    bool "Developer interfaces to the printer (/api/printer/shape, files, job)"
+    default n
+    help
+        Shows the structure of the printer reports, lists files on the printer and reads the
+        filament needed by any print file. For development only; keeps a copy of the last
+        large report in PSRAM.
+
+config SPULWART_DIAG
+    bool "Diagnostics of memory and updates (/api/diag)"
+    default y
+    help
+        Records at startup when the free internal memory reaches its minimum, and remembers
+        how long the last web update took.
+
+endmenu

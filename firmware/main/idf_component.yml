@@ -1,0 +1,13 @@
+dependencies:
+  idf: ">=6.1"
+  # Display and touch
+  lvgl/lvgl: "^9.4"
+  espressif/esp_lvgl_port: "^2.9"
+  espressif/esp_lcd_st7796: "^1.5"
+  espressif/esp_lcd_touch_ft5x06: "^1.0"
+  # Network services (separate components since ESP-IDF 6)
+  espressif/mqtt: "*"
+  espressif/mdns: "*"
+  # Data
+  joltwallet/littlefs: "^1.20"
+  bblanchon/arduinojson: "^7"

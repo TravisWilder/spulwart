@@ -1,0 +1,1371 @@
+// UI on the PC: the real ui.cpp with LVGL, plus slotset.cpp, staging.cpp, state.cpp, i18n.cpp and
+// the core logic. Printer, inventory, NFC and scale are simulated (made-up data).
+// Taps go through coordinates as on the device, and only to buttons that are really visible.
+// Draws the images to .cache/ui-host (see tests/ui.sh).
+#include "../../firmware/main/ui.cpp"
+
+#include <map>
+#include <memory>
+
+#include "core/spool.hpp"
+
+#ifndef UI_VERSION
+#define UI_VERSION "test"
+#endif
+
+namespace fake {
+int64_t now_us = 1000000;
+std::map<uint16_t, uint32_t> slots, prev;
+uint32_t scale_target = 0, scale_here = 0;
+uint32_t gen = 1;
+std::unique_ptr<core::Inventory> invent = std::make_unique<core::Inventory>();
+struct Sent {
+    int count = 0;
+    uint16_t slot = 0;
+    std::string type, idx;
+    uint32_t rgb = 0;
+    int tmin = 0, tmax = 0;
+} sent;
+std::vector<core::jobctl::Action> jobs;
+int job_printer = -1;
+struct { int count = 0, printer = -1, unit = -1, temp = 0, hours = 0; } dry;   // last drying command, temp 0 = stop
+std::vector<std::pair<uint32_t, light::Why>> lights;
+int cali_reads = 0;
+bool cali_answer = false;
+std::vector<printer::CaliSelect> selected;
+bool link_ok = true;
+int light = -1;
+std::map<std::string, std::string> nvs;
+std::string nfc_job;
+std::vector<std::pair<events::Kind, uint32_t>> events;
+plug::Info socket;
+usage::Current usage;
+std::vector<bool> turned;
+}  // namespace fake
+
+int64_t esp_timer_get_time(void) { return fake::now_us; }
+const esp_app_desc_t *esp_app_get_description(void)
+{
+    static esp_app_desc_t d = {UI_VERSION};
+    return &d;
+}
+esp_err_t board_backlight_set(int p) { fake::light = p; return ESP_OK; }
+
+namespace ams {
+uint32_t generation() { return fake::gen; }
+uint32_t spool_in(uint16_t s) { return fake::slots.count(s) ? fake::slots[s] : 0; }
+bool slot_of(uint32_t spool, uint16_t *slot)
+{
+    for (auto &[s, id] : fake::slots) {
+        if (id == spool) {
+            *slot = s;
+            return true;
+        }
+    }
+    return false;
+}
+void assign(uint16_t slot, uint32_t spool)
+{
+    uint16_t old;
+    if (uint32_t before = spool_in(slot); before != 0 && before != spool) fake::prev[slot] = before;
+    if (spool != 0 && slot_of(spool, &old)) fake::slots.erase(old);
+    if (spool != 0) fake::slots[slot] = spool;
+    else fake::slots.erase(slot);
+    fake::gen++;
+    staging::on_assigned(slot, spool);
+}
+uint32_t previous(uint16_t slot) { return fake::prev.count(slot) ? fake::prev[slot] : 0; }
+bool reserved(uint16_t) { return false; }
+void forget_spool(uint32_t spool) { staging::forget(spool); }
+bool tray(uint16_t slot, state::Tray &out)
+{
+    return state::read_printer(core::slot::printer_of(slot), [&](const state::Printer &p) {
+        const state::Tray *t = state::find_tray(p, slot);
+        if (t != nullptr) out = *t;
+        return t != nullptr;
+    });
+}
+void unit_name(int unit, char *out, size_t cap) { snprintf(out, cap, unit < 128 ? "AMS %d" : "HT %d", unit < 128 ? unit + 1 : unit - 127); }
+void short_name(uint16_t slot, char *out, size_t cap)
+{
+    const int u = core::slot::unit_of(slot), t = core::slot::tray_of(slot);
+    if (u == kExternalUnit) snprintf(out, cap, "Extern %d", t + 1);
+    else if (u >= 128) snprintf(out, cap, "HT %d", u - 127);
+    else snprintf(out, cap, "AMS %d-%d", u + 1, t + 1);
+}
+void slot_name(uint16_t slot, char *out, size_t cap)
+{
+    char s[16];
+    short_name(slot, s, sizeof(s));
+    if (state::several()) snprintf(out, cap, "P%d %s", core::slot::printer_of(slot) + 1, s);
+    else strlcpy(out, s, cap);
+}
+std::vector<Entry> all()
+{
+    std::vector<Entry> v;
+    for (auto &[s, id] : fake::slots) v.push_back({s, id});
+    return v;
+}
+}  // namespace ams
+
+namespace bambu {
+bool get(uint16_t, Info *) { return false; }
+uint32_t generation() { return 1; }
+uint32_t announce_seq(uint16_t *) { return 0; }
+core::Result create(uint16_t, uint32_t *) { return core::Result::Invalid; }
+std::vector<uint32_t> candidates(uint16_t, size_t) { return {}; }
+}  // namespace bambu
+
+namespace inv {
+void read(const std::function<void(const core::Inventory &)> &fn) { fn(*fake::invent); }
+core::Result add(core::Spool &s, int64_t)
+{
+    fake::gen++;
+    return fake::invent->add(s, 1);
+}
+core::Result update(core::Spool &s) { return fake::invent->update(s, 1); }
+core::Result split(uint32_t id, const char *tag, core::Spool &out)
+{
+    fake::gen++;
+    return fake::invent->split(id, tag, 1, out);
+}
+core::Result set_bambu(uint32_t id, const char *uuid)
+{
+    core::Spool s = *fake::invent->find(id);
+    strlcpy(s.bambu, uuid, sizeof(s.bambu));
+    return fake::invent->update(s, 1);
+}
+core::Result mark_empty(uint32_t id, int32_t empty_g)
+{
+    core::Spool s = *fake::invent->find(id);
+    s.archived = true;
+    if (empty_g > 0) s.empty_g = s.gross_g = empty_g;
+    fake::gen++;
+    return fake::invent->update(s, 1);
+}
+void learn_bambu(const char *uid, const char *uuid)
+{
+    core::Spool s;
+    if (core::bambu::learn(*fake::invent, uid, uuid, s)) fake::invent->update(s, 1);
+}
+uint32_t spool_for_tag(const char *uid, uint32_t)
+{
+    const core::Spool *s = fake::invent->find_by_tag(uid);
+    return s != nullptr ? s->id : 0;
+}
+core::Result store(uint32_t id, const char *location, uint16_t place, core::Spool *out)
+{
+    const core::Result r = fake::invent->store(id, location, place, 1);
+    if (const core::Spool *s = fake::invent->find(id); s != nullptr && out != nullptr) *out = *s;
+    return r;
+}
+std::vector<uint32_t> weigh_list() { return {}; }
+size_t weigh_count() { return 0; }
+uint32_t generation() { return fake::gen; }
+}  // namespace inv
+
+namespace printer {
+bool can_write(int) { return state::get().printer.can_write; }
+bool set_ams_filament(uint16_t slot, const char *type, uint32_t rgb, int tmin, int tmax, const char *idx)
+{
+    if (!fake::link_ok) return false;
+    fake::sent = {fake::sent.count + 1, slot, type, idx, rgb, tmin, tmax};
+    return true;
+}
+// K table of a made-up printer: the reply comes at once, the selection appears in the next report.
+bool request_cali(int, const CaliQuery &)
+{
+    fake::cali_reads++;
+    fake::cali_answer = true;
+    return fake::link_ok;
+}
+bool select_cali(const CaliSelect &s)
+{
+    fake::selected.push_back(s);
+    return fake::link_ok;
+}
+Control job_control(int n, core::jobctl::Action a)
+{
+    if (!can_write(n)) return Control::NoSigning;
+    if (!fake::link_ok) return Control::Offline;
+    if (!core::jobctl::allowed(a, state::get(n).printer.job_state)) return Control::NotAllowed;
+    fake::jobs.push_back(a);
+    fake::job_printer = n;
+    return Control::Sent;
+}
+Dry dry_start(int n, int unit, int temp, int hours)
+{
+    if (!can_write(n)) return Dry::NoSigning;
+    if (!fake::link_ok) return Dry::Offline;
+    fake::dry = {fake::dry.count + 1, n, unit, temp, hours};
+    return Dry::Sent;
+}
+Dry dry_stop(int n, int unit)
+{
+    fake::dry = {fake::dry.count + 1, n, unit, 0, 0};
+    return Dry::Sent;
+}
+}  // namespace printer
+
+namespace settings {
+std::string get_str(const char *k, const char *f) { return fake::nvs.count(k) ? fake::nvs[k] : f; }
+esp_err_t set_str(const char *k, const std::string &v) { fake::nvs[k] = v; return ESP_OK; }
+esp_err_t erase_all() { return ESP_OK; }
+}  // namespace settings
+namespace nfc {
+WriteResult request_write(uint32_t, const char *) { return WriteResult::Ok; }
+WriteResult request_write_location(const char *name, const char *) { fake::nfc_job = std::string("ort ") + name; return WriteResult::None; }
+WriteResult request_erase(const char *uid) { fake::nfc_job = std::string("leeren ") + uid; return WriteResult::None; }
+}
+namespace light {
+bool show_spool(uint32_t spool, Why why) { fake::lights.push_back({spool, why}); return true; }
+}
+namespace plug {
+Info info(int n) { return n == 0 ? fake::socket : Info{}; }
+Result turn(int n, bool on, Block *block)
+{
+    const Block b = on ? Block::None : state::read_printer(n, [](const state::Printer &p) { return core::plug::off_block(view_of(p)); });
+    if (block != nullptr) *block = b;
+    if (b != Block::None) return Result::Blocked;
+    fake::turned.push_back(on);
+    fake::socket.busy = true;
+    return Result::Sent;
+}
+bool after_print(int n, bool on)
+{
+    core::plug::AutoOff a;
+    if (on) state::read_printer(n, [&](const state::Printer &p) { a.arm(view_of(p)); });
+    fake::socket.after = a.state();
+    return true;
+}
+}  // namespace plug
+namespace events { void add(Kind k, const With &w) { fake::events.push_back({k, w.spool}); } }
+namespace scale {
+void set_target(uint32_t spool) { fake::scale_target = spool; }
+void set_target_here(uint32_t spool) { fake::scale_here = spool; }
+bool tare() { return true; }
+bool cal_zero() { return true; }
+const char *cal_ref(float) { return nullptr; }
+}
+namespace usage { Current current(int) { return fake::usage; } }
+namespace backup { void forget_sd() {} }
+
+// ------------------------------------------------------------ interaction
+
+namespace {
+constexpr int W = 480, H = 320;
+uint16_t g_fb[W * H];
+bool g_down = false;
+lv_point_t g_at;
+int g_fail = 0, g_checks = 0;
+std::string g_dir;
+
+#define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAILED line %d: %s\n", __LINE__, #c); } } while (0)
+
+void run(int ms)
+{
+    for (int i = 0; i < ms; i += 10) {
+        fake::now_us += 10000;
+        lv_timer_handler();
+    }
+}
+
+void shot(const char *name)
+{
+    run(300);
+    lv_obj_invalidate(lv_screen_active());
+    lv_refr_now(nullptr);
+    FILE *f = fopen((g_dir + "/" + name + ".565").c_str(), "wb");
+    fwrite(g_fb, 1, sizeof(g_fb), f);
+    fclose(f);
+}
+
+// Visible part of an object (clipped by all its parents).
+bool visible_area(lv_obj_t *o, lv_area_t &a)
+{
+    lv_obj_get_coords(o, &a);
+    for (lv_obj_t *p = o; p != nullptr; p = lv_obj_get_parent(p)) {
+        if (lv_obj_is_hidden(p)) return false;
+        lv_area_t c;
+        lv_obj_get_coords(p, &c);
+        a.x1 = LV_MAX(a.x1, c.x1);
+        a.y1 = LV_MAX(a.y1, c.y1);
+        a.x2 = LV_MIN(a.x2, c.x2);
+        a.y2 = LV_MIN(a.y2, c.y2);
+    }
+    return a.x1 <= a.x2 && a.y1 <= a.y2;
+}
+
+lv_obj_t *find_text(lv_obj_t *o, const char *text)
+{
+    if (lv_obj_check_type(o, &lv_label_class) && !lv_obj_is_hidden(o) && strstr(lv_label_get_text(o), text)) return o;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        if (lv_obj_t *r = find_text(lv_obj_get_child(o, i), text)) return r;
+    }
+    return nullptr;
+}
+// Label of a button (the same text can also appear in a hint).
+lv_obj_t *find_button(lv_obj_t *o, const char *text)
+{
+    if (lv_obj_check_type(o, &lv_label_class) && strcmp(lv_label_get_text(o), text) == 0 &&
+        lv_obj_check_type(lv_obj_get_parent(o), &lv_button_class)) {
+        return o;
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        if (lv_obj_t *r = find_button(lv_obj_get_child(o, i), text)) return r;
+    }
+    return nullptr;
+}
+bool on_card(const char *text) { return ui::g_card != nullptr && find_text(ui::g_card, text) != nullptr; }
+
+// Is the button fully visible and does its text fit inside?
+bool fully_visible(const char *text)
+{
+    lv_obj_t *l = ui::g_card ? find_button(ui::g_card, text) : nullptr;
+    if (l == nullptr) return false;
+    lv_obj_t *b = lv_obj_get_parent(l);
+    lv_area_t v, full;
+    lv_obj_get_coords(b, &full);
+    if (!visible_area(b, v)) return false;
+    return v.x1 == full.x1 && v.x2 == full.x2 && v.y1 == full.y1 && v.y2 == full.y2 && full.x1 >= 0 && full.y1 >= 0 &&
+           full.x2 < W && full.y2 < H && lv_obj_get_width(l) <= lv_obj_get_width(b);
+}
+
+// Single-line label without "…": the whole text fits its width.
+bool whole_line(lv_obj_t *root, const char *text)
+{
+    lv_obj_t *l = root ? find_text(root, text) : nullptr;
+    if (l == nullptr) return false;
+    lv_point_t size;
+    lv_text_get_size(&size, lv_label_get_text(l), lv_obj_get_style_text_font(l, LV_PART_MAIN),
+                     lv_obj_get_style_text_letter_space(l, LV_PART_MAIN), 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    return strstr(lv_label_get_text(l), "...") == nullptr && size.x <= lv_obj_get_content_width(l);
+}
+
+void tap_at(int x, int y)
+{
+    g_at = {x, y};
+    g_down = true;
+    run(80);
+    g_down = false;
+    run(80);
+}
+bool tap(lv_obj_t *root, const char *text)
+{
+    lv_obj_t *l = root ? find_button(root, text) : nullptr;
+    // Slots and the rows of the spool picker are not lv_button objects
+    if (l == nullptr && (root == ui::g_main || ui::g_card_kind == ui::CardKind::SpoolPick)) l = find_text(root, text);
+    lv_area_t a;
+    if (l == nullptr || !visible_area(l, a)) {
+        printf("not visible: \"%s\"\n", text);
+        return false;
+    }
+    tap_at((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2);
+    return true;
+}
+
+// Printer reports, one per second.
+void reports(int seconds)
+{
+    for (int i = 0; i < seconds; i++) {
+        staging::observe(0, true);
+        slotset::observe();
+        if (fake::cali_answer) {
+            fake::cali_answer = false;
+            JsonDocument d;
+            deserializeJson(d, R"({"nozzle_diameter":"0.4","result":"success","filaments":[
+                {"cali_idx":4,"extruder_id":1,"filament_id":"GFG99","k_value":"0.020000","name":"PETG Beispiel","nozzle_id":"HS00-0.4"},
+                {"cali_idx":7,"extruder_id":0,"filament_id":"GFG99","k_value":"0.022000","name":"PETG Beispiel","nozzle_id":"HS00-0.4"}]})");
+            cali::on_reply(0, d.as<JsonObjectConst>());
+        }
+        cali::observe(0);
+        run(1000);
+    }
+}
+
+void scan(const char *uid, const core::ndef::TagData &d = {}, bool writable = true)
+{
+    staging::scanned(uid, d);
+    state::update([&](state::Common &s) {
+        s.nfc.scans++;
+        s.nfc.present = true;
+        strlcpy(s.nfc.uid, uid, sizeof(s.nfc.uid));
+        strlcpy(s.nfc.kind, "NTAG215", sizeof(s.nfc.kind));
+        s.nfc.writable = writable;
+        s.nfc.tag = d;
+    });
+    run(600);
+}
+void answer(const char *result)
+{
+    state::update_printer(0, [&](state::Printer &p) {
+        p.cmd_seq++;
+        strlcpy(p.last_cmd_result, result, sizeof(p.last_cmd_result));
+    });
+    run(600);
+}
+state::Tray *tray_of(state::Printer &p, int u, int t) { return &p.units[u].trays[t]; }
+void set_tray(int u, int t, const char *mat, uint32_t rgb, int present)
+{
+    state::update_printer(0, [&](state::Printer &p) {
+        state::Tray *x = tray_of(p, u, t);
+        x->loaded = mat[0] != '\0';
+        strlcpy(x->material, mat, sizeof(x->material));
+        x->rgb = rgb;
+        x->present = static_cast<int8_t>(present);
+        x->info_idx[0] = '\0';
+        x->temp_min = x->temp_max = 0;
+    });
+    run(600);
+}
+uint32_t add_spool(const char *mat, const char *sub, const char *brand, const char *color, uint32_t rgb,
+                   const char *loc, uint16_t place, const char *tag, bool out)
+{
+    core::Spool s;
+    strlcpy(s.material, mat, sizeof(s.material));
+    strlcpy(s.subtype, sub, sizeof(s.subtype));
+    strlcpy(s.brand, brand, sizeof(s.brand));
+    strlcpy(s.color_name, color, sizeof(s.color_name));
+    strlcpy(s.location, loc, sizeof(s.location));
+    strlcpy(s.tag, tag, sizeof(s.tag));
+    s.place = place;
+    s.colors[0] = rgb;
+    s.color_count = 1;
+    s.label_g = 1000;
+    s.used_dg = 0;
+    s.out = out;
+    CHECK(fake::invent->add(s, 1) == core::Result::Ok);
+    return s.id;
+}
+void reset()
+{
+    ui::close_card();
+    fake::slots.clear();
+    fake::prev.clear();
+    fake::scale_target = 0;
+    for (uint32_t id = 1; id <= 3; id++) staging::forget(id);
+    fake::gen++;
+    fake::sent = {};
+    fake::link_ok = true;
+    ui::g_store_until_ms = 0;
+    ui::g_target_slot = ui::kNoSlot;
+    set_tray(0, 0, "PETG", 0x2255cc, 1);
+    set_tray(0, 1, "PLA", 0xffffff, 1);
+    set_tray(0, 2, "", 0, 0);
+    set_tray(0, 3, "", 0, 1);
+}
+// Open the card of a slot like on_tray does (step 3 really taps the slot once).
+void tap_slot(uint16_t slot)
+{
+    ui::reopen_slot_card(slot);
+    ui::slot_takes_scan();   // like on_tray
+    run(300);
+}
+}  // namespace
+
+int main(int argc, char **argv)
+{
+    using ui::CardKind;
+    g_dir = argc > 1 ? argv[1] : ".";
+    lv_init();
+    lv_tick_set_cb([]() { return static_cast<uint32_t>(fake::now_us / 1000); });
+    lv_display_t *d = lv_display_create(W, H);
+    static uint16_t draw[W * H];
+    lv_display_set_buffers(d, draw, nullptr, sizeof(draw), LV_DISPLAY_RENDER_MODE_DIRECT);
+    lv_display_set_flush_cb(d, [](lv_display_t *disp, const lv_area_t *, uint8_t *px) {
+        memcpy(g_fb, px, sizeof(g_fb));
+        lv_display_flush_ready(disp);
+    });
+    lv_indev_t *in = lv_indev_create();
+    lv_indev_set_type(in, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(in, [](lv_indev_t *, lv_indev_data_t *data) {
+        data->point = g_at;
+        data->state = g_down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    });
+
+    const uint32_t pla = add_spool("PLA", "", "Beispiel", "Mitternachtsblau", 0x203070, "Regal Nord Oben", 0, "04AA01", false);
+    const uint32_t petg = add_spool("PETG", "Basic", "Musterfilament", "Rot", 0xcc2222, "Regal Nord Oben", 12, "04AA02", true);
+    const uint32_t odd = add_spool("WOOD-X", "", "", "", 0x996633, "", 0, "04AA03", true);
+    CHECK(pla == 1 && petg == 2 && odd == 3);
+
+    state::update([](state::Common &s) {
+        s.net.sta_configured = s.net.sta_connected = true;
+        strlcpy(s.net.hostname, "spulwart", sizeof(s.net.hostname));
+    });
+    state::set_configured(0, true);
+    state::update_printer(0, [](state::Printer &p) {
+        p.link = state::PrinterLink::Online;
+        strlcpy(p.name, "Testdrucker", sizeof(p.name));
+        strlcpy(p.job_state, "IDLE", sizeof(p.job_state));
+        p.can_write = true;
+        p.unit_count = 1;
+        p.units[0].id = 0;
+        p.units[0].tray_count = 4;
+        for (int i = 0; i < 4; i++) p.units[0].trays[i].id = i;
+        p.external_count = 1;
+        p.external[0].id = 255;
+    });
+    ui::start(d);
+    reset();
+    shot("01-main");
+
+    const uint16_t s1 = ams::key(0, 0, 0), s3 = ams::key(0, 0, 2), s4 = ams::key(0, 0, 3), ext = ams::key(0, ams::kExternalUnit, 0);
+
+    // 1. Slot with an assigned spool: all four buttons fully visible, also with a feedback line.
+    for (const char *lang : {"de", "en"}) {
+        reset();
+        state::update([&](state::Common &s) { strlcpy(s.lang, lang, sizeof(s.lang)); });
+        i18n::set_lang(i18n::parse(lang));
+        run(600);
+        ams::assign(s1, pla);
+        tap_slot(s1);
+        for (i18n::Key k : {i18n::kSetAtPrinter, i18n::kOtherSpool, i18n::kUnassign, i18n::kClose}) {
+            CHECK(fully_visible(i18n::tr(k)));
+        }
+        shot(lang[0] == 'd' ? "02-fach-de" : "02-fach-en");
+    }
+    state::update([&](state::Common &s) { strlcpy(s.lang, "de", sizeof(s.lang)); });
+    i18n::set_lang(i18n::Lang::De);
+
+    // 2. The "Set at the printer" button sends the values of the spool (PLA), not those of the slot (PETG).
+    reset();
+    ams::assign(s1, pla);
+    tap_slot(s1);
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kSetAtPrinter)));
+    CHECK(fake::sent.count == 1 && fake::sent.slot == s1 && fake::sent.type == "PLA" && fake::sent.rgb == 0x203070);
+    CHECK(on_card(i18n::tr(i18n::kSetSending)));
+    answer("success");
+    CHECK(on_card(i18n::tr(i18n::kSetDone)));
+    set_tray(0, 0, "PLA", 0x203070, 1);   // printer reports the new material
+    CHECK(on_card("AMS 1-1  ·  PLA") && on_card(i18n::tr(i18n::kSetDone)) && !on_card("Drucker meldet"));
+    shot("03-set");
+
+    // 3. Slot first, then scan: assigned without a further question and sent to the printer.
+    reset();
+    CHECK(tap(ui::g_main, "PETG"));
+    CHECK(ui::g_card_kind == CardKind::Slot && ui::g_card_slot == s1);
+    shot("04-slot-free");
+    scan("04AA01");
+    CHECK(ams::spool_in(s1) == pla && ui::g_card_kind == CardKind::Slot);
+    CHECK(fake::sent.count == 1 && fake::sent.type == "PLA");
+    CHECK(on_card("Spule 1 zugeordnet"));
+    CHECK(fully_visible(i18n::tr(i18n::kClose)));
+    shot("05-after-scan");
+    // The next spool no longer belongs in this slot.
+    scan("04AA02");
+    CHECK(ui::g_card_kind == CardKind::Tag && ams::spool_in(s1) == pla && ui::g_target_slot == ui::kNoSlot);
+    CHECK(on_card(i18n::tr(i18n::kPutInAms)) && fully_visible(i18n::tr(i18n::kWriteTag)));
+    shot("06-tag");
+
+    // 3b. Also from within the slot's spool picker.
+    reset();
+    tap_slot(s1);
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kChooseSpool)));
+    CHECK(ui::g_card_kind == CardKind::SpoolPick);
+    scan("04AA01");
+    CHECK(ams::spool_in(s1) == pla && ui::g_card_kind == CardKind::Slot);
+
+    // 4. Slot already has another spool: the button names the selected slot, no second question.
+    reset();
+    ams::assign(s1, petg);
+    tap_slot(s1);
+    scan("04AA01");
+    CHECK(ui::g_card_kind == CardKind::Tag && ams::spool_in(s1) == petg);
+    for (const char *t : {"In AMS 1-1 legen", "Anderes Fach", "Einlagern", "Tag beschreiben"}) CHECK(fully_visible(t));
+    shot("07-tag-with-slot");
+    CHECK(tap(ui::g_card, "In AMS 1-1 legen"));
+    CHECK(ams::spool_in(s1) == pla && ui::g_card_kind == CardKind::Slot && fake::sent.count == 1);
+
+    // 5. Without a slot selected first, as before: ask, then send.
+    reset();
+    scan("04AA02");
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kPutInAms)));
+    CHECK(ui::g_card_kind == CardKind::Picker);
+    shot("08-choose-slot");
+    ui::assign_from_card(ams::key(0, 0, 1), petg);
+    CHECK(fake::sent.count == 1 && fake::sent.type == "PETG" && ui::g_card_kind == CardKind::Slot);
+
+    // 6. Empty slot: wait, send after the spool was inserted (and read).
+    reset();
+    tap_slot(s3);
+    scan("04AA01");
+    CHECK(ams::spool_in(s3) == pla && fake::sent.count == 0 && on_card(i18n::tr(i18n::kSetWaiting)));
+    shot("09-empty-waiting");
+    set_tray(0, 2, "", 0, 1);
+    state::update_printer(0, [](state::Printer &p) { tray_of(p, 0, 2)->reading = true; });
+    for (int i = 0; i < 10; i++) { slotset::observe(); run(1000); }
+    CHECK(fake::sent.count == 0);   // AMS is still reading
+    state::update_printer(0, [](state::Printer &p) { tray_of(p, 0, 2)->reading = false; });
+    for (int i = 0; i < 8; i++) { slotset::observe(); run(1000); }
+    CHECK(fake::sent.count == 1 && fake::sent.slot == s3 && fake::sent.type == "PLA");
+    answer("success");
+    CHECK(on_card(i18n::tr(i18n::kSetDone)));
+
+    // 7. Spool is inserted but unknown to the printer: counts as occupied and gets set.
+    reset();
+    tap_slot(s4);
+    CHECK(on_card(i18n::tr(i18n::kSlotUnset)) && fully_visible(i18n::tr(i18n::kChooseSpool)));
+    scan("04AA02");
+    CHECK(fake::sent.count == 1 && fake::sent.slot == s4 && fake::sent.type == "PETG");
+
+    // 8. The external spool holder does not report whether a spool is present: send at once.
+    reset();
+    tap_slot(ext);
+    scan("04AA01");
+    CHECK(fake::sent.count == 1 && fake::sent.slot == ext);
+
+    // 9. Slot is printing, unknown material, no connection, rejected.
+    reset();
+    state::update_printer(0, [&](state::Printer &p) { strlcpy(p.job_state, "RUNNING", sizeof(p.job_state)); p.active_slot = s1; });
+    tap_slot(s1);
+    scan("04AA01");
+    CHECK(fake::sent.count == 0 && on_card(i18n::tr(i18n::kSetPrinting)));
+    shot("10-printing");
+    for (int i = 0; i < 10; i++) { slotset::observe(); run(1000); }
+    CHECK(fake::sent.count == 0);   // change nothing while the print is running
+    state::update_printer(0, [](state::Printer &p) { strlcpy(p.job_state, "FINISH", sizeof(p.job_state)); p.active_slot = 0xFFFF; });
+    for (int i = 0; i < 3; i++) { slotset::observe(); run(1000); }
+    CHECK(fake::sent.count == 1 && fake::sent.slot == s1 && fake::sent.type == "PLA");
+    answer("success");
+    CHECK(on_card(i18n::tr(i18n::kSetDone)));
+    // A changed spool in the slot: the new color goes to the printer, equal values are not sent again.
+    {
+        core::Spool c = *fake::invent->find(pla);
+        const core::Spool before = c;
+        state::update_printer(0, [&](state::Printer &p) {
+            state::Tray *t = tray_of(p, 0, 0);
+            t->loaded = true;
+            t->rgb = fake::sent.rgb;
+            t->temp_min = fake::sent.tmin;
+            t->temp_max = fake::sent.tmax;
+            strlcpy(t->material, fake::sent.type.c_str(), sizeof(t->material));
+            strlcpy(t->info_idx, fake::sent.idx.c_str(), sizeof(t->info_idx));
+        });
+        CHECK(slotset::assigned(s1) == slotset::Result::Same && fake::sent.count == 1);
+        c.color_count = 1;
+        c.colors[0] = 0x123456;
+        fake::invent->update(c, 1);
+        CHECK(slotset::assigned(s1) == slotset::Result::Sent && fake::sent.count == 2 && fake::sent.rgb == 0x123456);
+        c = before;
+        fake::invent->update(c, 1);
+    }
+    state::update_printer(0, [](state::Printer &p) { strlcpy(p.job_state, "IDLE", sizeof(p.job_state)); });
+    reset();
+    tap_slot(s1);
+    scan("04AA03");
+    CHECK(fake::sent.count == 0 && on_card(i18n::tr(i18n::kSetNoProfile)));
+    CHECK(!on_card(i18n::tr(i18n::kNotStored)));
+    shot("10-no-profile");
+    reset();
+    fake::link_ok = false;
+    tap_slot(s1);
+    scan("04AA01");
+    CHECK(on_card(i18n::tr(i18n::kSetOffline)));
+    reset();
+    tap_slot(s1);
+    scan("04AA01");
+    answer("MQTT Command verification failed");
+    CHECK(on_card(i18n::tr(i18n::kSetAuthFail)) && fully_visible(i18n::tr(i18n::kSetAtPrinter)));
+    shot("11-rejected");
+    reset();
+    tap_slot(s1);
+    scan("04AA01");
+    run(16000);
+    CHECK(on_card(i18n::tr(i18n::kSetNoAnswer)));
+    reset();
+    tap_slot(s1);
+    scan("04AA01");
+    answer("not_sent");
+    CHECK(on_card(i18n::tr(i18n::kSetNotSent)));
+
+    // 10. "not in storage" only for spools with a storage location.
+    reset();
+    scan("04AA02");
+    CHECK(on_card(i18n::tr(i18n::kNotStored)));
+    shot("12-not-in-storage");
+    scan("04AA03");
+    CHECK(!on_card(i18n::tr(i18n::kNotStored)));
+
+    // 11. Unknown tag while a slot is selected: the slot stays remembered.
+    reset();
+    tap_slot(s1);
+    scan("04FF99");
+    CHECK(ui::g_card_kind == CardKind::Tag && ui::g_target_slot == s1);
+    CHECK(fully_visible(i18n::tr(i18n::kNewSpool)) && fully_visible(i18n::tr(i18n::kExistingSpool)));
+    shot("13-unknown");
+
+    // 12. Weighed automatically while the slot card of this spool is open: the card stays.
+    reset();
+    tap_slot(s1);
+    scan("04AA01");
+    state::update([&](state::Common &s) { s.scale.capture_seq++; s.scale.last_spool = pla; s.scale.last_g = 700; });
+    run(600);
+    CHECK(ui::g_card_kind == CardKind::Slot && on_card(i18n::tr(i18n::kSetSending)));
+
+    // 13. A tap next to the text closes the card.
+    tap_at(240, lv_obj_get_y(ui::g_card) + 5);
+    CHECK(ui::g_card == nullptr);
+
+    // 14. Scan and insert without tapping anything.
+    for (const char *lang : {"de", "en"}) {
+        state::update([&](state::Common &s) { strlcpy(s.lang, lang, sizeof(s.lang)); });
+        i18n::set_lang(i18n::parse(lang));
+        reset();
+        set_tray(0, 2, "", 0, 0);
+        reports(4);
+        CHECK(ui::g_card == nullptr);
+        scan("04AA01");
+        CHECK(ui::g_card_kind == CardKind::Tag && on_card(i18n::tr(i18n::kStageHint)));
+        for (i18n::Key k : {i18n::kPutInAms, i18n::kStore, i18n::kWriteTag}) CHECK(fully_visible(i18n::tr(k)));
+        shot(lang[0] == 'd' ? "14-gescannt-de" : "14-gescannt-en");
+        set_tray(0, 2, "", 0, 1);
+        reports(2);
+        CHECK(on_card("AMS 1-3") && fake::sent.count == 0 && ams::spool_in(s3) == 0);
+        shot(lang[0] == 'd' ? "15-steckt-de" : "15-steckt-en");
+        reports(6);
+        CHECK(ams::spool_in(s3) == pla && fake::sent.count == 1 && fake::sent.slot == s3 && fake::sent.type == "PLA");
+        CHECK(ui::g_card_kind == CardKind::Slot && ui::g_card_slot == s3 && on_card(i18n::tr(i18n::kSetSending)));
+        answer("success");
+        CHECK(on_card(i18n::tr(i18n::kSetDone)));
+        shot(lang[0] == 'd' ? "16-eingelegt-de" : "16-eingelegt-en");
+        run(21000);
+        CHECK(ui::g_card == nullptr);   // closes by itself
+        reports(3);
+        CHECK(fake::sent.count == 1);
+    }
+    state::update([&](state::Common &s) { strlcpy(s.lang, "de", sizeof(s.lang)); });
+    i18n::set_lang(i18n::Lang::De);
+
+    // 15. Tag card already closed: the hint in the printer view stays and opens the card again.
+    reset();
+    set_tray(0, 2, "", 0, 0);
+    reports(4);
+    scan("04AA02");
+    ui::close_card();
+    run(600);
+    shot("17-ready");
+    CHECK(tap(ui::g_main, "Spule #2 bereit: ins AMS stecken"));
+    CHECK(ui::g_card_kind == CardKind::Staged && ui::g_card_spool == petg);
+    for (i18n::Key k : {i18n::kStore, i18n::kStageDiscard, i18n::kClose}) CHECK(fully_visible(i18n::tr(k)));
+    shot("18-ready-card");
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kStageDiscard)));
+    CHECK(ui::g_card == nullptr && staging::info().spool == 0);
+    run(600);
+    CHECK(find_text(ui::g_main, "bereit") == nullptr);
+    set_tray(0, 2, "", 0, 1);
+    reports(10);
+    CHECK(ams::spool_in(s3) == 0 && ui::g_card == nullptr);
+
+    // 16. Remove: card with scale and storing; insert into another slot.
+    reset();
+    ams::assign(s1, pla);
+    state::update([](state::Common &s) { s.scale.connected = s.scale.calibrated = true; s.scale.grams = 0; });
+    reports(4);
+    set_tray(0, 0, "", 0, 0);
+    reports(6);
+    CHECK(ui::g_card_kind == CardKind::Staged && ui::g_card_spool == pla && fake::scale_target == pla);
+    CHECK(on_card("AMS 1-1 ist leer"));
+    state::update([&](state::Common &s) { s.scale.target = pla; });
+    run(600);
+    CHECK(on_card(i18n::tr(i18n::kPlaceOnScale)));
+    shot("19-taken-out");
+    state::update([&](state::Common &s) { s.scale.capture_seq++; s.scale.last_spool = pla; s.scale.last_g = 612; s.scale.grams = 612; });
+    run(600);
+    CHECK(ui::g_card_kind == CardKind::Staged && on_card("612"));
+    shot("20-taken-out-weighed");
+    state::update([&](state::Common &s) { s.scale.capture_seq++; s.scale.last_g = 1172; s.scale.last_empty = 172; });
+    run(600);
+    CHECK(on_card("Übernommen: 1172 g, Leergewicht 172 g"));
+    shot("20-new-weighed");
+    state::update([&](state::Common &s) { s.scale.last_g = 612; s.scale.last_empty = 0; });
+    set_tray(0, 2, "", 0, 1);
+    reports(8);
+    CHECK(ams::spool_in(s3) == pla && ams::spool_in(s1) == 0 && ui::g_card_kind == CardKind::Slot);
+
+    // 17. Back into the same slot: the card closes, nothing is sent.
+    reset();
+    ams::assign(s1, pla);
+    reports(4);
+    set_tray(0, 0, "", 0, 0);
+    reports(6);
+    CHECK(ui::g_card_kind == CardKind::Staged);
+    set_tray(0, 0, "PLA", 0x203070, 1);
+    reports(8);
+    CHECK(ui::g_card == nullptr && fake::sent.count == 0 && ams::spool_in(s1) == pla);
+
+    // 18. The user is busy with something else: assign, but don't put a card on top.
+    reset();
+    set_tray(0, 2, "", 0, 0);
+    reports(4);
+    scan("04AA01");
+    ui::open_calibrate_card(nullptr);
+    set_tray(0, 2, "", 0, 1);
+    reports(9);
+    CHECK(ams::spool_in(s3) == pla && ui::g_card_kind == CardKind::Calibrate);
+
+    // 19. Two slots at once: ask.
+    reset();
+    set_tray(0, 2, "", 0, 0);
+    set_tray(0, 3, "", 0, 0);
+    reports(4);
+    scan("04AA01");
+    state::update_printer(0, [](state::Printer &p) { tray_of(p, 0, 2)->present = tray_of(p, 0, 3)->present = 1; });
+    reports(2);
+    CHECK(ui::g_card_kind == CardKind::Picker && fake::sent.count == 0);
+
+    // 20. Manual selection: the previous spool of the slot is at the top.
+    reset();
+    ams::assign(s1, odd);
+    ams::assign(s1, 0);
+    fake::prev[s1] = odd;
+    tap_slot(s1);
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kChooseSpool)));
+    CHECK(!ui::g_pick.empty() && ui::g_pick[0].id == odd && on_card(i18n::tr(i18n::kLastHere)));
+    shot("21-previous-spool");
+
+    // 21. Job control: tap the header, pause, resume, stop with confirmation.
+    using core::jobctl::Action;
+    const auto job = [](const char *st) {
+        state::update_printer(0, [&](state::Printer &p) { strlcpy(p.job_state, st, sizeof(p.job_state)); });
+        run(600);
+    };
+    for (const char *lang : {"en", "de"}) {
+        state::update([&](state::Common &s) {
+            strlcpy(s.lang, lang, sizeof(s.lang));
+        });
+        state::update_printer(0, [&](state::Printer &p) {
+            strlcpy(p.job_name, "Beispielteil mit einem ziemlich langen Namen, Platte 3", sizeof(p.job_name));
+            p.percent = 25;
+            p.layer = 216;
+            p.total_layers = 995;
+            p.remaining_min = 188;
+            p.finish_at = time(nullptr) + 188 * 60;
+        });
+        i18n::set_lang(i18n::parse(lang));
+        reset();
+        fake::jobs.clear();
+        job("RUNNING");
+        shot(lang[0] == 'd' ? "22-druckt-de" : "22-druckt-en");
+        // Progress, layer, remaining time and clock time are shown in full, only the name may be shortened.
+        char end[40], at[20];
+        ui::finish_text(state::read_printer(0, [](const state::Printer &p) { return p.finish_at; }), at, sizeof(at));
+        snprintf(end, sizeof(end), i18n::tr(i18n::kFinishAt), at);
+        CHECK(whole_line(ui::g_main, end));
+        CHECK(whole_line(ui::g_main, "25 %"));
+        CHECK(tap(ui::g_main, "Testdrucker"));
+        CHECK(ui::g_card_kind == CardKind::Job);
+        for (i18n::Key k : {i18n::kJobPauseBtn, i18n::kJobStopBtn, i18n::kClose}) CHECK(fully_visible(i18n::tr(k)));
+        shot(lang[0] == 'd' ? "23-auftrag-de" : "23-auftrag-en");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kJobPauseBtn)));
+        CHECK(fake::jobs.size() == 1 && fake::jobs[0] == Action::Pause && on_card(i18n::tr(i18n::kJobSending)));
+        answer("success");
+        CHECK(on_card(i18n::tr(i18n::kJobAccepted)));
+        job("PAUSE");
+        CHECK(whole_line(ui::g_main, "25 %"));
+        CHECK(fully_visible(i18n::tr(i18n::kJobResumeBtn)) && !find_button(ui::g_card, i18n::tr(i18n::kJobPauseBtn)));
+        CHECK(on_card(i18n::tr(i18n::kJobAccepted)));   // feedback stays when redrawn
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kJobStopBtn)));
+        CHECK(fake::jobs.size() == 1 && on_card(i18n::tr(i18n::kJobStopAsk)));   // ask first
+        CHECK(fully_visible(i18n::tr(i18n::kJobStopYes)) && fully_visible(i18n::tr(i18n::kBack)));
+        shot(lang[0] == 'd' ? "24-stopp-de" : "24-stopp-en");
+        state::update_printer(0, [&](state::Printer &p) { p.remaining_min--; });
+        run(600);
+        CHECK(on_card(i18n::tr(i18n::kJobStopAsk)));    // a report does not close the confirmation
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kBack)));
+        CHECK(fake::jobs.size() == 1 && fully_visible(i18n::tr(i18n::kJobResumeBtn)));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kJobResumeBtn)));
+        CHECK(fake::jobs.size() == 2 && fake::jobs[1] == Action::Resume);
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kJobStopBtn)) && tap(ui::g_card, i18n::tr(i18n::kJobStopYes)));
+        CHECK(fake::jobs.size() == 3 && fake::jobs[2] == Action::Stop && on_card(i18n::tr(i18n::kJobSending)));
+        answer("verification failed errno 84033545");
+        CHECK(on_card(i18n::tr(i18n::kSetAuthFail)));
+    }
+    // The print ends during the confirmation: nothing left to cancel.
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kJobStopBtn)));
+    job("FINISH");
+    CHECK(!on_card(i18n::tr(i18n::kJobStopAsk)) && !find_button(ui::g_card, i18n::tr(i18n::kJobStopBtn)));
+    CHECK(fully_visible(i18n::tr(i18n::kClose)) && fake::jobs.size() == 3);
+    // Without write access: only the details and the hint.
+    reset();
+    job("RUNNING");
+    state::update_printer(0, [](state::Printer &p) { p.can_write = false; });
+    run(600);
+    CHECK(tap(ui::g_main, "Testdrucker"));
+    CHECK(on_card(i18n::tr(i18n::kJobNeedsSigning)) && !find_button(ui::g_card, i18n::tr(i18n::kJobPauseBtn)));
+    shot("25-no-write-access");
+    state::update_printer(0, [](state::Printer &p) { p.can_write = true; });
+    // Without a running print the header leads nowhere.
+    reset();
+    job("IDLE");
+    CHECK(tap(ui::g_main, "Testdrucker"));
+    CHECK(ui::g_card == nullptr);
+
+    // 21b. Smart plug of the printer (Shelly): on with one tap, off with confirmation and only when cold.
+    const auto socket = [&](bool on, float watts) {
+        fake::socket = {};
+        fake::socket.configured = fake::socket.known = true;
+        fake::socket.on = on;
+        fake::socket.watts = watts;
+        run(600);
+    };
+    const auto nozzle = [&](const char *state, int c, bool online = true) {
+        state::update_printer(0, [&](state::Printer &p) {
+            strlcpy(p.job_state, state, sizeof(p.job_state));
+            p.link = online ? state::PrinterLink::Online : state::PrinterLink::Offline;
+            p.job_fresh = true;
+            p.nozzle_c = static_cast<int16_t>(c);
+        });
+        run(600);
+    };
+    for (const char *lang : {"de", "en"}) {
+        const bool de = lang[0] == 'd';
+        i18n::set_lang(de ? i18n::Lang::De : i18n::Lang::En);
+        state::update([&](state::Common &s) { strlcpy(s.lang, lang, sizeof(s.lang)); });
+        reset();
+        fake::turned.clear();
+        // Off: the printer is not reachable, one tap in the view switches it on.
+        nozzle("FINISH", 30, false);
+        socket(false, 0);
+        CHECK(whole_line(ui::g_main, i18n::tr(i18n::kPlugIsOff)) && whole_line(ui::g_main, i18n::tr(i18n::kPlugTurnOn)));
+        shot(de ? "40-strom-aus-de" : "40-strom-aus-en");
+        CHECK(tap(ui::g_main, i18n::tr(i18n::kPlugTurnOn)) && fake::turned == std::vector<bool>{true});
+        run(600);
+        CHECK(whole_line(ui::g_main, i18n::tr(i18n::kPlugBusy)));
+        socket(true, 21.8f);
+        CHECK(find_text(ui::g_main, i18n::tr(i18n::kPlugTurnOn)) == nullptr);
+        // Not reachable but powered: confirmation with a warning.
+        CHECK(tap(ui::g_main, "Testdrucker") && ui::g_card_kind == CardKind::Job && on_card("22 W"));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kPlugTurnOff)) && on_card(i18n::tr(i18n::kPlugAskGone)));
+        CHECK(!on_card(i18n::tr(i18n::kPlugAskLast)) && fully_visible(i18n::tr(i18n::kPlugYes)) && fake::turned.size() == 1);
+        shot(de ? "41-aus-ohne-kontakt-de" : "41-aus-ohne-kontakt-en");
+        nozzle("RUNNING", 30, false);
+        CHECK(on_card(i18n::tr(i18n::kPlugAskLast)));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kBack)) && fake::turned.size() == 1);
+        ui::close_card();
+        // Printing: no switching off, only "after the print".
+        nozzle("RUNNING", 220);
+        CHECK(tap(ui::g_main, "Testdrucker"));
+        CHECK(!find_button(ui::g_card, i18n::tr(i18n::kPlugTurnOff)));
+        for (i18n::Key k : {i18n::kJobPauseBtn, i18n::kJobStopBtn, i18n::kPlugAfter, i18n::kClose}) CHECK(fully_visible(i18n::tr(k)));
+        shot(de ? "42-druckt-mit-dose-de" : "42-druckt-mit-dose-en");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kPlugAfter)) && fake::socket.after == plug::After::WaitEnd);
+        CHECK(on_card(i18n::tr(i18n::kPlugAfterSet)) && fully_visible(i18n::tr(i18n::kPlugKeepOn)));
+        shot(de ? "43-nach-dem-druck-de" : "43-nach-dem-druck-en");
+        ui::close_card();
+        run(600);
+        CHECK(whole_line(ui::g_main, i18n::tr(i18n::kPlugAfterSet)));
+        // Finished and hot: wait, or leave it on after all. The state follows the printer.
+        fake::socket.after = plug::After::WaitCool;
+        nozzle("FINISH", 180);
+        CHECK(whole_line(ui::g_main, i18n::tr(i18n::kPlugCoolSet)));
+        CHECK(tap(ui::g_main, "Testdrucker") && on_card("180 °C") && !find_button(ui::g_card, i18n::tr(i18n::kPlugTurnOff)));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kPlugKeepOn)) && fake::socket.after == plug::After::Off);
+        CHECK(fully_visible(i18n::tr(i18n::kPlugWhenCool)));
+        shot(de ? "44-heiss-de" : "44-heiss-en");
+        // Cold, but the AMS is drying: again only "when possible".
+        const auto drying = [&](int min) { state::update_printer(0, [&](state::Printer &p) { p.units[0].dry_min = min; }); };
+        drying(90);
+        nozzle("FINISH", 40);
+        CHECK(on_card(i18n::tr(i18n::kPlugDrying)) && !find_button(ui::g_card, i18n::tr(i18n::kPlugTurnOff)));
+        CHECK(fully_visible(i18n::tr(i18n::kPlugWhenCool)));
+        drying(0);
+        // Cold: switch off with confirmation; if it gets warm meanwhile, the confirmation disappears.
+        nozzle("FINISH", 40);
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kPlugTurnOff)) && on_card(i18n::tr(i18n::kPlugAsk)) && !on_card(i18n::tr(i18n::kPlugAskGone)));
+        shot(de ? "45-aus-fragen-de" : "45-aus-fragen-en");
+        nozzle("FINISH", 60);
+        CHECK(!on_card(i18n::tr(i18n::kPlugAsk)));
+        nozzle("FINISH", 40);
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kPlugTurnOff)) && tap(ui::g_card, i18n::tr(i18n::kPlugYes)));
+        CHECK(fake::turned == (std::vector<bool>{true, false}) && on_card(i18n::tr(i18n::kPlugBusy)));
+        // Plug does not answer: this is shown, switching is not possible.
+        fake::socket = {};
+        fake::socket.configured = true;
+        fake::socket.error = "plug_connect";
+        run(600);
+        CHECK(on_card(i18n::tr(i18n::kPlugConnect)) && !find_button(ui::g_card, i18n::tr(i18n::kPlugTurnOff)));
+        shot(de ? "46-dose-weg-de" : "46-dose-weg-en");
+        ui::close_card();
+    }
+    fake::socket = {};
+    i18n::set_lang(i18n::Lang::De);
+    state::update([&](state::Common &s) { strlcpy(s.lang, "de", sizeof(s.lang)); });
+    nozzle("IDLE", 25);
+
+    // 21b. Drying: drop symbol in the AMS header, card with temperature and duration, limit set by the most
+    // heat-sensitive material, feedback, while running the remaining time and a stop button.
+    static state::Printer before;
+    state::read_printer(0, [](const state::Printer &p) { before = p; });
+    for (const char *lang : {"de", "en"}) {
+        const bool de = lang[0] == 'd';
+        i18n::set_lang(de ? i18n::Lang::De : i18n::Lang::En);
+        state::update([&](state::Common &s) { strlcpy(s.lang, lang, sizeof(s.lang)); });
+        const auto with = [&](auto &&f) {
+            state::update_printer(0, f);
+            run(600);
+        };
+        with([](state::Printer &p) {
+            p.link = state::PrinterLink::Online;
+            p.can_write = true;
+            p.unit_count = 4;
+            const char *mats[4][4] = {{"PETG", "ABS", "ABS", "PETG"}, {"ABS", "ABS", "ABS", "PLA+"}, {"PLA", "", "", ""}, {"PA6-CF", "", "", ""}};
+            for (int u = 0; u < 4; u++) {
+                state::Unit &x = p.units[u];
+                x = {};
+                x.id = u < 3 ? u : 128;
+                x.kind = u == 2 ? core::dry::Kind::Ams : u == 3 ? core::dry::Kind::AmsHt : core::dry::Kind::Ams2Pro;
+                x.temp_c = 24.0f + u;
+                x.humidity_pct = 40 + u;
+                x.tray_count = u < 3 ? 4 : 1;
+                for (int i = 0; i < x.tray_count; i++) {
+                    x.trays[i].id = i;
+                    x.trays[i].present = mats[u][i][0] != 0;
+                    x.trays[i].loaded = mats[u][i][0] != 0;
+                    strlcpy(x.trays[i].material, mats[u][i], sizeof(x.trays[i].material));
+                    x.trays[i].rgb = 0x40a060;
+                }
+            }
+        });
+        shot(de ? "47-ams-trocknen-de" : "47-ams-trocknen-en");
+        // AMS without heater: no drop symbol, a tap on its name opens nothing.
+        CHECK(!tap(ui::g_main, "AMS 3  ") || ui::g_card == nullptr);
+        ui::close_card();
+        // AMS 1: PETG and ABS, so 65 degrees.
+        CHECK(tap(ui::g_main, "AMS 1  ") && ui::g_card_kind == CardKind::Dry && on_card("65 °C") && on_card("12 h"));
+        const int sent = fake::dry.count;
+        CHECK(tap(ui::g_card, LV_SYMBOL_MINUS) && on_card("60 °C"));
+        CHECK(tap(ui::g_card, LV_SYMBOL_PLUS) && tap(ui::g_card, LV_SYMBOL_PLUS) && on_card("65 °C") && !on_card("70 °C"));
+        CHECK(fake::dry.count == sent && fully_visible(i18n::tr(i18n::kDryStart)));
+        ui::close_card();
+        // AMS 2: PLA+ in slot 4 limits it to 50 degrees.
+        CHECK(tap(ui::g_main, "AMS 2  ") && on_card("45 °C") && on_card("PLA+") && on_card("50 °C"));
+        shot(de ? "48-trocknen-grenze-de" : "48-trocknen-grenze-en");
+        // A report in between leaves the selection alone.
+        CHECK(tap(ui::g_card, LV_SYMBOL_PLUS));
+        with([](state::Printer &p) { p.units[1].humidity_pct = 39; });
+        CHECK(ui::g_dry_temp == 50 && on_card("39 %"));
+        // The heat-sensitive material is added while the card is open: the selection gets limited.
+        ui::close_card();
+        CHECK(tap(ui::g_main, "AMS HT 1") && on_card("85 °C"));
+        shot(de ? "49-trocknen-ht-de" : "49-trocknen-ht-en");
+        with([](state::Printer &p) { strlcpy(p.units[3].trays[0].material, "PLA", 16); });
+        CHECK(ui::g_dry_temp == 50 && !on_card("85 °C"));
+        with([](state::Printer &p) { p.units[3].trays[0].loaded = false; });   // inserted but unknown
+        CHECK(on_card(de ? "nicht bekannt" : "is unknown"));
+        with([](state::Printer &p) { p.units[3].trays[0].loaded = true; core::dry::add_reason(p.units[3].dry_reasons, 8); });
+        CHECK(on_card(i18n::tr(i18n::kDryWhyAdapter)) && fully_visible(i18n::tr(i18n::kDryStart)));
+        shot(de ? "50-trocknen-netzteil-de" : "50-trocknen-netzteil-en");
+        // Send, rejection and acceptance.
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kDryStart)) && fake::dry.count == sent + 1 && fake::dry.unit == 128 && fake::dry.temp == 50 && fake::dry.hours == 12);
+        CHECK(on_card(i18n::tr(i18n::kJobSending)));
+        with([](state::Printer &p) { p.cmd_seq++; strlcpy(p.last_cmd_result, "fail 1800_C06C", sizeof(p.last_cmd_result)); });
+        CHECK(on_card("1800_C06C"));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kDryStart)));
+        with([](state::Printer &p) { p.cmd_seq++; strlcpy(p.last_cmd_result, "success", sizeof(p.last_cmd_result)); });
+        CHECK(on_card(i18n::tr(i18n::kDryAccepted)));
+        // The AMS starts: remaining time instead of the feedback.
+        with([](state::Printer &p) { p.units[3].dry_reasons = 1 << 6; p.units[3].dry_min = 719; p.units[3].dry_temp = 50; p.units[3].dry_hours = 12; });
+        CHECK(on_card("11:59") && !on_card(i18n::tr(i18n::kDryAccepted)) && !on_card(i18n::tr(i18n::kDryStart)));
+        shot(de ? "51-trocknet-de" : "51-trocknet-en");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kDryStop)) && fake::dry.unit == 128 && fake::dry.temp == 0);
+        ui::close_card();
+        CHECK(whole_line(ui::g_main, LV_SYMBOL_TINT " 11:59"));
+        shot(de ? "52-trocknet-ansicht-de" : "52-trocknet-ansicht-en");
+        // Without write access: hint instead of the start button.
+        with([](state::Printer &p) { p.can_write = false; });
+        CHECK(tap(ui::g_main, "AMS 1  ") && on_card(i18n::tr(i18n::kJobNeedsSigning)) && !on_card(i18n::tr(i18n::kDryStart)));
+        // AMS unplugged while the card is open: the card closes.
+        with([](state::Printer &p) { p.unit_count = 0; });
+        CHECK(ui::g_card == nullptr);
+    }
+    i18n::set_lang(i18n::Lang::De);
+    state::update([&](state::Common &s) { strlcpy(s.lang, "de", sizeof(s.lang)); });
+    state::update_printer(0, [](state::Printer &p) { p = before; });
+    run(600);
+
+    // 22. K value: after assigning, read the table, select the spool's profile, show the result on the slot card.
+    reset();
+    const uint16_t k1 = ams::key(0, 0, 0);
+    const auto set_k = [&](uint8_t ext, int32_t e6) {
+        core::Spool sp = *fake::invent->find(petg);
+        sp.k_count = 1;
+        sp.k[0].extruder = ext;
+        sp.k[0].k_e6 = e6;
+        strlcpy(sp.k[0].name, "PETG Beispiel", sizeof(sp.k[0].name));
+        CHECK(fake::invent->update(sp, 2) == core::Result::Ok);
+    };
+    const auto report_idx = [&](int idx) {
+        state::update_printer(0, [&](state::Printer &p) {
+            strlcpy(tray_of(p, 0, 0)->info_idx, "GFG99", 12);
+            tray_of(p, 0, 0)->cali_idx = static_cast<int16_t>(idx);
+        });
+    };
+    set_k(1, 20000);
+    report_idx(-1);
+    fake::cali_reads = 0;
+    ui::assign_from_card(k1, petg);
+    CHECK(cali::state_of(k1) == cali::State::Pending && on_card(i18n::tr(i18n::kKPending)));
+    reports(3);
+    CHECK(fake::cali_reads == 1 && fake::selected.size() == 1);
+    CHECK(fake::selected[0].idx == 4 && fake::selected[0].slot == k1 && strcmp(fake::selected[0].filament, "GFG99") == 0);
+    report_idx(4);
+    reports(5);
+    CHECK(cali::state_of(k1) == cali::State::Ok && on_card("K 0,020") && on_card("PETG Beispiel"));
+    shot("26-k-value");
+    // Assigned once more, everything already matches: send nothing (color and material are the same).
+    // After a printer restart the selection is gone and is restored once.
+    ui::close_card();
+    fake::selected.clear();
+    report_idx(-1);
+    state::update_printer(0, [](state::Printer &p) {
+        p.connects++;
+        p.online_since_us = fake::now_us;
+    });
+    reports(50);
+    CHECK(fake::selected.empty() && fake::cali_reads == 2);
+    reports(20);
+    CHECK(fake::selected.size() == 1 && fake::selected[0].idx == 4);
+    reports(30);   // printer does not report it: show as not applied, don't keep sending forever
+    CHECK(fake::selected.size() == 1 && cali::state_of(k1) == cali::State::Failed);
+    // Profile no longer exists
+    set_k(1, 50000);
+    fake::selected.clear();
+    ui::assign_from_card(k1, petg);
+    reports(5);
+    CHECK(fake::selected.empty() && on_card(i18n::tr(i18n::kKMissing)));
+    shot("27-k-missing");
+    // Different nozzle installed
+    state::update_printer(0, [](state::Printer &p) { p.nozzle[1] = {'S', "0.6"}; });
+    ui::assign_from_card(k1, petg);
+    reports(5);
+    CHECK(cali::state_of(k1) == cali::State::NoNozzle);
+    state::update_printer(0, [](state::Printer &p) { p.nozzle[1] = {}; });
+
+    // 23. Unknown tag, spool from stock: one is split off and gets the tag.
+    reset();
+    {
+        core::Spool st;
+        strlcpy(st.material, "PLA", sizeof(st.material));
+        strlcpy(st.brand, "Vorratsmarke", sizeof(st.brand));
+        st.count = 3;
+        st.label_g = 1000;
+        CHECK(fake::invent->add(st, 1) == core::Result::Ok);
+        scan("04bb01");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kExistingSpool)));
+        CHECK(on_card("Vorrat: 3"));
+        shot("28-stock");
+        char row[64];
+        snprintf(row, sizeof(row), "#%u  PLA  ·  Vorratsmarke", static_cast<unsigned>(st.id));
+        CHECK(tap(ui::g_card, row));
+        const core::Spool *n = fake::invent->find_by_tag("04bb01");
+        CHECK(n != nullptr && n->id != st.id && !n->stock() && fake::invent->find(st.id)->count == 2);
+        CHECK(ui::g_card_kind == CardKind::Tag && on_card("Vorratsmarke"));
+        fake::invent->remove(st.id);
+        if (n != nullptr) fake::invent->remove(n->id);
+    }
+
+    // 24. Open a spool by its number, then mark it as empty.
+    reset();
+    {
+        const uint32_t id = add_spool("ABS", "", "Leermarke", "", 0x808080, "", 0, "", false);
+        ams::assign(s1, id);
+        CHECK(tap(ui::g_main, i18n::tr(i18n::kNumberShort)));
+        CHECK(ui::g_card_kind == ui::CardKind::Number);
+        lv_textarea_set_text(ui::g_num_ta, "999");
+        ui::on_number_ok(nullptr);
+        CHECK(on_card("Spule 999 gibt es nicht."));
+        shot("29-number");
+        lv_textarea_set_text(ui::g_num_ta, std::to_string(id).c_str());
+        ui::on_number_ok(nullptr);
+        run(300);
+        CHECK(ui::g_card_kind == ui::CardKind::Spool && on_card("Leermarke"));
+        shot("30-spool");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)));
+        CHECK(on_card(i18n::tr(i18n::kEmptyAsk)) && !fake::invent->find(id)->archived);
+        state::update([](state::Common &s) { s.scale.connected = s.scale.calibrated = s.scale.stable = true; s.scale.grams = 0; });
+        run(600);
+        CHECK(on_card(i18n::tr(i18n::kEmptyPut)));
+        state::update([](state::Common &s) { s.scale.grams = 640; });   // too heavy for an empty spool
+        run(600);
+        CHECK(on_card(i18n::tr(i18n::kEmptyPut)));
+        shot("31-empty-question");
+        state::update([](state::Common &s) { s.scale.grams = 163.3f; });
+        run(600);
+        CHECK(on_card("163 g"));
+        shot("31-empty-weighed");
+        state::update([](state::Common &s) { s.scale.stable = false; s.scale.grams = 171; });   // tapping shakes the scale
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)));
+        CHECK(fake::invent->find(id)->archived && ams::spool_in(s1) == 0);
+        CHECK(fake::invent->find(id)->empty_g == 163 && fake::invent->find(id)->remaining_g() == 0);
+        state::update([](state::Common &s) { s.scale = {}; });
+        CHECK(!fake::events.empty() && fake::events.back().first == events::Kind::Empty && fake::events.back().second == id);
+        shot("32-empty");
+        run(8000);
+        CHECK(ui::g_card == nullptr);
+        fake::invent->remove(id);
+    }
+
+    // 25. "More" on the tag card: erase the tag. Location tag: write the address.
+    reset();
+    scan("04AA01");
+    CHECK(fully_visible(i18n::tr(i18n::kMore)));
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kMore)));
+    shot("33-more");
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kEraseTag)));
+    CHECK(fake::nfc_job == "leeren 04AA01" && on_card(i18n::tr(i18n::kWriting)));
+    state::update([](state::Common &s) {
+        s.nfc.write_seq++;
+        s.nfc.write_result = static_cast<uint8_t>(nfc::WriteResult::Ok);
+    });
+    run(600);
+    CHECK(on_card(i18n::tr(i18n::kTagErased)));
+    reset();
+    {
+        core::Location l;
+        strlcpy(l.name, "Regal A", sizeof(l.name));
+        strlcpy(l.tag, "04cc01", sizeof(l.tag));
+        CHECK(fake::invent->put_location(l, "", 1) == core::Result::Ok);
+        scan("04cc01");
+        CHECK(ui::g_card_kind == ui::CardKind::Location && tap(ui::g_card, i18n::tr(i18n::kWriteTag)));
+        CHECK(fake::nfc_job == "ort Regal A");
+        shot("34-location-tag");
+        fake::invent->remove_location("Regal A", 1);
+    }
+
+    // 26. Brightness and rotation: take effect at once, stay saved, touch rotates along.
+    reset();
+    ui::open_settings(nullptr);
+    run(300);
+    shot("35-settings");
+    CHECK(!ui::set_brightness(5) && ui::set_brightness(50) && fake::light == 50 && fake::nvs["bright"] == "50");
+    CHECK(ui::set_rotated(true) && lv_display_get_rotation(lv_display_get_default()) == LV_DISPLAY_ROTATION_180);
+    CHECK(fake::nvs["rotated"] == "1" && ui::set_rotated(false) && fake::nvs["rotated"].empty());
+    lv_screen_load(ui::g_main);
+    run(300);
+
+    // 27. Bambu tag on the own reader: a hint without the key, otherwise create a spool with its identifier.
+    reset();
+    {
+        core::ndef::TagData d;
+        d.format = core::ndef::Format::NoKey;
+        scan("0a0b0c0d", d, false);
+        CHECK(on_card(i18n::tr(i18n::kTagNoKey)) && fully_visible(i18n::tr(i18n::kNewSpool)));
+        shot("36-bambu-no-key");
+        d.format = core::ndef::Format::Bambu;
+        strlcpy(d.material, "PLA", sizeof(d.material));
+        strlcpy(d.subtype, "Basic", sizeof(d.subtype));
+        strlcpy(d.brand, "Bambu Lab", sizeof(d.brand));
+        strlcpy(d.uuid, "A0A1A2A3A4A5A6A7A8A9AAABACADAEAF", sizeof(d.uuid));
+        d.colors[0] = 0x112233;
+        d.colors[1] = 0x445566;
+        d.color_count = 2;
+        d.weight_g = 1000;
+        scan("0a0b0c0d", d, false);
+        shot("37-bambu-tag");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kNewSpool)));
+        shot("38-bambu-new");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kUseTagData)));
+        const core::Spool *s = fake::invent->find_by_tag("0a0b0c0d");
+        CHECK(s != nullptr && strcmp(s->bambu, d.uuid) == 0 && s->color_count == 2 && s->label_g == 1000);
+        CHECK(ui::g_card_kind == CardKind::Tag && on_card("Bambu Lab"));
+        shot("39-bambu-added");
+        inv::learn_bambu("0a0b0c0e", d.uuid);   // like nfc.cpp when reading the other side
+        CHECK(fake::invent->find_by_tag("0a0b0c0e") == s);
+        scan("0a0b0c0e", d, false);
+        shot("40-other-side");
+        CHECK(s != nullptr && ui::g_card_spool == s->id);
+        if (s != nullptr) fake::invent->remove(s->id);
+    }
+
+    // 27b. Shelf light: a chosen spool in storage and a number searched for light up, one taken out does not.
+    reset();
+    fake::lights.clear();
+    tap_slot(s1);
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kChooseSpool)));
+    ui::light_if_stored(petg);                 // taken out
+    CHECK(fake::lights.empty());
+    ui::light_if_stored(pla);
+    CHECK(fake::lights.size() == 1 && fake::lights[0] == std::pair(pla, light::Why::Find));
+    {
+        core::Location l;
+        strcpy(l.name, "Regal Nord Oben");
+        CHECK(fake::invent->put_location(l, "", 1) == core::Result::Ok);
+    }
+    ui::do_store(pla, "Regal Nord Oben");
+    CHECK(fake::lights.size() == 2 && fake::lights[1].second == light::Why::Store);
+
+    // 28. Two printers: switch in the header, slots and job belong to the one shown,
+    // a pause of the other one brings it to the front.
+    reset();
+    job("RUNNING");
+    state::set_configured(1, true);
+    state::update_printer(1, [](state::Printer &p) {
+        p.link = state::PrinterLink::Online;
+        strlcpy(p.name, "Zweitdrucker mit langem Namen", sizeof(p.name));
+        strlcpy(p.job_state, "RUNNING", sizeof(p.job_state));
+        strlcpy(p.job_name, "Anderes Teil", sizeof(p.job_name));
+        p.percent = 60;
+        p.layer = 1216;
+        p.total_layers = 1995;
+        p.remaining_min = 13 * 60 + 38;
+        p.can_write = true;
+        p.unit_count = 1;
+        p.units[0].id = 0;
+        p.units[0].tray_count = 4;
+        for (int i = 0; i < 4; i++) {
+            p.units[0].trays[i].id = i;
+            p.units[0].trays[i].loaded = p.units[0].trays[i].present = 1;
+            strlcpy(p.units[0].trays[i].material, i == 0 ? "ABS" : "PLA", sizeof(p.units[0].trays[i].material));
+            p.units[0].trays[i].rgb = 0x40a060;
+        }
+    });
+    run(600);
+    CHECK(whole_line(ui::g_main, "25 %") && find_text(ui::g_main, "Testdrucker") != nullptr);
+    shot("41-two-printers");
+    ams::assign(ams::key(1, 0, 0), petg);
+    CHECK(tap(ui::g_main, "Testdrucker"));   // switches the printer, does not open the job
+    CHECK(ui::g_card == nullptr && ui::g_shown_printer == 1);
+    run(600);
+    CHECK(whole_line(ui::g_main, "60 %"));
+    CHECK(find_text(ui::g_main, "#2") != nullptr);
+    shot("42-second-printer");
+    fake::jobs.clear();
+    CHECK(tap(ui::g_main, "60 %") && ui::g_card_kind == CardKind::Job && on_card("Anderes Teil"));
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kJobPauseBtn)));
+    CHECK(fake::jobs.size() == 1 && fake::job_printer == 1);
+    state::update_printer(0, [](state::Printer &p) {   // a reply from the other printer does not count here
+        p.cmd_seq++;
+        strlcpy(p.last_cmd_result, "success", sizeof(p.last_cmd_result));
+    });
+    run(600);
+    CHECK(on_card(i18n::tr(i18n::kJobSending)));
+    state::update_printer(1, [](state::Printer &p) {
+        p.cmd_seq++;
+        strlcpy(p.last_cmd_result, "success", sizeof(p.last_cmd_result));
+    });
+    run(600);
+    CHECK(on_card(i18n::tr(i18n::kJobAccepted)));
+    ui::close_card();
+    ui::reopen_slot_card(ams::key(1, 0, 0));
+    CHECK(on_card("P2 AMS 1-1") && on_card("Musterfilament"));
+    shot("43-slot-p2");
+    ui::close_card();
+    scan("04AA01");
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kPutInAms)));
+    CHECK(ui::g_card_kind == CardKind::Picker && on_card("Zweitdrucker mit langem Namen") && on_card("Testdrucker"));
+    shot("44-choose-slot");
+    ui::close_card();
+    job("PAUSE");
+    CHECK(ui::g_shown_printer == 0 && find_text(ui::g_main, "Testdrucker") != nullptr);
+    // The second one is removed while its job card is open.
+    ui::show_printer(1);
+    run(600);
+    CHECK(tap(ui::g_main, "60 %") && ui::g_card_kind == CardKind::Job);
+    state::set_configured(1, false);
+    run(600);
+    CHECK(ui::g_card == nullptr && ui::g_shown_printer == 0);
+    CHECK(tap(ui::g_main, "Testdrucker") && ui::g_card_kind == CardKind::Job);   // same as with one printer again
+
+    printf("%d checks, %d failed\n", g_checks, g_fail);
+    return g_fail == 0 ? 0 : 1;
+}

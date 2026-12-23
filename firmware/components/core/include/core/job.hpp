@@ -1,0 +1,115 @@
+// Track the print job from the printer's reports: start, end, cancel.
+// Reports often contain only changes; the tracker remembers the last
+// known value of every field. Plain C++, testable on the PC.
+//
+// Fields (observed on the H2C): gcode_state (IDLE, PREPARE,
+// RUNNING, PAUSE, FINISH, FAILED, …), mapping (the slot per filament as
+// unit × 256 + slot, 65535 = none), gcode_file, subtask_name, subtask_id,
+// mc_percent, plate_idx.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+namespace core::job {
+
+inline constexpr int kMaxFilaments = 16;
+inline constexpr uint16_t kNoSlot = 0xFFFF;
+
+// What a single report contains; has_* = field was present.
+struct Report {
+    bool has_state = false;
+    char state[12] = {};
+    bool has_mapping = false;
+    int mapping_count = 0;
+    uint16_t mapping[kMaxFilaments] = {};
+    bool has_file = false;
+    char gcode_file[96] = {};
+    bool has_name = false;
+    char name[64] = {};
+    bool has_task = false;
+    char task[32] = {};
+    int percent = -1;      // -1 = not present
+    int plate_idx = -1;
+    int layer = -1;        // layer_num, -1 = not present (only for the consumption per layer)
+};
+
+struct Job {
+    char key[200] = {};    // task | name | file: identifies a new job
+    char name[64] = {};
+    char gcode_file[96] = {};
+    int plate = 0;         // 1-based, 0 = unknown
+    int mapping_count = 0;
+    uint16_t mapping[kMaxFilaments] = {};
+    int percent = 0;       // last reported progress
+};
+
+enum class Event : uint8_t {
+    None,
+    Started,         // new job is running
+    MappingChanged,  // slot mapping of the running job arrived (later) or changed
+    Finished,        // finished: full consumption
+    Failed,          // cancelled or gone: consumption by progress
+    Unknown,         // resumed job ended unobserved (another job is reported)
+};
+
+class Tracker {
+public:
+    // Events only once state, name and file have been reported at least
+    // once (after the start, often only partial reports arrive at first).
+    Event apply(const Report &r);
+    // After a restart: resume the remembered running job.
+    void resume(const Job &j);
+    bool active() const { return active_; }
+    const Job &job() const { return job_; }   // after Finished/Failed: the job that ended
+
+private:
+    bool active_ = false;
+    Job job_;
+    // last known values
+    char state_[12] = {};
+    char file_[96] = {};
+    char name_[64] = {};
+    char task_[32] = {};
+    int mapping_count_ = 0;
+    uint16_t mapping_[kMaxFilaments] = {};
+    int percent_ = 0;
+    int plate_idx_ = -1;
+    bool seen_state_ = false, seen_name_ = false, seen_file_ = false;
+};
+
+bool is_active_state(const char *state);
+// Plate from gcode_file (".../plate_2.gcode"), otherwise plate_idx, otherwise 0.
+int plate_of(const char *gcode_file, int plate_idx);
+
+// When to search again for a print file that was missing when the print started: for
+// cloud prints the printer only puts it on the external storage later.
+class SearchRetry {
+public:
+    static constexpr int kMax = 4;
+    void reset() { *this = SearchRetry{}; }
+    // missing: a print is running and the last search found nothing. true = search now.
+    bool due(int64_t now_us, bool missing)
+    {
+        constexpr int64_t kDelayUs[kMax] = {60'000'000, 180'000'000, 600'000'000, 1'800'000'000};
+        if (!missing) {
+            next_us_ = 0;
+            return false;
+        }
+        if (count_ >= kMax) return false;
+        if (next_us_ == 0) {
+            next_us_ = now_us + kDelayUs[count_];
+            return false;
+        }
+        if (now_us < next_us_) return false;
+        next_us_ = 0;
+        count_++;
+        return true;
+    }
+
+private:
+    int count_ = 0;
+    int64_t next_us_ = 0;
+};
+
+}  // namespace core::job

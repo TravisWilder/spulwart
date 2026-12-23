@@ -1,0 +1,5 @@
+# The real settings.cpp on the PC (IDF target "linux") with a simulated flash.
+cmake_minimum_required(VERSION 3.22)
+set(COMPONENTS main)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+project(settings_test)

@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 494" width="1020" height="494" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" font-size="13" font-weight="500">
+<title>Schaltplan: PN532 am 8-poligen Stecker, HX711 am 7-poligen Stecker des WT32-SC01 Plus, Wägezelle am HX711. Dieselben Angaben stehen in den Tabellen darunter.</title>
+<rect width="1020" height="494" fill="#f2f4f5"/>
+<rect x="10" y="10" width="250" height="474" rx="8" fill="#ffffff" stroke="#d5dce0" stroke-width="1.5"/>
+<text x="135.0" y="34" text-anchor="middle" font-size="15" fill="#161c21">WT32-SC01 Plus</text>
+<text x="26" y="70" font-size="12" fill="#55626c">Erweiterung, 8-polig</text>
+<rect x="500" y="40" width="210" height="232" rx="8" fill="#ffffff" stroke="#d5dce0" stroke-width="1.5"/>
+<text x="605.0" y="64" text-anchor="middle" font-size="15" fill="#161c21">PN532</text>
+<text x="605.0" y="81" text-anchor="middle" font-size="12" fill="#55626c">auf SPI gestellt</text>
+<path d="M260 98H500" stroke="#d8433a" stroke-width="3" fill="none"/><circle cx="260" cy="98" r="5" fill="#d8433a"/><circle cx="500" cy="98" r="5" fill="#d8433a"/>
+<text x="246" y="103" text-anchor="end" fill="#161c21">1 · 5 V</text>
+<text x="514" y="103" fill="#161c21">VCC</text>
+<path d="M260 123H500" stroke="#7d8891" stroke-width="3" fill="none"/><circle cx="260" cy="123" r="5" fill="#7d8891"/><circle cx="500" cy="123" r="5" fill="#7d8891"/>
+<text x="246" y="128" text-anchor="end" fill="#161c21">2 · GND</text>
+<text x="514" y="128" fill="#161c21">GND</text>
+<path d="M260 148H500" stroke="#ee6418" stroke-width="3" fill="none"/><circle cx="260" cy="148" r="5" fill="#ee6418"/><circle cx="500" cy="148" r="5" fill="#ee6418"/>
+<text x="246" y="153" text-anchor="end" fill="#161c21">3 · GPIO 10</text>
+<text x="514" y="153" fill="#161c21">SS (CS)</text>
+<path d="M260 173H500" stroke="#ee6418" stroke-width="3" fill="none"/><circle cx="260" cy="173" r="5" fill="#ee6418"/><circle cx="500" cy="173" r="5" fill="#ee6418"/>
+<text x="246" y="178" text-anchor="end" fill="#161c21">4 · GPIO 11</text>
+<text x="514" y="178" fill="#161c21">MOSI</text>
+<path d="M260 198H500" stroke="#ee6418" stroke-width="3" fill="none"/><circle cx="260" cy="198" r="5" fill="#ee6418"/><circle cx="500" cy="198" r="5" fill="#ee6418"/>
+<text x="246" y="203" text-anchor="end" fill="#161c21">5 · GPIO 12</text>
+<text x="514" y="203" fill="#161c21">MISO</text>
+<path d="M260 223H500" stroke="#ee6418" stroke-width="3" fill="none"/><circle cx="260" cy="223" r="5" fill="#ee6418"/><circle cx="500" cy="223" r="5" fill="#ee6418"/>
+<text x="246" y="228" text-anchor="end" fill="#161c21">6 · GPIO 13</text>
+<text x="514" y="228" fill="#161c21">SCK</text>
+<path d="M260 248H500" stroke="#ee6418" stroke-width="3" fill="none"/><circle cx="260" cy="248" r="5" fill="#ee6418"/><circle cx="500" cy="248" r="5" fill="#ee6418"/>
+<text x="246" y="253" text-anchor="end" fill="#161c21">7 · GPIO 14</text>
+<text x="514" y="253" fill="#161c21">IRQ</text>
+<text x="26" y="318" font-size="12" fill="#55626c">Debug, 7-polig</text>
+<rect x="500" y="300" width="210" height="184" rx="8" fill="#ffffff" stroke="#d5dce0" stroke-width="1.5"/>
+<text x="605.0" y="324" text-anchor="middle" font-size="15" fill="#161c21">HX711</text>
+<path d="M260 356H500" stroke="#d8433a" stroke-width="3" fill="none"/><circle cx="260" cy="356" r="5" fill="#d8433a"/><circle cx="500" cy="356" r="5" fill="#d8433a"/>
+<text x="246" y="361" text-anchor="end" fill="#161c21">2 · 3,3 V</text>
+<text x="514" y="361" fill="#161c21">VCC</text>
+<path d="M260 388H500" stroke="#ee6418" stroke-width="3" fill="none"/><circle cx="260" cy="388" r="5" fill="#ee6418"/><circle cx="500" cy="388" r="5" fill="#ee6418"/>
+<text x="246" y="393" text-anchor="end" fill="#161c21">3 · GPIO 43</text>
+<text x="514" y="393" fill="#161c21">SCK</text>
+<path d="M260 420H500" stroke="#ee6418" stroke-width="3" fill="none"/><circle cx="260" cy="420" r="5" fill="#ee6418"/><circle cx="500" cy="420" r="5" fill="#ee6418"/>
+<text x="246" y="425" text-anchor="end" fill="#161c21">4 · GPIO 44</text>
+<text x="514" y="425" fill="#161c21">DT</text>
+<path d="M260 452H500" stroke="#7d8891" stroke-width="3" fill="none"/><circle cx="260" cy="452" r="5" fill="#7d8891"/><circle cx="500" cy="452" r="5" fill="#7d8891"/>
+<text x="246" y="457" text-anchor="end" fill="#161c21">7 · GND</text>
+<text x="514" y="457" fill="#161c21">GND</text>
+<rect x="860" y="300" width="150" height="184" rx="8" fill="#ffffff" stroke="#d5dce0" stroke-width="1.5"/>
+<text x="935.0" y="324" text-anchor="middle" font-size="15" fill="#161c21">Wägezelle</text>
+<path d="M710 356H860" stroke="#d8433a" stroke-width="3" fill="none"/><circle cx="710" cy="356" r="5" fill="#d8433a"/><circle cx="860" cy="356" r="5" fill="#d8433a"/>
+<text x="696" y="361" text-anchor="end" fill="#161c21">E+</text>
+<text x="874" y="361" fill="#161c21">rot</text>
+<path d="M710 388H860" stroke="#55626c" stroke-width="5"/>
+<path d="M710 388H860" stroke="#20262b" stroke-width="3" fill="none"/><circle cx="710" cy="388" r="5" fill="#20262b"/><circle cx="860" cy="388" r="5" fill="#20262b"/>
+<text x="696" y="393" text-anchor="end" fill="#161c21">E−</text>
+<text x="874" y="393" fill="#161c21">schwarz</text>
+<path d="M710 420H860" stroke="#55626c" stroke-width="5"/>
+<path d="M710 420H860" stroke="#ffffff" stroke-width="3" fill="none"/><circle cx="710" cy="420" r="5" fill="#ffffff"/><circle cx="860" cy="420" r="5" fill="#ffffff"/>
+<text x="696" y="425" text-anchor="end" fill="#161c21">A−</text>
+<text x="874" y="425" fill="#161c21">weiß</text>
+<path d="M710 452H860" stroke="#3c9a5f" stroke-width="3" fill="none"/><circle cx="710" cy="452" r="5" fill="#3c9a5f"/><circle cx="860" cy="452" r="5" fill="#3c9a5f"/>
+<text x="696" y="457" text-anchor="end" fill="#161c21">A+</text>
+<text x="874" y="457" fill="#161c21">grün</text></svg>

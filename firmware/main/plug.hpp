@@ -1,0 +1,58 @@
+// Smart plug of the printer: Shelly Plug in the user's network (core/plug.hpp), one per printer.
+//
+// One task polls the state and does the switching; callers never wait. Power is only switched
+// off when the printer is neither working nor hot (core::plug::off_block); this is checked when
+// the request is made and again right before switching. Without a configured plug nothing happens.
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <string>
+
+#include "core/plug.hpp"
+#include "state.hpp"
+
+namespace plug {
+
+using After = core::plug::AutoOff::State;
+using core::plug::Block;
+
+inline core::plug::View view_of(const state::Printer &p)
+{
+    core::plug::View v;
+    v.online = p.link == state::PrinterLink::Online;
+    v.job = p.job_fresh ? p.job_state : "";
+    v.nozzle_c = p.nozzle_c;
+    for (int i = 0; i < p.ext_count; i++) v.nozzle_c = std::max(v.nozzle_c, int{p.ext_temp[i]});
+    v.updating = p.updating;
+    for (int i = 0; i < p.unit_count; i++) v.drying = v.drying || p.units[i].dry_min > 0;
+    return v;   // valid only as long as p exists
+}
+
+void start();                              // after settings::init(); reads the NVS
+std::string host(int printer);             // empty = no smart plug
+bool password_set(int printer);
+bool valid_host(const std::string &host);  // after core::plug::clean_host
+// Saves and polls right away. password == nullptr: unchanged. Only from tasks with an internal stack (NVS).
+void configure(int printer, const std::string &host, const std::string *password);
+
+struct Info {
+    bool configured = false;
+    bool known = false;        // state known (last poll succeeded)
+    bool on = false;
+    bool busy = false;         // switching command in progress
+    bool fault = false;        // overload or overtemperature
+    float watts = -1;
+    uint8_t gen = 0;           // 1 = first generation, 2 = second or later, 0 = not reached yet
+    After after = After::Off;  // switch off after the print
+    const char *error = "";    // plug_connect, plug_answer, plug_auth, plug_switch, plug_blocked
+};
+Info info(int printer);
+
+enum class Result : uint8_t { Sent, NotConfigured, Blocked };
+// Switching on always works; switching off only if not blocked (block gives the reason).
+Result turn(int printer, bool on, Block *block = nullptr);
+// Switch off after the current print, once the printer has cooled down. false = no plug, or it is off.
+bool after_print(int printer, bool on);
+
+}  // namespace plug

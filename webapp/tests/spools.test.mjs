@@ -1,0 +1,78 @@
+// Tests for color, empty weight suggestion and CSV. Made-up data only.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { allTags, swatch, suggestEmpty, fullSpoolEmpty, couldBeEmpty, csvField, toCsv, CSV_COLUMNS, spoolFromTag, materialFits, choicesForSlot } from '../src/lib/spools.js';
+
+test('color swatch: opaque or translucent', () => {
+  assert.equal(swatch({ colors: ['#ff0000'] }, 0), '#ff0000');
+  assert.match(swatch({ colors: ['#ff0000'], alpha: [8] }, 0), /^linear-gradient\(#ff000008,/);
+});
+
+test('all tags', () => {
+  assert.deepEqual(allTags({ tag: '', tags: undefined }), []);
+  assert.deepEqual(allTags({ tag: '04a1', tags: ['04b1'] }), ['04a1', '04b1']);
+});
+
+test('empty weight from own spools', () => {
+  const s = (id, brand, label_g, empty_g) => ({ id, brand, label_g, empty_g });
+  const list = [s(1, 'Marke A', 1000, 250), s(2, 'marke a ', 1000, 245), s(3, 'Marke A', 1000, 250), s(4, 'Marke A', 750, 180), s(5, 'B', 1000, 200), s(6, 'Marke A', 1000, -1)];
+  assert.deepEqual(suggestEmpty(list, 'Marke A', '1000'), { grams: 250, count: 3, measured: false });
+  assert.deepEqual(suggestEmpty(list, 'Marke A', 1000, 1), { grams: 250, count: 2, measured: false });   // tie: the middle one
+  assert.equal(suggestEmpty(list, 'C', 1000), null);
+  assert.equal(suggestEmpty(list, '', 1000), null);
+  assert.equal(suggestEmpty(list, 'Marke A', ''), null);
+  // A spool weighed empty counts more than entered values.
+  assert.deepEqual(suggestEmpty([...list, { ...s(7, 'Marke A', 1000, 163), gross_g: 163 }], 'Marke A', 1000), { grams: 163, count: 1, measured: true });
+});
+
+test('empty weight of a new full spool', () => {
+  assert.equal(fullSpoolEmpty(1172, 1000, null), 172);
+  assert.equal(fullSpoolEmpty(1172, 1000, { grams: 163 }), 172);
+  assert.equal(fullSpoolEmpty(1172, 1000, { grams: 250 }), null);   // does not match the user's own spools
+  for (const [g, l] of [[1060, 1000], [700, 1000], [1451, 1000], [NaN, 1000], [1172, NaN], [1172, 0]]) assert.equal(fullSpoolEmpty(g, l, null), null);
+  assert.equal(fullSpoolEmpty(314, 250, null), 64);
+  assert.ok(couldBeEmpty(163, 1000) && !couldBeEmpty(12, 1000) && !couldBeEmpty(640, 1000) && couldBeEmpty(163, NaN));
+});
+
+test('CSV fields', () => {
+  assert.equal(csvField('a;b'), '"a;b"');
+  assert.equal(csvField('sagt "ja"'), '"sagt ""ja"""');
+  assert.equal(csvField('=1+1'), "'=1+1");
+  assert.equal(csvField('-20 °C'), "'-20 °C");
+  assert.equal(csvField(1.5, true), '1,5');
+  assert.equal(csvField(1.5, false), '1.5');
+  assert.equal(csvField(null), '');
+});
+
+test('CSV file', () => {
+  const spool = { id: 7, material: 'PLA', subtype: '', brand: 'A;B', color_name: '', colors: ['#ff0000', '#00ff00'], alpha: [128, 255], td: 1.25,
+    label_g: 1000, empty_g: -1, gross_g: -1, remaining_g: 990, used_g: 10.5, printed_g: 10.5, tag: '04a1', tags: ['04b1'], note: '', created: 1700000000 };
+  const csv = toCsv([spool], { title: (k) => k, slots: { 7: '1-2' }, comma: true });
+  assert.equal(csv.charCodeAt(0), 0xfeff);
+  const [head, line] = csv.slice(1).trimEnd().split('\r\n');
+  assert.equal(head.split(';').length, CSV_COLUMNS.length);
+  assert.equal(line, '7;1;PLA;;"A;B";;#ff000080 #00ff00;1,25;1000;;;990;10,5;10,5;;;;;;;1-2;04a1 04b1;;2023-11-14;0');
+});
+
+test('new spool from the details of a tag', () => {
+  const s = spoolFromTag('04a1', { format: 'bambu', material: 'PLA', colors: ['#112233'], label_g: 1000, bambu: 'A0A1', url: 'x' });
+  assert.deepEqual(s, { tag: '04a1', material: 'PLA', colors: ['#112233'], label_g: 1000, bambu: 'A0A1' });
+});
+
+test('choice for a slot: same order as on the display', () => {
+  assert.ok(materialFits('PLA', 'PLA+') && materialFits('abs', 'ABS') && materialFits('', 'PETG'));
+  assert.ok(!materialFits('PLA', 'PETG'));
+  const s = (id, material, color, more) => ({ id, material, colors: [color], ...more });
+  const spools = [
+    s(1, 'PETG', '#000000'), s(2, 'ABS', '#ffffff'), s(3, 'ABS', '#ffdd00'), s(4, 'ABS', '#ffee00'),
+    s(5, 'ABS', '#ffdd00', { archived: true }), s(6, 'ABS', '#ffdd00', { count: 3 }), s(7, 'ABS', '#ffdd00'), s(8, 'ABS'),
+  ];
+  delete spools[7].colors;
+  const tray = { loaded: true, material: 'ABS', color: '#ffdd00', spool: { id: 7 } };
+  const ids = (t, slots = {}) => choicesForSlot(spools, t, slots).map((c) => c.spool.id);
+  assert.deepEqual(ids(tray), [3, 4, 2, 8, 1]);
+  assert.deepEqual(ids(tray, { 3: 'AMS 1-1' }), [4, 2, 8, 3, 1]);
+  assert.deepEqual(ids({ ...tray, bambu: { offer: true, candidates: [2] } }), [2, 3, 4, 8, 1]);
+  assert.deepEqual(ids({ loaded: false, spool: null }), [1, 2, 3, 4, 7, 8]);
+  assert.equal(choicesForSlot(spools, tray, {}).find((c) => c.spool.id === 1).fits, false);
+});

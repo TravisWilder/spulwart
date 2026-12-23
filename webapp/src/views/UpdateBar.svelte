@@ -1,0 +1,55 @@
+<script>
+  // Update in progress in the header, even if another browser or a script started it.
+  import { live, unsaved } from '../lib/live.svelte.js';
+  import { outdated, running } from '../lib/live.js';
+  import { t } from '../lib/i18n.svelte.js';
+
+  const u = $derived(live.st.update);
+  const fresh = $derived(outdated(live.st) && !running(live.st));
+  let hidden = $state(false);   // message about the result dismissed
+  let ask = $state(false);      // there is unsaved input: do not reload automatically
+
+  $effect(() => { if (running(live.st)) hidden = false; });
+  $effect(() => {
+    if (!fresh) return;
+    ask = unsaved();
+    if (ask) return;
+    const timer = setTimeout(() => { if (unsaved()) ask = true; else location.reload(); }, 1500);
+    return () => clearTimeout(timer);
+  });
+
+  const text = $derived.by(() => {
+    if (fresh) return t(ask ? 'upd_bar_reload' : 'upd_bar_done', { v: live.st.version });
+    if (running(live.st) && live.st.reach === 'lost') return t('upd_bar_lost');
+    if (u?.phase === 'failed') return `${t('upd_bar_failed')} ${t(u.error || 'failed')}`;
+    if (u?.phase === 'preparing' && !u.version) return t('upd_bar_start');
+    return u ? t('upd_bar_' + u.phase, { v: u.version }) : '';
+  });
+</script>
+
+{#if text && (fresh || !hidden)}
+  <div class={['bar', fresh && 'ok', (u?.phase === 'failed' || live.st.reach === 'lost') && 'bad', u?.phase === 'unchanged' && 'warn']}>
+    <span role="status">{text}</span>
+    {#if live.st.reach === 'lost'}
+      <!-- no bar: the progress is unknown -->
+    {:else if u?.phase === 'writing' && !fresh}
+      <progress value={u.percent} max="100" aria-label={text}></progress><span class="pct">{u.percent} %</span>
+    {:else if running(live.st)}
+      <progress aria-label={text}></progress>
+    {/if}
+    {#if fresh && ask}<button class="small" onclick={() => location.reload()}>{t('reload')}</button>{/if}
+    {#if u && !fresh && !running(live.st)}
+      <button class="small sec" onclick={() => (hidden = true)}>{t('close')}</button>
+    {/if}
+  </div>
+{/if}
+
+<style>
+  .bar { flex-basis: 100%; order: 9; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 14px; padding: 8px 12px;
+    border: 1px solid #3fa7d666; border-radius: 6px; background: #3fa7d61f; }
+  .bar.ok { border-color: #46b97a66; background: #46b97a1f; }
+  .bar.warn { border-color: #d6a33f66; background: #d6a33f1f; }
+  .bar.bad { border-color: #e5534b66; background: #e5534b1f; }
+  progress { flex: 1 1 160px; width: auto; height: 8px; accent-color: var(--acc); }
+  .pct { font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
+</style>

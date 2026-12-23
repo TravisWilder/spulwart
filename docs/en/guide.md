@@ -1,0 +1,274 @@
+[Overview](../../README.md) · **Guide** · [Features](features.md) · [Technical overview](architecture.md) · [Deutsch](../de/guide.md)
+
+# Guide
+
+From the parts to the first spool on the scale. If the device is already built, start at [step 3](#3-connect-to-wi-fi); if it is already running, at [step 8](#8-day-to-day).
+
+**Contents**
+
+- [1 Wiring](#1-wiring)
+- [2 Install the firmware](#2-install-the-firmware)
+- [3 Connect to Wi-Fi](#3-connect-to-wi-fi)
+- [4 Connect the printer](#4-connect-the-printer)
+- [5 Calibrate the scale](#5-calibrate-the-scale)
+- [6 Add storage locations](#6-add-storage-locations)
+- [7 Add spools](#7-add-spools)
+- [8 Day to day](#8-day-to-day)
+- [9 Track consumption](#9-track-consumption)
+- [10 Smart plug and other extras](#10-smart-plug-and-other-extras)
+- [11 Backup and updates](#11-backup-and-updates)
+- [12 Troubleshooting](#12-troubleshooting)
+
+## 1 Wiring
+
+The NFC reader goes to the 8-pin extension connector, the scale to the 7-pin debug connector. Connect by signal name, not by wire color. Unplug the USB cable first.
+
+The wiring is the same as for the SpoolEase Duo. Its [build guide](https://www.spoolease.io/docs/build-setup/duo-build) also shows how to mount the parts in a case; only the wiring and assembly apply here, not the software steps.
+
+![Wiring diagram: PN532 on the 8-pin connector, HX711 on the 7-pin connector of the WT32-SC01 Plus, load cell on the HX711. The tables below give the same information.](img/wiring.svg)
+
+### PN532 NFC reader on the 8-pin connector
+
+| Pin | WT32-SC01 Plus | PN532 |
+|---|---|---|
+| 1 | 5 V | VCC |
+| 2 | GND | GND |
+| 3 | GPIO 10 | SS (CS) |
+| 4 | GPIO 11 | MOSI |
+| 5 | GPIO 12 | MISO |
+| 6 | GPIO 13 | SCK |
+| 7 | GPIO 14 | IRQ |
+
+The PN532 must be set to SPI. The module has two small switches for this; the position for SPI is printed on the board. Also check that your module accepts 5 V. The signals run at 3.3 V.
+
+### HX711 scale on the 7-pin connector
+
+| Pin | WT32-SC01 Plus | HX711 |
+|---|---|---|
+| 2 | 3.3 V | VCC |
+| 3 | GPIO 43 | SCK |
+| 4 | GPIO 44 | DT |
+| 7 | GND | GND |
+
+> [!NOTE]
+> Pin 1 of the debug connector carries 5 V, pin 2 carries 3.3 V. On the extension connector, pin 2 is GND instead. So the cables of the two connectors cannot be swapped.
+
+### Load cell on the HX711
+
+Red to E+, black to E−, white to A−, green to A+. If the scale shows less instead of more when you put something on it, the calibration in step 5 corrects that.
+
+## 2 Install the firmware
+
+The first time goes over USB, after that only through the browser. You need a computer with Linux or macOS, Docker and Python 3. Run all commands in the main folder of the repository.
+
+### Build
+
+```bash
+docker/run.sh build
+```
+
+The result is in `firmware/build/`. The first run downloads the development environment (about 13 GB) and takes accordingly long.
+
+### Set up the flashing tool
+
+```bash
+python3 -m venv .cache/venv
+.cache/venv/bin/pip install "esptool<5"
+```
+
+### Back up what is on the device
+
+If the device ran different firmware before, back up the whole memory. It is the only way back later.
+
+```bash
+.cache/venv/bin/esptool.py --chip esp32s3 --port /dev/ttyACM0 \
+  read_flash 0x0 0x1000000 backup.bin
+```
+
+The file also contains your Wi-Fi name and password. Do not pass it on.
+
+### Flash
+
+```bash
+# only check, writes nothing
+.cache/venv/bin/python tools/flash_app.py --full firmware/build --dry-run
+
+# write
+.cache/venv/bin/python tools/flash_app.py --full firmware/build
+```
+
+If you received ready-made images, give the `firmware` folder they are in instead of `firmware/build`. Use `--port` for a different port. The tool verifies every part it writes and restarts the device.
+
+> [!NOTE]
+> The first time you flash with `--full`, all settings of the old firmware are lost.
+
+## 3 Connect to Wi-Fi
+
+1. Scan the QR code on the display with your phone. It joins the Wi-Fi network that Spulwart opens for the setup. Name and password are shown next to it.
+2. Open `http://192.168.4.1` in the browser.
+3. First choose a password for the web interface (8 to 64 characters).
+4. Enter your Wi-Fi and choose the time zone. You can enter the printer right away or later.
+5. Tap **Save**. The device restarts and connects.
+
+![Display during setup with QR code, network name and password.](img/d-setup.png)
+
+From now on you reach Spulwart in your own network at `http://spulwart.local`. You can change the name under **Settings → Network**. If the device cannot find your Wi-Fi for 60 seconds, the setup appears again by itself.
+
+Language, brightness and the time until the display turns off are set on the device with the gear icon, or in the browser under **Settings → General**. If the device is mounted upside down, **Rotate** turns the picture by 180 degrees.
+
+When the display is dark, the first tap only wakes it up and does nothing else.
+
+![Settings on the display: language, screen off, brightness, web access, device.](img/d-settings.png)
+
+## 4 Connect the printer
+
+1. Find the serial number, access code and network address in the printer's settings. It is best to give the printer a fixed address in your router.
+2. Enter everything under **Settings → Printer** and save.
+3. The dot next to “Spulwart” turns green, and the **Status** page shows the printer and its AMS.
+
+On the first connection Spulwart remembers the printer's certificate. If it later reports “certificate changed”, first check whether there is a reason, such as a factory reset of the printer. Then use **Re-learn**.
+
+### Write access, if you want it
+
+The access code is enough for reading. For Spulwart to set slots, dry filament and control the print, there are two ways. **Settings → Printer → Printer write access** tells you what your printer requires.
+
+- **Developer Mode:** the way Bambu Lab provides. On the printer, under **Settings → LAN Only**, turn on LAN Only first and then Developer Mode. Spulwart detects it by itself and needs no certificate. In return you lose Bambu Cloud and the phone app, and protecting your network is up to you. _(not yet tested on the device)_
+- **Certificate:** the printer stays connected to the cloud and only accepts signed commands. For this you enter the certificate, the key and, if you like, the revocation list of your own Bambu Studio. Spulwart does not include a key and never shows a stored one again.
+
+> [!WARNING]
+> **The certificate is at your own risk:** Bambu Lab has not approved this way. It may violate Bambu Lab's terms of use, and a firmware update of the printer may end it. All reading works without it. Never pass the key on.
+
+Use **Write values back** to check the access. The test writes the existing values of a slot back unchanged.
+
+![Printer settings in the browser with name, address, serial number and access code.](img/w-printer.png)
+
+## 5 Calibrate the scale
+
+Once after assembly. You need a known weight, ideally 500 g or more; a full drink bottle weighed on a kitchen scale will do.
+
+1. Tap the scale reading at the bottom of the display and then **Calibrate**.
+2. Empty the scale and tap **Set zero**.
+3. Put the weight on, enter it in grams and tap the tick.
+
+In the browser you can do the same under **Settings → Scale**. If the empty scale does not show 0 later on, **Tare** is enough.
+
+![Calibrating on the display with the Set zero button and a keypad.](img/d-calibrate.png)
+
+## 6 Add storage locations
+
+In the browser under **Storage → New location**. A shelf gets as many places as it has compartments; a box gets 0 places and then has no numbers.
+
+If you stick an NFC tag on the shelf and enter it for the location, you can put away many spools at once: first scan the shelf's tag, then one spool after another. Each gets its own place or the next free one.
+
+![Card of the storage location Shelf with used and free places.](img/d-location.png)
+
+## 7 Add spools
+
+### At the device, with a new tag
+
+1. Stick an NFC tag on the spool and hold it to the reader.
+2. Tap **New spool**.
+3. If the spool is already in the AMS, tap its slot: material and color come from there. Otherwise just choose the material and fill in the rest in the browser.
+4. Put the spool on the scale. If it is full and new, Spulwart works out its empty weight right away.
+5. **Write tag** stores the address and details on the tag. After that, your phone also opens the spool's page with it.
+
+![Adding a new spool on the display: take the details from an AMS slot or just choose the material.](img/d-new-spool.png)
+
+### In the browser
+
+**Inventory → New spool**. Only the material is required. Add identical, unused spools as stock in one row and split one off later when you need it.
+
+![Dialog of a spool: filament, weight with calculation, slicer profile, location and tag.](img/w-spool.png)
+
+### Import from SpoolEase
+
+Insert the old SD card and open **Settings → Backup → Import from SpoolEase**. You see a preview first. Spools already imported are skipped, and the files on the card stay as they are.
+
+## 8 Day to day
+
+### Loading a spool
+
+1. Hold the spool to the reader.
+2. Put it in an empty slot within two minutes. That is all: Spulwart notices the slot and, with write access, also sets it on the printer.
+
+It also works the other way round: tap the slot first, then scan the spool. Without a tag, choose it with **Choose spool**, or in the browser by clicking the slot on the **Status** page.
+
+### Taking a spool out
+
+1. Pull it out. Its card appears by itself.
+2. Put it on the scale. The weight is saved as soon as it is steady.
+3. Tap **Store**. The display suggests a location and then shows the number of the place in large digits.
+
+![Spool 2 stored: shelf, place 4.](img/d-stored.png)
+
+### The spool is empty
+
+Put the empty spool on the scale and tap **Empty**. It then counts as used up, and its weight is remembered as the empty weight. That helps with the next spool of the same brand.
+
+### Opening a spool without a tag
+
+Tap **No.** on the display and enter its number.
+
+![Keypad for the number of the spool.](img/d-number.png)
+
+### Drying filament
+
+1. Tap the line above the AMS slots, where the drop is. In the browser, use the **Dry** button on the **Status** page.
+2. The suggested values suit the most sensitive material in the AMS. If there is PLA in it, 50 °C is the maximum, otherwise it would soften.
+3. **Start drying**. Once the AMS is heating, you see the time left.
+
+Only the AMS 2 Pro and AMS HT can do this, some models only with their own power adapter. It needs the write access from step 4.
+
+![Drying in AMS 1: 45 °C, 12 hours, at most 50 °C because of PLA.](img/d-drying.png)
+
+> [!WARNING]
+> **Safety:** printer and AMS heat up. Do not leave printing or drying unattended, even though you can start and stop both remotely or cut the power with the smart plug. Spulwart does not replace any safety device and comes without warranty.
+
+### Pausing or cancelling a print
+
+Tap the line with the printer's name. The card of the print job has **Pause** and **Stop**; Stop asks for confirmation. In the browser the same buttons are on the **Status** page. This needs the write access from step 4.
+
+## 9 Track consumption
+
+Spulwart reads from the print file how many grams of each filament are needed and deducts them from the spools at the end. For this, the file must be on the printer's SD card or USB stick:
+
+- Turn on the printer setting that stores sent files on the external storage. It then works with cloud prints too; the file sometimes only arrives a few minutes after the start.
+- Or choose **Send** in Bambu Studio with “External” as the target, and start the print afterwards.
+
+If Spulwart finds no file, it marks the spools involved with “please weigh”. Put them on the scale once and the numbers are right again. If you cancel a print, the layer reached counts.
+
+## 10 Smart plug and other extras
+
+### Switching the printer on and off
+
+If the printer is powered through a Shelly plug, enter the plug's address under **Settings → Printer → Socket (Shelly)**. Switching off only works when nothing is printing, the nozzle is below 50 °C and no AMS is drying. **Off after print** on the card of the print job only applies to that one print.
+
+### Home Assistant
+
+Enter the address of your MQTT broker under **Settings → Home Assistant**. The “Spulwart” device then appears by itself.
+
+### Access for your own programs, HTTPS
+
+Both are under **Settings → Access**. An access key is only shown once. With HTTPS the browser warns you on the first visit, because the device makes its own certificate.
+
+## 11 Backup and updates
+
+With a microSD card (FAT32) in the device, settings and inventory are saved to it automatically. The settings are encrypted and only fit this device. For another device, or to be safe, export both under **Settings → Backup**; you protect the settings file with a password of your own.
+
+Upload new firmware under **Settings → Update**: the file `firmware/build/spulwart.bin`. The new version is running after about half a minute. If it does not start properly, the device returns to the old one. A running print is not affected.
+
+## 12 Troubleshooting
+
+| What you see | What helps |
+|---|---|
+| Printer “not reachable” | Is it on? Is the address still right? If it is in a different network, your router must allow the connection to it. |
+| “wrong access code” | Read the code on the printer again and enter it. It changes, for example, when you create a new one on the printer. |
+| NFC reader “not found” | Check the cable and power, then the switches on the module (SPI). Spulwart tries again every few seconds. |
+| Tag “not writable” | It is write-protected or a different type. NTAG213, 215 and 216 can be written. |
+| Scale shows nonsense | Check that the load cell is free and nothing touches it. Then calibrate again. |
+| Printer rejects a setting | Repeat the test under **Printer write access**. Without a revocation list, the printer only knows the certificate again after a restart once Bambu Studio has connected. |
+| `spulwart.local` does not open | Look up the device's address on your router's page and enter it directly. Some networks do not pass such names on between subnets. |
+| Web interface is slow | Look at the Wi-Fi reception on the **Status** page. If it is “weak”, the device looks for a stronger access point itself; the button next to it starts that right away. |
+| Forgot the password | On the display, tap the gear and then **Erase setup**. This deletes Wi-Fi, printer and password, including their backup on the SD card. The inventory stays. |
+
+What happened recently is listed in the browser under **Status → Events**.

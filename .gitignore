@@ -1,0 +1,13 @@
+.cache/
+firmware/build/
+firmware/build-dev/
+firmware/managed_components/
+firmware/sdkconfig
+firmware/sdkconfig.old
+.secrets
+webapp/node_modules/
+webapp/dist/
+firmware/main/web/*.gz
+.env
+__pycache__/
+*.pyc

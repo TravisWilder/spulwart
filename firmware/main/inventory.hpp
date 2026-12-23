@@ -1,0 +1,84 @@
+// Inventory service on the device: keeps the inventory in PSRAM, writes every
+// change as a log line to the internal flash (LittleFS, /data) and
+// occasionally compacts the log into a new snapshot.
+// All flash writes run in the separate task "store".
+#pragma once
+
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "core/inventory.hpp"
+#include "esp_err.h"
+
+namespace inv {
+
+esp_err_t start();
+
+// Read access with the lock held. The function should be short (do not send anything).
+void read(const std::function<void(const core::Inventory &)> &fn);
+// Copy for longer work (sending, export) without the lock.
+core::Inventory::List snapshot(uint32_t *next_id = nullptr);
+core::Inventory::LocList locations();
+
+// Spool for a scanned tag: by identifier, otherwise by the number in the tag content
+// (tag_spool, 0 = none). 0 = unknown. RAM only.
+// Bambu tag read (it contains the spool's identifier): the second side of a known spool
+// is added as a further tag, a spool with this tag gets the identifier.
+void learn_bambu(const char *uid, const char *uuid);
+uint32_t spool_for_tag(const char *uid, uint32_t tag_spool);
+
+// created != 0: keep the creation time (import).
+core::Result add(core::Spool &s, int64_t created = 0);
+core::Result update(core::Spool &s);
+core::Result remove(uint32_t id);
+// Split one spool off the stock (see core::Inventory::split).
+core::Result split(uint32_t id, const char *tag, core::Spool &out);
+
+// Detach a tag from its spool or location (after erasing the tag). RAM and log only.
+void unlink_tag(const char *uid);
+// Mark as used up (no longer to be weighed, place free). empty_g: weight of the empty spool
+// on the scale, becomes its empty weight; kUnknown = not weighed.
+core::Result mark_empty(uint32_t spool, int32_t empty_g = core::kUnknown);
+
+// Storage locations (logged like spools). old_name empty = new location.
+core::Result put_location(const core::Location &l, const char *old_name);
+core::Result remove_location(const char *name);
+// Mark a spool as not stored or as stored again (only on change).
+core::Result set_out(uint32_t spool, bool out);
+// Spool was taken out of the AMS: if consumption was booked since the last weighing, it goes
+// onto the "please weigh" list. Jobs without a print file already do this when they end.
+// true = newly added to the list.
+bool weigh_after_removal(uint32_t spool);
+// Spools to be weighed (not retired), by number.
+// weigh_count only counts (cached until the next change).
+std::vector<uint32_t> weigh_list();
+size_t weigh_count();
+// Set the Bambu identifier (empty = remove). If another spool has the same one, that
+// spool loses it (a Bambu spool is exactly one spool in the inventory).
+core::Result set_bambu(uint32_t spool, const char *uuid);
+// Store (see core::Inventory::store); out receives the changed spool.
+core::Result store(uint32_t spool, const char *location, uint16_t place, core::Spool *out = nullptr);
+
+// Replaces the whole inventory (import) and writes a new snapshot.
+void replace_all(core::Inventory &&next);
+
+// Writes the export file (snapshot format) to an open file.
+bool write_export(FILE *f);
+
+struct Info {
+    bool mounted = false;
+    size_t spools = 0;
+    size_t log_lines = 0;
+    int bad_lines = 0;          // skipped while loading
+    size_t fs_total = 0;
+    size_t fs_used = 0;
+};
+Info info();
+
+// Increases with every change (for the backup to SD).
+uint32_t generation();
+
+}  // namespace inv
