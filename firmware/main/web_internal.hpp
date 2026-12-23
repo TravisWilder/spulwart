@@ -69,5 +69,7 @@ void register_events(httpd_handle_t server);
 void register_access(httpd_handle_t server);
 // Update from the user's own source (web_update.cpp).
 void register_update(httpd_handle_t server);
+// Console log (web_log.cpp).
+void register_log(httpd_handle_t server);
 
 }  // namespace web::internal

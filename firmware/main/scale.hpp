@@ -6,6 +6,10 @@
 // switched off). This resets the consumption since the last weighing to 0. For a new,
 // full spool it also yields the empty weight (core/empty_weight.hpp).
 //
+// A weight that does not fit the spool (core/weigh.hpp: far too light, or heavier than it can be)
+// is not saved: it waits as a question in the state until it is answered or the spool is taken off.
+// The last weight saved can be taken back until the next one.
+//
 // Calibration, tare and the setting are called from the web or display task;
 // only these write to the NVS (the scale task has its stack in PSRAM).
 #pragma once
@@ -32,6 +36,24 @@ void set_target(uint32_t spool);
 // The tag on the reader has just been linked to this spool (newly added or linked):
 // what is already on the scale is this spool. From any task.
 void set_target_here(uint32_t spool);
+
+// This spool is on the scale, whatever tag is on the reader (chosen by hand). From any task.
+void weigh_now(uint32_t spool);
+
+// Answer to the question about a weight that does not fit. false: nothing is waiting any more, or
+// it could not be saved.
+enum class Answer : uint8_t {
+    Save,      // save it all the same
+    Bag,       // minus the bag
+    Drop,      // do not save; the spool may be put on again
+    Other,     // do not save; it is a different spool
+};
+bool answer(Answer a);
+// Last weight saved: take it back, or subtract the bag it was weighed with. false: not possible (any more).
+bool undo();
+bool in_bag();
+// Weight of the bag (0 = none) and from how much above the expected weight to ask (0 = never).
+bool set_options(int32_t bag_g, int32_t margin_g);
 
 // Values read per second (average over 5 s), 0 = not known yet or no scale.
 float rate();

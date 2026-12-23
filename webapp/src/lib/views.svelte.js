@@ -1,11 +1,12 @@
 // Saved views, columns and charts: stored on the device so that all browsers
 // show the same (/api/store?name=views).
 import { api } from './api.svelte.js';
+import { validLimits } from './care.js';
 import { validColumns } from './columns.js';
 import { validCharts } from './dashboard.js';
 
 export const MAX_VIEWS = 20;
-export const views = $state({ loaded: false, list: [], columns: validColumns(), charts: validCharts(), low: 150 });
+export const views = $state({ loaded: false, list: [], columns: validColumns(), charts: validCharts(), low: 150, care: validLimits() });
 
 // Check stored data: if something is missing or broken, the default applies.
 export function readViews(d) {
@@ -18,6 +19,7 @@ export function readViews(d) {
     columns: validColumns(d?.columns),
     charts: validCharts(d?.charts),
     low: low > 0 && low <= 5000 ? low : 150,
+    care: validLimits(d?.care),
   };
 }
 
@@ -40,5 +42,5 @@ async function save(change) {
   if (!cur.ok) return cur;
   Object.assign(views, readViews(cur.data), { loaded: true });
   Object.assign(views, change(views));
-  return api('/api/store?name=views', { views: views.list, columns: views.columns, charts: views.charts, low: views.low });
+  return api('/api/store?name=views', { views: views.list, columns: views.columns, charts: views.charts, low: views.low, care: views.care });
 }

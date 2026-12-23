@@ -48,6 +48,8 @@
     const adding = !p;
     if (p) body.id = p.id;
     if (f.code) body.code = f.code;
+    // A different serial number is a different printer: the device forgets what belonged to the old one.
+    if (p && p.serial && body.serial !== p.serial && !confirm(t('printer_serial_ask', { n: nameOf(p) }))) return;
     busy = true;
     const r = await api('/api/printers/save', body);
     busy = false;

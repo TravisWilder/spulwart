@@ -1,5 +1,6 @@
 <script>
-  // Update from the user's own source (web_update.cpp): check, view, install.
+  // Update over the network (web_update.cpp), from the built-in source (releases of the public
+  // repository) or the user's own: check, view, install.
   import { onMount } from 'svelte';
   import { api, poll } from '../lib/api.svelte.js';
   import { t, fmt } from '../lib/i18n.svelte.js';
@@ -32,7 +33,10 @@
     if (await send('/api/update/source', body)) { key = ''; editing = false; }
   }
   async function clear() {
-    if (confirm(t('upd_clear_confirm'))) { key = ''; editing = false; await send('/api/update/source', { url: '' }); }
+    if (confirm(t('upd_back_confirm'))) { key = ''; editing = false; await send('/api/update/source', { url: '' }); }
+  }
+  async function setAuto(e) {
+    await send('/api/update/auto', { on: e.currentTarget.checked });
   }
   async function install() {
     if (confirm(t('upd_install_confirm', { version: st.version }))) started = await send('/api/update/install');
@@ -51,13 +55,14 @@
 
 <div class="group">
   <div class="group-head">
-    <h3>{t('upd_source')}</h3>
-    <p class="hint">{t('upd_source_desc')}</p>
+    <h3>{t('upd_net')}</h3>
+    <p class="hint">{t('upd_net_desc')}</p>
   </div>
   <div class="fields">
     {#if st}
-      {#if st.url && !editing}
-        <div class="wide"><code class="url">{st.url}</code><br><span class="hint">{t('upd_key_id')}: <code>{st.key_id}</code></span></div>
+      {#if !editing}
+        <div class="wide">{#if !st.url}{t('upd_builtin')}<br>{/if}<code class="url">{st.url || st.default_url}</code><br><span class="hint">{t('upd_key_id')}: <code>{st.key_id}</code></span></div>
+        <label class="wide check"><input type="checkbox" checked={st.auto} onchange={setAuto}> {t('upd_auto')}</label>
         {#if st.phase === 'current'}<div class="wide">{t('upd_current', { version: st.version })}</div>
         {:else if st.phase === 'available'}
           <div class="callout ok wide">
@@ -71,21 +76,19 @@
         <div class="wide actions-row">
           {#if st.phase === 'available'}<button type="button" onclick={install}>{t('upd_install')}</button>{/if}
           <button type="button" class="sec" disabled={running || st.phase === 'done'} onclick={() => send('/api/update/check')}>{t(st.phase === 'checking' ? 'upd_checking' : 'upd_check')}</button>
-          <button type="button" class="sec" disabled={running} onclick={() => (editing = true)}>{t('upd_change')}</button>
+          <button type="button" class="sec" disabled={running} onclick={() => (editing = true)}>{t(st.url ? 'upd_change' : 'upd_own')}</button>
         </div>
       {:else}
         <form class="wide" onsubmit={save}>
           <label for="upd_url">{t('upd_url_label')}</label>
           <input id="upd_url" type="url" maxlength="200" placeholder="https://…/update.json" autocomplete="off" bind:value={url} oninput={() => (editing = true)}>
-          <label for="upd_key">{t('upd_key_label')}{#if st.key_id} ({t('upd_key_keep')}){/if}</label>
+          <label for="upd_key">{t('upd_key_label')}{#if st.url} ({t('upd_key_keep')}){/if}</label>
           <textarea id="upd_key" rows="4" spellcheck="false" placeholder="-----BEGIN PUBLIC KEY-----" bind:value={key} oninput={() => (editing = true)}></textarea>
           <input type="file" accept=".pem,.pub,.txt" aria-label={t('upd_key_file')} onchange={pick}>
           <div class="actions-row">
-            <button type="submit" disabled={!url.trim() || (!st.key_id && !key.trim())}>{t('save')}</button>
-            {#if st.url}
-              <button type="button" class="sec" onclick={() => { editing = false; key = ''; url = st.url; }}>{t('cancel')}</button>
-              <button type="button" class="sec" onclick={clear}>{t('upd_clear')}</button>
-            {/if}
+            <button type="submit" disabled={!url.trim() || (!st.url && !key.trim())}>{t('save')}</button>
+            <button type="button" class="sec" onclick={() => { editing = false; key = ''; url = st.url; }}>{t('cancel')}</button>
+            {#if st.url}<button type="button" class="sec" onclick={clear}>{t('upd_back')}</button>{/if}
           </div>
         </form>
       {/if}

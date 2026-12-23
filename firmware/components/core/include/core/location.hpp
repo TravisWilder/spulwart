@@ -23,6 +23,7 @@ struct Location {
     // Shelf light (core/light.hpp): the location's LEDs on the strip, counted from 0; count 0 = none
     uint16_t led_first = 0, led_count = 0;
     bool led_reverse = false;   // place 1 is at the far end
+    bool dry = false;           // dry air, e.g. a box with desiccant (core/care.hpp)
 };
 
 // Same name: case-insensitive (ASCII).

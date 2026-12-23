@@ -37,6 +37,21 @@ test('numbers, units, dates', () => {
   assert.deepEqual(ids('angelegt<01.12.2025'), []);
 });
 
+test('days since a date, damp spools', () => {
+  const DAY = 86400, now = 1800000000;
+  const list = [{ id: 1, material: 'PA', dried: now - 8 * DAY, used_at: now - DAY }, { id: 2, material: 'PLA', dried: now - 8 * DAY }, { id: 3, material: 'PA' }];
+  const found = (q, c = {}) => list.filter((s) => parseFilter(q).test(s, { now, ...c })).map((s) => s.id);
+  assert.deepEqual(found('getrocknet>7t'), [1, 2]);
+  assert.deepEqual(found('dried>8d'), []);
+  assert.deepEqual(found('dried=8d'), [1, 2]);
+  assert.deepEqual(found('benutzt<2t'), [1]);
+  assert.deepEqual(found('lastused>=1d'), [1]);
+  assert.deepEqual(found('-hat:getrocknet'), [3]);
+  assert.deepEqual(found('ist:feucht'), [1]);
+  assert.deepEqual(found('is:damp', { care: { nylon: [20, 30], petg: [1, 2], abs: [1, 2], pla: [5, 9] } }), [2]);
+  assert.deepEqual(parseFilter('getrocknet>xt').errors.length, 1);
+});
+
 test('flags and hues', () => {
   assert.deepEqual(ids('ist:wiegen'), [2]);
   assert.deepEqual(ids('ist:wenig -ist:aufgebraucht'), [2]);

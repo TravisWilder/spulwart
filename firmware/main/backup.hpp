@@ -8,12 +8,17 @@
 //    password chosen by the user. Works on any Spulwart device.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
 #include "esp_err.h"
 
 namespace backup {
+
+// Largest backup file that is written, exported, restored and imported. The settings of this
+// device stay far below it (about 10 KB with a slicer certificate, key and revocation list).
+inline constexpr size_t kMaxFile = 48 * 1024;
 
 // Mounts the SD card, restores if the internal storage is empty and starts the backup
 // task. Call after settings::init() and before everything else.

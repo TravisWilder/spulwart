@@ -10,7 +10,7 @@
   const l0 = untrack(() => loc);
   const isNew = !l0.name;
   let f = $state({ name: l0.name ?? '', places: String(l0.places ?? 0), tag: l0.tag ?? '',
-    led_first: String(l0.led_first ?? 0), led_count: String(l0.led_count ?? 0), led_reverse: !!l0.led_reverse });
+    led_first: String(l0.led_first ?? 0), led_count: String(l0.led_count ?? 0), led_reverse: !!l0.led_reverse, dry: !!l0.dry });
   const num = (v) => { const n = parseInt(v); return isNaN(n) ? 0 : n; };
   let error = $state('');
   let dlg;
@@ -32,7 +32,7 @@
   async function save(e) {
     e.preventDefault();
     const body = { name: f.name.trim(), places: num(f.places), tag: f.tag.trim().toLowerCase(),
-      led_first: num(f.led_first), led_count: num(f.led_count), led_reverse: f.led_reverse };
+      led_first: num(f.led_first), led_count: num(f.led_count), led_reverse: f.led_reverse, dry: f.dry };
     if (!isNew) body.old = l0.name;
     const r = await api('/api/location/save', body);
     if (r.ok) { onsaved(); return; }
@@ -73,6 +73,8 @@
         <div><label for="loc_tag">{t('loc_tag')}</label><input id="loc_tag" maxlength="20" pattern="[0-9a-fA-F]*" bind:value={f.tag}></div>
       </div>
       <p class="hint">{t('loc_places_hint')}</p>
+      <label class="check"><input type="checkbox" bind:checked={f.dry}> {t('loc_dry')}</label>
+      <p class="hint">{t('loc_dry_hint')}</p>
       {#if scannedTag}
         <div class="row">
           <button type="button" class="small" onclick={() => (f.tag = scannedTag.uid)}>{t('use_scanned_tag')}: {scannedTag.uid}</button>

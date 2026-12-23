@@ -7,6 +7,7 @@ Usage after docker/run.sh web (Playwright: see the header of ui_check.py):
       -v "$PWD":/work -w /work mcr.microsoft.com/playwright/python:v1.66.0-noble python3 tools/ui_flow.py
 """
 import json
+from urllib.parse import parse_qs, urlsplit
 import os
 import re
 import sys
@@ -49,10 +50,15 @@ class Device:
         self.set_result = "sent" # what happens at the printer after saving
         self.keys = [{"id": 1, "name": "Hausautomation", "write": False, "created": 1767600000, "last_used": 1767700000}]
         self.https = {"enabled": False, "active": False, "host": "spulwart.local"}
-        self.update = {"current": "0.0.0", "url": "", "key_id": "", "phase": "idle"}
+        self.update = {"current": "0.0.0", "url": "", "default_url": "https://example.test/releases/latest/download/update.json", "auto": True,
+                       "key_id": "fedcba9876543210", "phase": "idle"}
+        self.log = ["I (100) net: up", "W (200) printer: silent", "  more of it", "E (300) usage: bad", "I (400) usage: Active slot 0000 -> 0100 at layer 89, 47 %"]
+        self.usage_current = {"active": False}
         self.source = "available"   # what the search finds: phase or error code
         self.light = {"host": "", "brightness": 60, "seconds": 20, "lit": False, "leds": 0}
         self.prompt = ""         # answer to input prompts
+        self.accept = True       # answer to questions (confirm)
+        self.asked = []          # the questions asked
         self.plug = None         # smart plug: {"host", "known", "on", "watts", "after", "block"}
         self.plug_pass = False
         self.ht = []             # AMS HT with their plugs: {"unit", "name", "host", …}
@@ -146,6 +152,8 @@ class Device:
             return route.fulfill(json={"printers": [{"printer": 0, "name": "Drucker", "on": self.auto["on"], "plug": bool(self.plug), "plan": self.plan, "units": [
                 {"id": 0, "name": "AMS 1", "chosen": self.goal, "suggested": 20, "humidity_pct": 44}] if self.dry else []}]})
         if path == "/api/drying/settings":
+            if self.control != "ok" and not self.signed_in:
+                return route.fulfill(status=403, json={"error": "control_locked"})
             if "plan" in body:
                 self.plan = body["plan"]
             elif "on" in body:
@@ -167,7 +175,11 @@ class Device:
                                  "units": [{"id": 0, "trays": trays}]}
             return route.fulfill(json=s)
         if path == "/api/usage":
-            return route.fulfill(json={"printer": nr, "current": {"active": False}, "history": self.history})
+            return route.fulfill(json={"printer": nr, "current": self.usage_current, "history": self.history})
+        if path == "/api/log":
+            since = int(parse_qs(urlsplit(req.url).query).get("since", ["0"])[0])
+            part = self.log[since:since + 3]   # in parts, like the device
+            return route.fulfill(json={"first": 0, "next": since + len(part), "end": len(self.log), "uptime_ms": 500, "text": "".join(l + "\n" for l in part)})
         if path == "/api/printers":
             return route.fulfill(json={"max": 3, "printers": self.printers})
         if path == "/api/printers/save":
@@ -239,6 +251,22 @@ class Device:
         if path == "/api/spool/save":
             in_slot = any(a["spool_id"] == body.get("id") for a in self.assigned)
             return route.fulfill(json={"id": 9} | body | ({"printer": self.set_result} if in_slot else {}))
+        if path.startswith("/api/scale/") and self.scale:
+            what = body.get("do")
+            if path == "/api/scale/options":
+                self.scale |= body
+            if path == "/api/scale/calibrate":
+                self.scale |= {"cal_zero_set": body["step"] == "zero", "calibrated": True}
+            if path in ("/api/scale/answer", "/api/scale/last") and self.scale.pop("gone", False):
+                return route.fulfill(status=409, json={"error": "gone"})
+            if path == "/api/scale/answer":
+                ask = self.scale.pop("ask")
+                if what in ("save", "bag"):
+                    g = ask["grams"] - (self.scale["bag_g"] if what == "bag" else 0)
+                    self.scale["last"] = {"seq": 1, "spool": ask["spool"], "grams": g, "rest": g - 250, "before": 612, "undo": True, "bag": what == "bag"}
+            if path == "/api/scale/last" and what == "undo":
+                self.scale.pop("last")
+            return route.fulfill(json={"ok": True})
         if path == "/api/scale":
             return route.fulfill(json=self.scale) if self.scale else route.fulfill(status=404, json={"error": "not_found"})
         if path == "/api/locations":
@@ -311,10 +339,13 @@ class Device:
         if path == "/api/update/source":
             if body["url"] and not body["url"].startswith("https://"):
                 return route.fulfill(status=400, json={"error": "upd_url"})
-            self.update |= {"url": body["url"], "key_id": "0123456789abcdef" if body["url"] else "", "phase": "idle"}
+            self.update |= {"url": body["url"], "key_id": "0123456789abcdef" if body["url"] else "fedcba9876543210", "phase": "idle"}
             return route.fulfill(json={"ok": True})
         if path == "/api/update/check":
-            self.update = {k: self.update[k] for k in ("current", "url", "key_id")} | {"phase": "checking"}
+            self.update = {k: self.update[k] for k in ("current", "url", "default_url", "auto", "key_id")} | {"phase": "checking"}
+            return route.fulfill(json={"ok": True})
+        if path == "/api/update/auto":
+            self.update["auto"] = body["on"]
             return route.fulfill(json={"ok": True})
         if path == "/api/update/install":
             self.update |= {"phase": "installing", "percent": 10}
@@ -334,7 +365,12 @@ def open_page(browser, dev, hash_="", viewport=None):
     page = browser.new_context(viewport=viewport or {"width": 1280, "height": 900}, locale="de-DE", timezone_id="America/New_York").new_page()
     page.set_default_timeout(8000)   # report errors quickly instead of after 30 s
     page.on("pageerror", lambda e: (_ for _ in ()).throw(AssertionError(f"Seitenfehler: {e}")))
-    page.on("dialog", lambda d: d.accept(dev.prompt) if d.type == "prompt" else d.accept())
+    def answer(d):
+        if d.type == "prompt":
+            return d.accept(dev.prompt)
+        dev.asked.append(d.message)
+        return d.accept() if dev.accept else d.dismiss()
+    page.on("dialog", answer)
     html = open("webapp/dist/index.html", "rb").read()
     page.route(f"{HOST}/", lambda r: r.fulfill(body=html, content_type="text/html; charset=utf-8"))
     page.route(f"{HOST}/api/**", dev.handle)
@@ -558,6 +594,54 @@ def test_spool_fields(browser):
     assert body["tag"] == "04a1" and body["tags"] == ["04b1", "04c1"] and body["alpha"] == [90, 255] and body["td"] == 4.5 and body["empty_g"] == 212, body
 
 
+# Scale: question about a weight that does not fit, undo, bag, calibration with a check.
+def test_scale(browser):
+    dev = Device()
+    dev.scale = {"connected": True, "calibrated": True, "stable": True, "grams": 38, "raw": 1, "auto": True, "cal_zero_set": False, "bag_g": 0, "margin_g": 15}
+    page = open_page(browser, dev, "#settings/scale")
+    save = page.locator(".group", has=page.locator("#scale_bag")).get_by_role("button", name="Speichern", exact=True)
+    expect(page.get_by_label("Nachfragen ab (g zu schwer)")).to_have_value("15")
+    expect(save).to_be_disabled()
+    page.get_by_label("Nachfragen ab (g zu schwer)").fill("3")
+    save.click()
+    expect(page.get_by_text("Beutel 0 bis 1000 g")).to_be_visible()
+    page.get_by_label("Nachfragen ab (g zu schwer)").fill("20")
+    page.get_by_role("button", name="38 g von der Waage").click()
+    save.click()
+    settle(page, lambda: dev.scale["bag_g"] == 38)
+    assert dev.scale["margin_g"] == 20, dev.scale
+    expect(save).to_be_disabled()
+    # Too heavy: nothing is saved until it is answered
+    dev.scale |= {"grams": 874, "ask": {"kind": "heavy", "spool": 1, "grams": 874, "expected": 836}}
+    alert = page.get_by_role("alert")
+    expect(alert).to_contain_text("38 g mehr als erwartet (836 g)", timeout=6000)
+    page.screenshot(path=f"{OUT}/flow-scale-ask.png", full_page=True)
+    alert.get_by_role("button", name="Mit Beutel (38 g)").click()
+    expect(page.get_by_text("Zuletzt gewogen: Spule 1, 836 g")).to_be_visible(timeout=6000)
+    expect(page.get_by_text("Rest 612 g → 586 g")).to_be_visible()
+    expect(page.get_by_role("button", name="Mit Beutel")).to_have_count(0)      # already subtracted
+    expect(alert).to_have_count(0)
+    page.screenshot(path=f"{OUT}/flow-scale-last.png", full_page=True)
+    page.get_by_role("button", name="Rückgängig").click()
+    expect(page.get_by_text("Rückgängig gemacht.")).to_be_visible(timeout=6000)
+    expect(page.get_by_text("Zuletzt gewogen")).to_have_count(0)
+    # Too light: no bag to choose; answered on the display in the meantime
+    dev.scale |= {"grams": 84, "gone": True, "ask": {"kind": "light", "spool": 1, "grams": 84}}
+    expect(alert).to_contain_text("nur 84 g", timeout=6000)
+    expect(alert.get_by_role("button")).to_have_count(2)
+    alert.get_by_role("button", name="Trotzdem speichern").click()
+    expect(page.get_by_text("Geht nicht mehr")).to_be_visible(timeout=6000)
+    dev.scale.pop("ask")
+    # Calibration: the third step shows what the scale says now
+    page.get_by_role("button", name="Nullpunkt setzen").click()
+    page.get_by_label("Referenzgewicht in Gramm").fill("500")
+    dev.scale["grams"] = 500
+    page.get_by_role("button", name="Kalibrieren", exact=True).click()
+    expect(page.get_by_text("dann 500 g zeigen")).to_be_visible(timeout=6000)
+    page.get_by_role("button", name="Passt", exact=True).click()
+    expect(page.get_by_text("dann 500 g zeigen")).to_have_count(0)
+
+
 # New spool: color from the list, automatic empty weight, spool types.
 def test_new_spool(browser):
     dev = Device()
@@ -635,7 +719,7 @@ def test_new_spool(browser):
     expect(page.get_by_text("Pappe 1 kg")).to_be_visible()
     page.get_by_role("button", name="Bearbeiten: Pappe 1 kg").click()
     page.locator("#type_g").fill("151,4")
-    page.get_by_role("button", name="Speichern", exact=True).click()
+    page.locator("section", has=page.locator("#type_g")).get_by_role("button", name="Speichern", exact=True).click()
     settle(page, lambda: {"name": "Pappe 1 kg", "g": 151} in dev.store["spooltypes"]["types"])
     assert len(dev.store["spooltypes"]["types"]) == 2 and {"name": "Pappe 1 kg", "g": 151} in dev.store["spooltypes"]["types"], dev.store
     page.screenshot(path=f"{OUT}/flow-spool-types.png", full_page=True)
@@ -804,6 +888,69 @@ def test_views(browser):
     page.screenshot(path=f"{OUT}/flow-columns-phone.png", full_page=True)
 
 
+# Drying per spool: traffic light, filter, dialog, dry location, limits.
+def test_care(browser):
+    now = int(time.time())
+    dev = Device()
+    dev.locations = [{"name": "Regal", "places": 0, "tag": "", "count": 2, "free": -1}]
+    dev.spools[0] |= {"material": "PA-CF", "dried": now - 20 * 86400}
+    dev.spools[1] |= {"material": "PLA", "dried": now - 100 * 86400, "kept_min": 80 * 1440, "used_at": now - 200 * 86400}
+    page = open_page(browser, dev, "#inventory")
+    rows = page.locator("table.inv tbody tr")
+    expect(rows).to_have_count(3)
+    expect(page.locator(".badge", has_text="trocknen")).to_have_count(1)
+    search = page.get_by_placeholder("Suchen (Material, Marke, Farbe, Ort, Notiz)")
+    for text, count in (("ist:feucht", 1), ("getrocknet>90t", 1), ("getrocknet<=90t", 1), ("benutzt>180t", 1), ("ohne:getrocknet", 1), ("dried>10d", 2), ("", 3)):
+        search.fill(text)
+        expect(rows).to_have_count(count)
+    page.get_by_text("Spalten", exact=True).click()
+    page.get_by_label("Zuletzt getrocknet").check()
+    settle(page, lambda: "dried" in dev.store.get("views", {}).get("columns", []))
+    page.keyboard.press("Escape")
+    expect(page.locator(".dry.due")).to_have_attribute("title", "Vor 20 Tagen getrocknet")
+    expect(page.locator(".dry.ok")).to_have_attribute("title", "Vor 100 Tagen getrocknet, zählt trocken gelagert wie 40")
+    page.screenshot(path=f"{OUT}/flow-care.png")
+    # Dialog: nothing is sent as long as the date stays, "today" counts at once
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    expect(page.get_by_text("Vor 20 Tagen getrocknet")).to_be_visible()
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    settle(page, lambda: any(p == "/api/spool/save" for p, _ in dev.posts))
+    assert "dried" not in [b for p, b in dev.posts if p == "/api/spool/save"][-1], dev.posts
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    page.get_by_role("button", name="Heute getrocknet").click()
+    expect(page.locator(".dry-line")).to_have_text("Heute getrocknet")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("(() => { const b = document.querySelector('.dlg-body'); return b.scrollWidth - b.clientWidth; })()") <= 0
+    page.screenshot(path=f"{OUT}/flow-care-dialog.png")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    settle(page, lambda: "dried" in [b for p, b in dev.posts if p == "/api/spool/save"][-1])
+    assert abs([b for p, b in dev.posts if p == "/api/spool/save"][-1]["dried"] - now) < 86400, dev.posts
+    # Location
+    page = open_page(browser, dev, "#storage")
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    page.get_by_label("Trocken gelagert").check()
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    settle(page, lambda: any(p == "/api/location/save" for p, _ in dev.posts))
+    assert [b for p, b in dev.posts if p == "/api/location/save"][0]["dry"] is True, dev.posts
+    expect(page.locator(".badge", has_text="trocken")).to_be_visible()
+    # Overview with the limits; red never before yellow
+    page = open_page(browser, dev, "#overview")
+    card = page.locator(".card", has=page.get_by_role("heading", name="bitte trocknen"))
+    expect(card.locator("li")).to_have_count(1)
+    card.get_by_text("Fristen in Tagen").click()
+    page.screenshot(path=f"{OUT}/flow-care-overview.png", full_page=True)
+    field = card.get_by_label("PA, PVA: bald (gelb)")
+    field.fill("30")
+    field.press("Tab")
+    settle(page, lambda: dev.store["views"].get("care", {}).get("nylon") == [30, 30])
+    expect(card.locator("li")).to_have_count(0)
+    field.fill("0")
+    field.press("Tab")
+    expect(field).to_have_value("30")
+    assert dev.store["views"]["care"] == {"nylon": [30, 30], "petg": [30, 60], "abs": [60, 120], "pla": [90, 180]}, dev.store
+
+
 def test_stock(browser):
     dev = Device()
     dev.spools[2] |= {"count": 5, "remaining_g": 1000}
@@ -925,6 +1072,15 @@ def test_update_source(browser):
     page = open_page(browser, dev, "#settings/update")
     expect(page.get_by_text("PolyForm Noncommercial")).to_be_visible()
     expect(page.get_by_role("link", name="Lizenzen anzeigen")).to_have_attribute("href", "/licenses")
+    # Without an own source: the built-in one, with the daily search that can be switched off.
+    expect(page.get_by_text("Eingebaute Quelle")).to_be_visible()
+    expect(page.get_by_text("fedcba9876543210")).to_be_visible()
+    auto = page.get_by_label("Einmal am Tag nach einer neuen Version sehen")
+    expect(auto).to_be_checked()
+    auto.uncheck()
+    settle(page, lambda: dev.posts[-1:] == [("/api/update/auto", {"on": False})])
+    expect(auto).not_to_be_checked()
+    page.get_by_role("button", name="Eigene Quelle").click()
     save = page.get_by_role("button", name="Speichern", exact=True)
     page.get_by_label("Adresse der Datei").fill("http://example.test/update.json")
     expect(save).to_be_disabled()                       # no key yet
@@ -933,6 +1089,8 @@ def test_update_source(browser):
     expect(page.get_by_text("muss mit https:// beginnen")).to_be_visible()
     page.get_by_label("Adresse der Datei").fill("https://example.test/update.json")
     save.click()
+    expect(page.get_by_text("0123456789abcdef")).to_be_visible()
+    expect(page.get_by_text("Eingebaute Quelle")).to_have_count(0)
     dev.source = "upd_signature"
     page.get_by_role("button", name="Nach Update suchen").click()
     expect(page.get_by_text("Die Signatur stimmt nicht")).to_be_visible(timeout=5000)
@@ -948,9 +1106,65 @@ def test_update_source(browser):
     page.get_by_role("button", name="Einspielen").click()
     expect(page.locator(".msg.ok")).to_be_visible(timeout=8000)
     assert [p for p, _ in dev.posts].count("/api/update/install") == 1, dev.posts
+    # Back to the built-in source.
+    dev.update |= {"phase": "idle"}
+    page = open_page(browser, dev, "#settings/update")
+    page.get_by_role("button", name="Quelle ändern").click()
+    page.get_by_role("button", name="Zurück zur eingebauten Quelle").click()
+    expect(page.get_by_text("Eingebaute Quelle")).to_be_visible()
+    assert dev.posts[-1] == ("/api/update/source", {"url": ""}), dev.posts[-1]
+
+
+# Console log: parts are joined, filter by level, only after signing in.
+def test_log(browser):
+    dev = Device()
+    page = open_page(browser, dev, "#settings/log")
+    box = page.locator("pre")
+    expect(box).to_contain_text("Active slot 0000 -> 0100 at layer 89", timeout=6000)
+    expect(box.locator("span")).to_have_count(5)
+    expect(box.locator("span.E")).to_have_text("E (300) usage: bad\n")
+    page.get_by_label("Zeigen").select_option("W")
+    expect(box.locator("span")).to_have_count(3)                 # the warning with its second line, the error
+    expect(box).to_contain_text("more of it")
+    page.get_by_label("Zeigen").select_option("E")
+    expect(box.locator("span")).to_have_count(1)
+    page.get_by_label("Zeigen").select_option("")
+    dev.log.append("I (500) usage: Refill: filament 1 goes on from slot 0100 at layer 89")
+    expect(box.locator("span")).to_have_count(6, timeout=6000)   # follows by itself
+    with page.expect_download() as got:
+        page.get_by_role("button", name="Herunterladen").click()
+    assert got.value.suggested_filename == "spulwart-log.txt"
+    page.screenshot(path=f"{OUT}/flow-log.png", full_page=True)
+    dev.cfg["web_open"] = True   # web access without a password: readable without a sign-in
+    page = open_page(browser, dev, "#settings/log")
+    expect(page.locator("pre")).to_contain_text("Active slot 0000 -> 0100 at layer 89", timeout=6000)
+    expect(page.locator(".msg.err")).to_have_count(0)
 
 
 # Second printer: add, switch (status, control, slots), K values per printer, remove.
+def test_printer_swap(browser):
+    # A different serial number is a different printer: the page asks before the device forgets the old one.
+    dev = Device()
+    page = open_page(browser, dev, "#settings/printer/0")
+    form = page.locator("section.one")
+    expect(form.get_by_label("Seriennummer")).to_have_value("TEST0001")
+    form.get_by_label("Seriennummer").fill("TEST0009")
+    dev.accept = False
+    form.get_by_role("button", name="Drucker speichern").click()
+    settle(page, lambda: len(dev.asked) == 1)
+    assert "anderer Drucker" in dev.asked[0] and "Steckdosen bleiben" in dev.asked[0], dev.asked
+    assert dev.posts == [], dev.posts
+    dev.accept = True
+    form.get_by_role("button", name="Drucker speichern").click()
+    expect(form.get_by_text("Gespeichert.")).to_be_visible()
+    assert dev.posts == [("/api/printers/save", {"id": 0, "name": "Drucker", "host": "printer.test", "serial": "TEST0009"})], dev.posts
+    # Only the name: nothing to ask.
+    form.get_by_label("Name", exact=True).fill("H2")
+    form.get_by_role("button", name="Drucker speichern").click()
+    settle(page, lambda: len(dev.posts) == 2)
+    assert dev.posts[-1][1]["name"] == "H2" and len(dev.asked) == 2, (dev.posts, dev.asked)
+
+
 def test_printers(browser):
     dev = Device()
     page = open_page(browser, dev, "#status")
@@ -1126,6 +1340,21 @@ def test_usage(browser):
     done = {"source": "gcode", "outcome": "finished", "items": [{"spool": 1, "g": 41.26}]}
     dev.history = [done | {"name": "Halterung mit einem sehr langen Namen fuer die Werkbank", "source": "layers", "items": [{"spool": 1, "g": 12.0}, {"spool": 2, "g": 3.04}, {"spool": 3, "g": 101.5}]},
                    done | {"name": "Deckel", "time": 1767600000}, done | {"name": "Wuerfel", "time": 1767500000, "outcome": "failed", "percent": 37, "items": [{"spool": 2, "weigh": True}]}]
+    # A refill: the spool that ran empty and the one that took over, each with its part.
+    dev.history.insert(0, done | {"name": "Nachschub", "time": 1767700000, "items": [{"spool": 4, "g": 23.0, "emptied": True}, {"spool": 5, "g": 31.5, "from_layer": 89}]})
+    dev.usage_current = {"active": True, "name": "Laufend", "plate": 1, "percent": 50, "source": "file", "file": "a.3mf", "layers": "ready", "layer": 100, "layer_count": 185,
+                         "lines": [{"slot": 0, "slot_name": "AMS 1-1", "filament": 1, "spool": 4, "grams": 60, "live_g": 23.0, "exact": True},
+                                   {"slot": 256, "slot_name": "AMS 2-1", "filament": 1, "spool": 5, "grams": 60, "live_g": 4.5, "exact": True, "from_layer": 89, "runout": True}],
+                         "mapping": [0], "switches": []}
+    page = open_page(browser, dev, "#status")
+    expect(page.get_by_text("Nachschub ab Schicht 89, Spule davor leer gemeldet")).to_be_visible()
+    rows = page.locator(".usage-hist li")
+    expect(rows).to_have_count(4)
+    expect(rows.first.locator(".badge").first).to_contain_text("#4 −23 g (leer)")
+    expect(rows.first.locator(".badge").nth(1)).to_contain_text("ab Schicht 89")
+    page.screenshot(path=f"{OUT}/flow-usage-refill.png", full_page=True)
+    dev.history.pop(0)
+    dev.usage_current = {"active": False}
     page = open_page(browser, dev, "#status")
     rows = page.locator(".usage-hist li")
     expect(rows).to_have_count(3)
@@ -1193,6 +1422,22 @@ def test_drying(browser):
 
 
 # Automatic drying: switch and target in the settings, approve and stop in the printer tile, course in the dialog.
+def test_autodry_locked(browser):
+    # Web access without a password and control not allowed: the drying settings can be read, not changed.
+    dev = Device()
+    dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "AMS 1-4", "limit_material": "PLA"}
+    dev.control, dev.auto = "locked", {"on": True}
+    page = open_page(browser, dev, "#settings/printer/0")
+    box = page.get_by_label("Feuchte überwachen und Trocknen vorschlagen")
+    expect(box).to_be_checked()
+    expect(box).to_be_disabled()
+    expect(page.get_by_label("Ziel für AMS 1")).to_be_disabled()
+    expect(page.get_by_role("button", name="Zeitplan speichern")).to_be_disabled()
+    expect(page.get_by_text("Steuern ist gesperrt").first).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-autodry-locked.png", full_page=True)
+    assert not [p for p, _ in dev.posts if p == "/api/drying/settings"], dev.posts
+
+
 def test_autodry(browser):
     dev = Device()
     dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "AMS 1-4", "limit_material": "PLA"}
@@ -1394,6 +1639,13 @@ def test_update_bar(browser):
     expect(lamp).to_have_class(re.compile("off"), timeout=6000)
     dev.link = "online"
     bar = page.locator("header .bar")
+    # A newer version was found: announced with a way to the update page, and it can be dismissed.
+    dev.live["new_version"] = "9.9.8"
+    expect(bar).to_contain_text("Version 9.9.8 ist verfügbar", timeout=6000)
+    expect(bar.get_by_role("link", name="Zum Update")).to_have_attribute("href", "#settings/update")
+    bar.get_by_role("button", name="Schließen").click()
+    expect(bar).to_have_count(0)
+    del dev.live["new_version"]
     dev.live["update"] = {"phase": "writing", "percent": 40, "version": "9.9.9"}
     expect(bar).to_contain_text("Update auf Version 9.9.9 läuft", timeout=6000)
     expect(bar).to_contain_text("40 %")
@@ -1444,7 +1696,7 @@ def test_first_setup(browser):
     assert "web_open" not in body and "screen_off" not in body, sorted(body)
 
 
-TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_profile, test_spool_fields, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_update_source, test_printers, test_plug, test_usage, test_drying, test_autodry, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup)
+TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup)
 
 
 def run(test):

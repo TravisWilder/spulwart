@@ -227,6 +227,21 @@ void serve(int i, Want want, const char *by)
                     {.value = unit == kPrinterPlug ? 0 : unit, .printer = printer, .text = by});
         if (unit == kPrinterPlug) printer::power_changed(printer, on);
     }
+    // An AMS HT is of no use without its printer (decided by the user, 0.37.3): when the printer's plug is
+    // switched off from here, by hand or by itself, the plugs of its AMS HT follow, whoever switched
+    // them on. Not when the printer was switched off elsewhere: the reason is unknown then. The
+    // printer's plug only goes off while nothing dries, so nothing is cut short.
+    if (switched && unit == kPrinterPlug && ok && !r.on) {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        for (int k = state::kMaxPrinters; k < kPlugs; k++) {
+            Plug &u = g_plugs[k];
+            if (u.host.empty() || u.printer != printer || (u.info.known && !u.info.on)) continue;
+            u.want = Want::Off;
+            u.by = "printer";
+            u.info.busy = true;
+            u.info.error = "";
+        }
+    }
 }
 
 // Stack in PSRAM: no NVS and no flash here.

@@ -35,4 +35,31 @@ std::string_view bearer(std::string_view header);
 inline constexpr size_t kNameMax = 24;
 bool valid_name(std::string_view name);
 
+// Pause after wrong passwords, counted per sender: with one counter for all, anyone on the network could
+// keep the owner out with a wrong password a minute. A sender that changes its address is slowed down by
+// a short pause for everyone. Times in milliseconds of any clock that only moves forward.
+class LoginGuard {
+public:
+    static constexpr int kSenders = 8;
+    static constexpr int kMaxWaitS = 60;                   // per sender: 2, 4, 8 … seconds
+    static constexpr int64_t kForgetMs = 15 * 60 * 1000;   // that long without a failure: counted anew
+    static constexpr int kAllAfter = 5;                    // failures in a row, whoever sent them, before …
+    static constexpr int kAllWaitS = 4;                    // … everyone waits this long after each further one
+
+    // who: a number for the sender's address (the same address, the same number).
+    bool blocked(uint32_t who, int64_t now_ms) const;
+    void failed(uint32_t who, int64_t now_ms);
+    void passed(uint32_t who);
+
+private:
+    struct Sender {
+        uint32_t who = 0;       // 0 = free
+        uint8_t failed = 0;
+        int64_t until = 0, last = 0;
+    };
+    Sender senders_[kSenders];
+    int all_failed_ = 0;
+    int64_t all_until_ = 0;
+};
+
 }  // namespace core::access

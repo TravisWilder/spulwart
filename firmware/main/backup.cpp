@@ -43,14 +43,15 @@ constexpr const char *kFormat = "spulwart-backup";
 constexpr const char *kKdfDevice = "device";
 constexpr const char *kKdfPbkdf2 = "pbkdf2-sha256";
 constexpr uint32_t kIterations = 100000;
-constexpr size_t kMaxFile = 8192;
 
-std::mutex g_mu;   // protects files on the card and the status fields
+std::mutex g_mu;        // status fields only: never held during file work or crypto
+std::mutex g_file_mu;   // files on the card (backup task, forget_sd); taken before g_mu
 bool g_mounted = false;
 bool g_restored = false;
 bool g_forgotten = false;
 bool g_pending = false;
 bool g_last_failed = false;
+bool g_present = false;   // config.bak exists
 int64_t g_last_write_us = 0;
 
 // ------------------------------------------------------------------ helpers
@@ -288,19 +289,27 @@ ImportResult unseal(const std::string &file, const std::string *passphrase, std:
     return ok ? ImportResult::Ok : ImportResult::WrongPassphrase;
 }
 
+// false = missing, empty, not readable or larger than a backup may be (the latter is logged).
 bool read_file(const char *path, std::string &out)
 {
+    out.clear();
+    struct stat st;
+    if (stat(path, &st) != 0 || st.st_size <= 0) return false;
+    if (static_cast<size_t>(st.st_size) > kMaxFile) {
+        ESP_LOGW(TAG, "File on the card too large for a backup (%ld bytes)", static_cast<long>(st.st_size));
+        return false;
+    }
     FILE *f = fopen(path, "rb");
     if (f == nullptr) return false;
-    out.assign(kMaxFile + 1, '\0');
+    out.assign(static_cast<size_t>(st.st_size), '\0');
     const size_t n = fread(out.data(), 1, out.size(), f);
     fclose(f);
-    out.resize(n);
-    return n > 0 && n <= kMaxFile;
+    if (n != out.size()) out.clear();
+    return !out.empty();
 }
 
 // Writes the device backup: first to a temporary file, then rename.
-// The previous backup is kept as config.old.
+// The previous backup is kept as config.old. Call with g_file_mu held.
 bool write_sd_locked()
 {
     std::vector<settings::Entry> entries = settings::dump();
@@ -314,6 +323,10 @@ bool write_sd_locked()
     wipe(key, sizeof(key));
     wipe(plain);
     if (file.empty()) return false;
+    if (file.size() > kMaxFile) {
+        ESP_LOGE(TAG, "Settings too large for a backup (%u bytes)", static_cast<unsigned>(file.size()));
+        return false;
+    }
 
     mkdir(kDir, 0775);
     FILE *f = fopen(kTmp, "wb");
@@ -321,7 +334,12 @@ bool write_sd_locked()
     const bool written = fwrite(file.data(), 1, file.size(), f) == file.size() && fflush(f) == 0 &&
                          fsync(fileno(f)) == 0;
     fclose(f);
-    if (!written) {
+    // Read it back the way a restore would: a backup that cannot be restored is worse than none.
+    std::string back, check;
+    const bool usable = written && read_file(kTmp, back) && unseal(back, nullptr, check) == ImportResult::Ok;
+    wipe(check);
+    if (!usable) {
+        if (written) ESP_LOGE(TAG, "Backup written, but not readable again");
         unlink(kTmp);
         return false;
     }
@@ -335,7 +353,10 @@ bool restore_from_sd()
 {
     for (const char *path : {kBak, kOld}) {
         std::string file, plain;
-        if (!read_file(path, file)) continue;
+        if (!read_file(path, file)) {
+            ESP_LOGW(TAG, "No usable backup file (%s)", path == kBak ? "current" : "previous");
+            continue;
+        }
         const ImportResult r = unseal(file, nullptr, plain);
         std::vector<settings::Entry> entries;
         if (r == ImportResult::Ok && parse_entries(plain, entries) && !entries.empty() &&
@@ -353,7 +374,7 @@ bool restore_from_sd()
     return false;
 }
 
-// Copy of the inventory on the card (plain text, contains no secrets).
+// Copy of the inventory on the card (plain text, contains no secrets). Call with g_file_mu held.
 bool write_inventory_locked()
 {
     mkdir(kDir, 0775);
@@ -370,6 +391,12 @@ bool write_inventory_locked()
     return rename(kInvTmp, kInv) == 0;
 }
 
+bool forgotten()
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    return g_forgotten;
+}
+
 void task(void *)
 {
     uint32_t seen = settings::generation();
@@ -379,40 +406,59 @@ void task(void *)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(3000));
         const uint32_t now_gen = settings::generation();
-        std::lock_guard<std::mutex> lock(g_mu);
         const uint32_t inv_gen = inv::generation();
         if (inv_gen != inv_seen) {
             inv_seen = inv_gen;
             inv_pending = true;
             inv_quiet = 0;
-        } else if (inv_pending && !g_forgotten && inv::info().mounted && ++inv_quiet >= kInvQuietRounds) {
-            if (write_inventory_locked()) {
+        } else if (inv_pending && !forgotten() && inv::info().mounted && ++inv_quiet >= kInvQuietRounds) {
+            bool written = false;
+            {
+                std::lock_guard<std::mutex> files(g_file_mu);
+                written = !forgotten() && write_inventory_locked();   // asked again: forget_sd may have come first
+            }
+            if (written) {
                 ESP_LOGI(TAG, "Inventory saved to the SD card (stack reserve %u bytes)",
                          static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
                 inv_pending = false;
-            } else {
+            } else if (!forgotten()) {
                 ESP_LOGW(TAG, "Inventory not written to the SD card");
             }
             inv_quiet = 0;
         }
-        if (now_gen != seen) {
-            seen = now_gen;     // write only after 3 s without further changes
-            g_pending = true;
-            continue;
+        bool due = false;
+        {
+            std::lock_guard<std::mutex> lock(g_mu);
+            if (now_gen != seen) {
+                seen = now_gen;     // write only after 3 s without further changes
+                g_pending = true;
+            } else {
+                due = g_pending && !g_forgotten;
+            }
         }
-        if (!g_pending || g_forgotten) continue;
-        if (write_sd_locked()) {
-            g_pending = false;
-            g_last_failed = false;
-            g_last_write_us = esp_timer_get_time();
+        if (!due) continue;
+        bool written = false, skipped = false;
+        {
+            std::lock_guard<std::mutex> files(g_file_mu);
+            skipped = forgotten();
+            written = !skipped && write_sd_locked();
+        }
+        if (skipped) continue;
+        {
+            std::lock_guard<std::mutex> lock(g_mu);
+            g_last_failed = !written;
+            if (written) {
+                g_pending = false;
+                g_present = true;
+                g_last_write_us = esp_timer_get_time();
+            }
+        }
+        if (written) {
             ESP_LOGI(TAG, "Settings saved to the SD card (stack reserve %u bytes)",
                      static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
         } else {
-            g_last_failed = true;
             ESP_LOGW(TAG, "Backup to the SD card failed, next attempt in 60 s");
-            g_mu.unlock();
             vTaskDelay(pdMS_TO_TICKS(60000));
-            g_mu.lock();
         }
     }
 }
@@ -428,7 +474,9 @@ void start()
     } else {
         g_pending = true;   // back up once per boot so that the card is up to date
     }
-    xTaskCreatePinnedToCore(task, "backup", 4096, nullptr, 2, nullptr, 0);
+    struct stat st;
+    g_present = stat(kBak, &st) == 0;
+    xTaskCreatePinnedToCore(task, "backup", 6144, nullptr, 2, nullptr, 0);   // seals, writes and reads back
 }
 
 bool restored_at_boot() { return g_restored; }
@@ -438,10 +486,7 @@ SdInfo sd_info()
     std::lock_guard<std::mutex> lock(g_mu);
     SdInfo i;
     i.mounted = g_mounted;
-    if (g_mounted) {
-        struct stat st;
-        i.backup_present = stat(kBak, &st) == 0;
-    }
+    i.backup_present = g_mounted && g_present;
     i.pending = g_pending;
     i.last_failed = g_last_failed;
     i.last_write_age_s = g_last_write_us > 0 ? (esp_timer_get_time() - g_last_write_us) / 1000000 : -1;
@@ -450,9 +495,13 @@ SdInfo sd_info()
 
 void forget_sd()
 {
-    std::lock_guard<std::mutex> lock(g_mu);
-    g_forgotten = true;
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        g_forgotten = true;   // from now on the task writes nothing more
+        g_present = false;
+    }
     if (!g_mounted) return;
+    std::lock_guard<std::mutex> files(g_file_mu);   // waits for a write in progress
     unlink(kBak);
     unlink(kOld);
     unlink(kTmp);
@@ -472,6 +521,11 @@ esp_err_t export_file(const std::string &passphrase, std::string &out)
     }
     wipe(key, sizeof(key));
     wipe(plain);
+    if (out.size() > kMaxFile) {   // the import would refuse it
+        ESP_LOGE(TAG, "Settings too large for an export (%u bytes)", static_cast<unsigned>(out.size()));
+        out.clear();
+        return ESP_ERR_INVALID_SIZE;
+    }
     return out.empty() ? ESP_FAIL : ESP_OK;
 }
 

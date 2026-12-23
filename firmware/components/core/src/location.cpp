@@ -18,6 +18,7 @@ void to_json(const Location &l, JsonObject o)
     o["name"] = text(l.name);
     o["places"] = l.places;
     o["tag"] = text(l.tag);
+    if (l.dry) o["dry"] = true;
     if (l.led_count > 0) {   // older firmware does not know these fields and ignores them
         o["led_first"] = l.led_first;
         o["led_count"] = l.led_count;
@@ -69,6 +70,7 @@ ParseError from_json(JsonObjectConst in, Location &l)
         if (n < 0 || n > kMaxLeds) return {key, "range"};
         t.*field = static_cast<uint16_t>(n);
     }
+    if (in["dry"].is<bool>()) t.dry = in["dry"];
     if (in["led_reverse"].is<bool>()) t.led_reverse = in["led_reverse"];
     if (t.led_count == 0) {
         t.led_first = 0;

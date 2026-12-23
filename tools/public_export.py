@@ -48,9 +48,12 @@ KNOWN = {
     "bedfbc17dfedc3a7": "digit table 00 to 99 of the C++ library (in the image)",
     "f808a94bbf769f6f": "made-up key with one byte too many",
     "282683b69c412f5a": "checksum of the package in tools/install_page.py",
+    "e045303fac5e4fe1": "public key of the built-in update source (firmware/main/update_default.hpp)",
+    "13a73667d708c004": "public key of the built-in update source (firmware/main/update_default.hpp)",
 }
 
-PEM = re.compile(r"-----BEGIN [A-Z0-9 ]+-----(?:\\n|\s|\"|')*[A-Za-z0-9+/]{30,}")
+# A public key is no secret, but its Base64 lines are still reported unless they are in KNOWN.
+PEM = re.compile(r"-----BEGIN (?!PUBLIC KEY-)[A-Z0-9 ]+-----(?:\\n|\s|\"|')*[A-Za-z0-9+/]{30,}")
 MAC = re.compile(r"(?<![0-9A-Fa-f:])[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5,}(?![0-9A-Fa-f:])")
 IP = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\d)")
 MAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
@@ -255,6 +258,7 @@ def selftest():
     cases = {
         "key": ("a.txt", "-----BEGIN PRIVATE KEY-----\n" + b64 + "\n", b64),
         "key in a line of code": ("a.c", '"-----BEGIN CERTIFICATE-----\\n' + b64 + '"', b64),
+        "unknown public key": ("k.hpp", '"-----BEGIN PUBLIC KEY-----\\n"\n"' + b64 + '\\n"', b64),
         "MAC": ("b.md", f"address {mac}\n", mac), "IP": ("c.cpp", 'connect("10.' + '20.30.40")', "10." + "20.30.40"),
         "e-mail": ("d.md", "contact: someone" + "@company.de", "someone" + "@company.de"),
         "home folder": ("e.py", 'p = "/home/' + 'someone/x"', "someone"),

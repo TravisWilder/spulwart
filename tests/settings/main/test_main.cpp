@@ -54,6 +54,11 @@ extern "C" void app_main()
     CHECK(settings::set_password("made-up-login") == ESP_OK && settings::check_password("made-up-login"));
     for (const char *ns : {"ams", "usage", "scale"}) put(ns, "x", "made-up-value");
     CHECK(settings::get_str("wifi_pass") == "second-made-up-password");
+    // The longest text the store takes. The web server measures certificate and key against it
+    // (kMaxPem in web_printer.cpp); a text that is too long is refused and the old one stays.
+    CHECK(settings::set_str(settings::kSlicerCert, std::string(3999, 'c')) == ESP_OK);
+    CHECK(settings::set_str(settings::kSlicerCert, std::string(4000, 'd')) != ESP_OK);
+    CHECK(settings::get_str(settings::kSlicerCert) == std::string(3999, 'c'));
     CHECK(in_flash("second-made-up-password") && in_flash("made-up-key-") && !in_flash("made-up-login"));
 
     CHECK(settings::erase_all() == ESP_OK);

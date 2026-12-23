@@ -21,6 +21,8 @@ export const COLUMNS = {
   nozzle: { title: 'col_nozzle', num: true, unit: ' °C', value: (s) => s.nozzle_max_c || null },
   profile: { title: 'col_profile', value: (s) => s.slicer_profile },
   note: { title: 'note', value: (s) => s.note },
+  dried: { title: 'col_dried', num: true, date: true, value: (s) => s.dried || null },
+  used_at: { title: 'col_used_at', num: true, date: true, value: (s) => s.used_at || null },
   created: { title: 'csv_created', num: true, date: true, value: (s) => s.created || null },
   updated: { title: 'col_updated', num: true, date: true, value: (s) => s.updated || null },
 };

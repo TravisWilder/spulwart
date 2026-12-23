@@ -7,6 +7,12 @@
 #                            with its response time, using a single sign-in
 #   tools/api.sh drying 600  for 600 s, read drying state and printer replies every 3 s
 #                            and show every change; ends after start and end were seen
+#   tools/api.sh phases 14400 60   for hours: look every 60 s and print a line only when something
+#                            changes: job, phase, humidity and drying per AMS (id:phase, humidity,
+#                            temperature, remaining minutes at that moment), plugs;
+#                            with "once" as a third value it ends after the first change
+#   tools/api.sh open /api/log   without signing in: only the HTTP status and the size, to see
+#                            what the device gives away without a password
 #
 # Address and password come from .env as in upload_ota.sh; the password
 # is only passed to curl via standard input and is never printed.
@@ -15,7 +21,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 PATH_ARG=${1:?path missing, e.g. /api/ams}
-case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
+case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|open) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
 ENV_FILE=$ROOT/.env; [ -f "$ENV_FILE" ] || ENV_FILE=$(dirname "$ROOT")/.env   # in the project or one level above
 [ -f "$ENV_FILE" ] || { echo ".env is missing" >&2; exit 1; }
 
@@ -26,6 +32,12 @@ set +a
 : "${SPULWART_HOST:?SPULWART_HOST is missing in .env}"
 : "${SPULWART_PASSWORD:?SPULWART_PASSWORD is missing in .env}"
 BASE="http://$SPULWART_HOST"
+
+if [ "$PATH_ARG" = open ]; then
+  case "${2:-}" in /api/*) ;; *) echo "path missing, e.g. /api/log" >&2; exit 2 ;; esac
+  curl -sS --max-time 15 -o /dev/null -w 'HTTP %{http_code}, %{size_download} bytes\n' "$BASE$2"
+  exit
+fi
 
 mkdir -p "$ROOT/.cache"
 JAR=$(mktemp "$ROOT/.cache/api-cookie.XXXXXX")
@@ -76,6 +88,41 @@ print(" | ".join(row))' || true)
     if [ -n "$now" ] && [ "$now" != "$last" ]; then echo "$(date +%T) $now"; last=$now; fi
     case $now in *drying*) began=1 ;; ?*) [ -z "$began" ] || exit 0 ;; esac
     sleep 3
+  done
+  exit
+fi
+if [ "$PATH_ARG" = phases ]; then
+  end=$((SECONDS + ${2:-3600})); last=; missed=0
+  while [ $SECONDS -lt $end ]; do
+    # first line: what counts as a change; second line: what is printed
+    now=$(curl -sS --max-time 10 -b "$JAR" "$BASE/api/status" 2>/dev/null | python3 -c '
+import json, sys
+try:
+    s = json.load(sys.stdin); p = s["printer"]
+except (ValueError, KeyError):
+    sys.exit()
+key = [s["device"]["version"], p.get("link"), p.get("job_state")]; row = list(key)
+for u in p.get("units", []):
+    d = u.get("dry") or {}; a = u.get("auto") or {}
+    left = d.get("left_min") or 0
+    k = "%s:%s%s%s" % (u["id"], a.get("phase", "-"), "+own" if a.get("heating") else "", " heating" if left else "")
+    key.append(k)
+    row.append("%s %s%% %s C%s%s" % (k, u.get("humidity_pct"), u.get("temp_c"), " %s min left" % left if left else "", " blocked: " + d["why"] if d.get("why") else ""))
+for n, g in [("printer plug", p.get("plug"))] + [("plug %s" % g.get("unit"), g) for g in p.get("ht_plugs", [])]:
+    if g:
+        key.append("%s %s %s" % (n, "on" if g.get("on") else "off", g.get("after"))); row.append(key[-1])
+print(" | ".join(map(str, key))); print(" | ".join(map(str, row)))' || true)
+    if [ -z "$now" ]; then
+      missed=$((missed + 1)); [ $missed -ne 5 ] || { echo "$(date +%T) no answer five times in a row"; [ "${4:-}" != once ] || exit 0; }
+    else
+      missed=0
+      if [ "${now%%$'\n'*}" != "$last" ]; then
+        echo "$(date +%T) ${now#*$'\n'}"
+        [ "${4:-}" != once ] || [ -z "$last" ] || exit 0
+        last=${now%%$'\n'*}
+      fi
+    fi
+    sleep "${3:-60}"
   done
   exit
 fi

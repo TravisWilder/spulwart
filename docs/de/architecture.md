@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.37.1; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.39.0; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -29,7 +29,7 @@ Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) 
 | Compiler | GCC 15.2, auf Geschwindigkeit optimiert (`-O2`) |
 | Touch-Oberfläche | LVGL 9 |
 | Weboberfläche | Svelte 5, eine einzige Datei in der Firmware |
-| Größe des Images | rund 2,6 MB, 45 Prozent der Partition sind noch frei |
+| Größe des Images | rund 2,6 MB, 43 Prozent der Partition sind noch frei |
 
 ## Das Firmware-Image
 
@@ -151,7 +151,7 @@ webapp/
   src/lib/             Logik, Texte, Zugriff auf die Schnittstelle
   tests/               Tests der Logik
 installer/             Seite für die Installation über USB aus dem Browser (tools/install_page.py)
-tests/                 Logik, Touch-Oberfläche, Steckdose und Einstellungen am PC
+tests/                 Logik, Touch-Oberfläche, Waage, Steckdose und Einstellungen am PC
 tools/                 Aufspielen, Generatoren, Prüfungen, Veröffentlichung
 docker/run.sh          jeder Bauschritt in einem Container
 docs/                  diese Dokumentation
@@ -175,15 +175,17 @@ Oft gibt es an beiden Stellen Dateien mit demselben Namen: `core/plug.hpp` kennt
 | `net`, `https` | WLAN, Einrichtungsnetz, Name, Uhrzeit, eigenes Zertifikat |
 | `printer` | Verbindung zu bis zu drei Druckern, Befehle |
 | `ams`, `staging`, `slotset`, `bambu`, `cali` | Spulen den Fächern zuordnen, Einlegen und Entnehmen erkennen, Fächer einstellen, Bambu-Spulen, K-Werte |
-| `usage`, `printjob`, `ftps` | Verbrauch: Druck verfolgen, Druckdatei finden und lesen |
+| `usage`, `printjob`, `ftps` | Verbrauch: Druck und Nachschub von einer anderen Spule verfolgen, Druckdatei finden und lesen |
 | `autodry` | Automatisch trocknen: Luftfeuchte aufzeichnen, nach der Freigabe oder nach Zeitplan zu feuchte AMS trocknen, dafür Steckdosen schalten. Läuft im Task `printer` |
+| `care` | Trocknung je Spule: erkennt, wann ein AMS lange genug geheizt hat, und zählt die Zeit in trockener Luft |
 | `inventory` | Spulen und Lagerorte im Arbeitsspeicher und im Flash |
-| `nfc`, `scale` | Leser und Waage |
+| `nfc`, `scale` | Leser und Waage. `core/weigh` entscheidet, ob ein Gewicht zur Spule passt, `core/health` erkennt Störungen von Leser und Waage |
+| `spooltypes` | Eigene Spulenarten und bekannte Leergewichte |
 | `plug`, `light`, `ha` | Steckdose, Regallicht, Home Assistant |
 | `ui`, `i18n` | Touch-Oberfläche und ihre Texte |
 | `web`, `web_*`, `apikeys` | Webserver, eine Datei je Gebiet der Schnittstelle, Zugriffsschlüssel |
-| `ota`, `updater` | Firmware schreiben, eigene Update-Quelle |
-| `events`, `diag`, `crash` | Ereignisliste, Messung von Speicher und Rechenzeit, Absturzbericht, der den Neustart übersteht |
+| `ota`, `updater` | Firmware schreiben, Update von den Releases oder aus eigener Quelle |
+| `events`, `weblog`, `diag`, `crash` | Ereignisliste, Konsolen-Log im PSRAM (64 KB) für die Web-App, Messung von Speicher und Rechenzeit, Absturzbericht, der den Neustart übersteht |
 
 ### Beispiel: Eine Spule einlegen
 
@@ -203,7 +205,7 @@ Touch-Oberfläche, Leser und Waage laufen auf Kern 1, das WLAN und die meisten N
 |---|---|---|---|---|
 | LVGL | 1 | 4 | 12 KB | Touch-Oberfläche |
 | `nfc` | 1 | 4 | 6 KB, PSRAM | Leser |
-| `scale` | 1 | 4 | 6 KB, PSRAM | Waage, 10 Werte je Sekunde |
+| `scale` | 1 | 4 | 8 KB, PSRAM | Waage, 10 Werte je Sekunde |
 | `store` | 1 | 2 | 4 KB | Inventar in den Flash schreiben |
 | `usage` | 1 | 1 | 8 KB, PSRAM | Druckdateien, ein Task je Drucker |
 | `printer` | 0 | 5 | 6 KB | Verbindung, ein Task je Drucker |
@@ -213,8 +215,9 @@ Touch-Oberfläche, Leser und Waage laufen auf Kern 1, das WLAN und die meisten N
 | `ha` | 0 | 3 | 6 KB | Home Assistant, dazu ein eigener MQTT-Task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Steckdosen, nur wenn eine eingerichtet ist |
 | `light` | 0 | 3 | 6 KB, PSRAM | Regallicht, nur bei Gebrauch |
-| `backup` | 0 | 2 | 4 KB | SD-Karte, nur wenn eine steckt |
-| `ota`, `updater` | 0 | 4 | 8 KB | Nur während eines Updates |
+| `care` | 0 | 1 | 6 KB, PSRAM | Trocknung je Spule, ein Blick je Minute |
+| `backup` | 0 | 2 | 6 KB | SD-Karte, nur wenn eine steckt |
+| `ota`, `updater` | 0 | 4 | 8 KB | Nur während eines Updates oder der täglichen Suche danach |
 
 ESP-IDF bringt eigene Tasks für WLAN, TCP/IP und Zeitgeber mit.
 
@@ -252,20 +255,20 @@ Jede Änderung am Inventar hängt zuerst eine Zeile an das Protokoll an. Nach 20
 | Home Assistant | zum Broker | MQTT, üblich Port 1883 | Benutzer und Passwort, unverschlüsselt |
 | Name `spulwart.local` | im eigenen Netz | mDNS | keiner |
 | Uhrzeit | zu `pool.ntp.org` | SNTP | keiner |
-| Eigene Update-Quelle | zur Adresse, die du einträgst | HTTPS | TLS und Unterschrift |
+| Update | zu den Releases des Projekts bei GitHub oder zur Adresse, die du einträgst | HTTPS | TLS und Unterschrift |
 
-Ins Internet führen nur die Uhrzeit und deine eigene Update-Quelle. Nutzungsdaten werden nirgendwohin gemeldet.
+Ins Internet führen nur die Uhrzeit und das Update: Einmal am Tag fragt das Gerät nach der neuesten Version (abschaltbar) und lädt sie, wenn du es sagst. Über sich selbst sendet es dabei nichts. Nutzungsdaten werden nirgendwohin gemeldet.
 
 ## Sicherheit
 
-- **Passwort:** Gespeichert ist nur eine Prüfsumme mit Zufallswert (SHA-256, 10.000 Runden). Falsche Versuche führen zu wachsenden Wartezeiten.
+- **Passwort:** Gespeichert ist nur eine Prüfsumme mit Zufallswert (SHA-256, 10.000 Runden). Falsche Versuche führen zu wachsenden Wartezeiten, gezählt je Absender.
 - **Anmeldungen und Zugriffsschlüssel:** Das Gerät speichert nur die Prüfsumme. Das Cookie ist für Skripte nicht lesbar und wird von fremden Seiten aus nicht mitgeschickt.
 - **Anfragen, die etwas ändern,** brauchen eine zusätzliche Kopfzeile. Eine fremde Webseite kann sie in deinem Browser nicht auslösen.
 - **Zugriffsschlüssel** dürfen nur die Pfade benutzen, die in `core/access.cpp` stehen. Alles andere ist gesperrt.
 - **Zertifikat des Druckers:** Beim ersten Verbinden gemerkt. Ändert es sich, verbindet sich Spulwart erst wieder, wenn du es bestätigst.
 - **Unterschriebene Befehle:** RSA mit SHA-256, mit dem Zertifikat und Schlüssel, die du selbst einträgst. Spulwart bringt keine mit.
 - **Sicherung:** AES-256-GCM. Auf der SD-Karte entsteht der Schlüssel aus Werten des Chips, beim Export aus deinem Passwort (PBKDF2, 100.000 Runden).
-- **Eigene Update-Quelle:** Das Gerät spielt nur ein, was mit deinem Schlüssel unterschrieben (ECDSA P-256) und neuer als die laufende Version ist.
+- **Update über das Netz:** Das Gerät spielt nur ein, was unterschrieben (ECDSA P-256) und neuer als die laufende Version ist: Releases mit dem Schlüssel des Projekts, dessen öffentlicher Teil eingebaut ist, eine eigene Quelle mit deinem Schlüssel. Das Log unter Einstellungen kann Adressen im Netz nennen. Lesen darf es, wer die Web-App öffnen darf, nie ein Zugriffsschlüssel.
 
 > [!NOTE]
 > Der Flash ist nicht verschlüsselt, und Secure Boot ist aus. Wer das Gerät in der Hand hat, kann WLAN-Passwort, Zugangscode und gespeicherte Schlüssel auslesen. Bevor du das Gerät weitergibst, tippe am Display auf **Einrichtung löschen**: Das löscht den ganzen Einstellungsbereich im Flash, auch frühere Werte. Versionen vor 0.35.4 haben sie nur als gelöscht markiert. Das Inventar und die in der Web-App gespeicherten Ansichten und Profile bleiben. Sollen auch sie und die Firmware weg, geht das über USB:
@@ -297,6 +300,7 @@ Alle Bauschritte laufen in Containern. Außer Docker muss nichts installiert sei
 |---|---|
 | `core` | Logik am PC, mit Suche nach Speicherfehlern (AddressSanitizer, UBSan) |
 | `display` | Die echte `ui.cpp` mit LVGL am PC: spielt Bedienungen durch und speichert Bilder |
+| `scale` | Die echte `scale.cpp` mit einer simulierten Wägezelle |
 | `plug` | Die echte `plug.cpp` gegen simulierte Shellys |
 | `settings` | Die echte `settings.cpp`: Nach dem Löschen der Einrichtung steht kein Passwort und kein Schlüssel mehr im Flash |
 | `web` | Bau, `svelte-check` und Tests der Logik der Web-App |

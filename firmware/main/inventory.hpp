@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "core/care.hpp"
 #include "core/inventory.hpp"
 #include "esp_err.h"
 
@@ -32,8 +33,13 @@ uint32_t spool_for_tag(const char *uid, uint32_t tag_spool);
 
 // created != 0: keep the creation time (import).
 core::Result add(core::Spool &s, int64_t created = 0);
-core::Result update(core::Spool &s);
+core::Result update(core::Spool &s, bool weighing_undone = false);   // see core::Inventory::update
 core::Result remove(uint32_t id);
+// Drying (core/care.hpp). mark_dried: these spools were just dried; returns how many it knows.
+// settle_air: enter for every dried spool whether it is in dry air now; at most `max` changes at a time,
+// true = there may be more.
+int mark_dried(const uint32_t *spools, int count);
+bool settle_air(const std::function<core::care::Air(const core::Inventory &, const core::Spool &)> &air, int max);
 // Split one spool off the stock (see core::Inventory::split).
 core::Result split(uint32_t id, const char *tag, core::Spool &out);
 

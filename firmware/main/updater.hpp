@@ -1,8 +1,11 @@
-// Update from the user's own source: fetches the signed manifest (core/update.hpp) over HTTPS, verifies
-// it with the stored public key and installs the image on request. Nothing happens by itself:
-// it searches and installs only at the press of a button.
+// Update over the network: fetches the signed manifest (core/update.hpp) over HTTPS, verifies it with
+// the public key and installs the image on request. The source is the releases of the public
+// repository with the built-in key (update_default.hpp), or the user's own source with its key.
+// Once a day the device looks for a new version by itself (can be switched off) and only announces
+// it; it never installs by itself.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -19,14 +22,22 @@ struct Status {
     uint32_t size = 0;
 };
 Status status();
+// Newer version found by the last search; empty = none. Cheap, for the header of the web app and the display.
+void available(char *out, size_t cap);
 
-std::string source();        // URL of the JSON file, empty = none
-std::string key_id();        // short form of the key: first 16 hex digits of its SHA-256
-// Checks and saves. key empty: keep the existing one. url empty: delete source and key.
+void start();                // after net::start(): the daily search
+bool automatic();
+void set_automatic(bool on);
+bool job_running();          // a print is running: no search by itself, no installation
+
+std::string source();        // the user's own URL of the JSON file, empty = the built-in source
+const char *default_source();
+std::string key_id();        // short form of the key in use: first 16 hex digits of its SHA-256
+// Checks and saves. key empty: keep the existing one. url empty: delete source and key (back to the built-in source).
 // Error code or nullptr.
 const char *set_source(const std::string &url, const std::string &key);
 
-bool check();     // false = already running or no source
-bool install();   // only after a check with the result Available
+bool check();     // false = already running
+bool install();   // only after a check with the result Available, and not during a print
 
 }  // namespace updater

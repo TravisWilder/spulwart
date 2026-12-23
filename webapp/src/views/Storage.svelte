@@ -87,7 +87,7 @@
     {#each view as { l, here, free } (l.name)}
       <div class={['loc', marked === l.name && 'marked']}>
         <div class="row" style="margin:0;justify-content:space-between">
-          <h3 style="margin:0">{l.name}{#if l.tag}<span class="badge gap" title={l.tag}>NFC</span>{/if}</h3>
+          <h3 style="margin:0">{l.name}{#if l.tag}<span class="badge gap" title={l.tag}>NFC</span>{/if}{#if l.dry}<span class="badge acc gap" title={t('loc_dry_hint')}>{t('loc_dry_badge')}</span>{/if}</h3>
           <span class="acts">
             {#if light.on && l.led_count > 0}<button class="small sec icon" title={t('light_show')} aria-label={`${t('light_show')}: ${l.name}`} onclick={() => point({ location: l.name })}><Bulb /></button>{/if}
             <button class="small sec" onclick={() => (editing = l)}>{t('edit')}</button>

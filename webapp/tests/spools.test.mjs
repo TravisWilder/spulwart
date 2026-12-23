@@ -46,12 +46,12 @@ test('CSV fields', () => {
 
 test('CSV file', () => {
   const spool = { id: 7, material: 'PLA', subtype: '', brand: 'A;B', color_name: '', colors: ['#ff0000', '#00ff00'], alpha: [128, 255], td: 1.25,
-    label_g: 1000, empty_g: -1, gross_g: -1, remaining_g: 990, used_g: 10.5, printed_g: 10.5, tag: '04a1', tags: ['04b1'], note: '', created: 1700000000 };
+    label_g: 1000, empty_g: -1, gross_g: -1, remaining_g: 990, used_g: 10.5, printed_g: 10.5, tag: '04a1', tags: ['04b1'], note: '', dried: 1700100000, used_at: 1700200000, created: 1700000000 };
   const csv = toCsv([spool], { title: (k) => k, slots: { 7: '1-2' }, comma: true });
   assert.equal(csv.charCodeAt(0), 0xfeff);
   const [head, line] = csv.slice(1).trimEnd().split('\r\n');
   assert.equal(head.split(';').length, CSV_COLUMNS.length);
-  assert.equal(line, '7;1;PLA;;"A;B";;#ff000080 #00ff00;1,25;1000;;;990;10,5;10,5;;;;;;;1-2;04a1 04b1;;2023-11-14;0');
+  assert.equal(line, '7;1;PLA;;"A;B";;#ff000080 #00ff00;1,25;1000;;;990;10,5;10,5;;;;;;;1-2;04a1 04b1;;2023-11-16;2023-11-17;2023-11-14;0');
 });
 
 test('new spool from the details of a tag', () => {

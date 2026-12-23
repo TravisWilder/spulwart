@@ -113,6 +113,8 @@ Dass Spulwart den Drucker versteht, liegt an Projekten, die dessen Protokoll öf
 - **[RFID-Tag-Guide](https://github.com/Bambu-Research-Group/RFID-Tag-Guide):** Aufbau der Tags an Bambu-Spulen
 - **[OpenPrintTag](https://github.com/OpenPrintTag/openprinttag-specification):** das offene Tag-Format von Prusa Research
 
+Ideen für das Wiegen und die Trocknung je Spule stammen von **[SpoolmanScale](https://github.com/Niko11111/SpoolmanScale)**: nachfragen, wenn ein Gewicht nicht passt, Rückgängig, das Gewicht des Beutels und die Ampel fürs Trocknen. Übernommen sind nur die Ideen, weder Code noch Texte.
+
 ## Mit Hilfe von KI entstanden
 
 Quelltext, Tests und Dokumentation von Spulwart sind mit Hilfe künstlicher Intelligenz (KI) entstanden. In der [Übersicht aller Funktionen](docs/de/features.md) steht, was am echten Gerät noch nicht geprüft ist.

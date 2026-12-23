@@ -211,6 +211,14 @@ extern "C" void app_main()
     CHECK(plug::turn(0, false, &b, 128) == plug::Result::Blocked && b == plug::Block::Drying);
     state::update_printer(0, [](state::Printer &p) { p.unit_count = 0; });
     set_printer("IDLE", 25);
+    // The printer's plug is switched off from here: the AMS HT follows, whoever switched it on.
+    // Switching the printer on again leaves the AMS HT alone.
+    joined();
+    CHECK(plug::turn(0, false) == plug::Result::Sent && shows(false) && ht_shows(false));
+    CHECK(joined() == "plug_off,stromlos,plug_off@128:printer");
+    CHECK(plug::turn(0, true) == plug::Result::Sent && shows(true) && !plug::info(0, 128).on);
+    CHECK(plug::turn(0, true, nullptr, 128) == plug::Result::Sent && ht_shows(true));
+    joined();
     // Restart: read from the settings again. Every place taken: no further one, but an existing one can change.
     plug::start();
     CHECK(ht_shows(true) && plug::host(0, 128) == "127.0.0.1:8002");

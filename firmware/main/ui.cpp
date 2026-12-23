@@ -17,9 +17,11 @@
 #include "board.h"
 #include "core/dry.hpp"
 #include "core/empty_weight.hpp"
+#include "core/health.hpp"
 #include "core/jobctl.hpp"
 #include "core/pick.hpp"
 #include "core/scale.hpp"
+#include "core/weigh.hpp"
 #include "autodry.hpp"
 #include "drying.hpp"
 #include "esp_app_desc.h"
@@ -35,9 +37,11 @@
 #include "printer.hpp"
 #include "settings.hpp"
 #include "scale.hpp"
+#include "spooltypes.hpp"
 #include "slotset.hpp"
 #include "staging.hpp"
 #include "state.hpp"
+#include "updater.hpp"
 #include "usage.hpp"
 
 LV_FONT_DECLARE(sw_font_14)
@@ -435,7 +439,7 @@ void usage_line()
     static usage::Current u;   // not on the stack of the LVGL task
     u = usage::current(g_shown_printer);
     if (!u.active) return;
-    char line[160];
+    char line[256];
     int n = snprintf(line, sizeof(line), "%s:", tr(i18n::kUsage));
     if (u.source == usage::Source::Pending) {
         snprintf(line + n, sizeof(line) - n, " %s", tr(i18n::kUsageSearching));
@@ -447,6 +451,18 @@ void usage_line()
             if (l.grams <= 0) continue;
             char slot[16];
             ams::short_name(l.slot, slot, sizeof(slot));
+            bool replaced = false;   // another spool took over this filament later
+            for (int k = i + 1; k < u.count; k++) replaced |= u.lines[k].filament == l.filament;
+            if (replaced || (l.flags & usage::kRefill)) {
+                // Part of a filament: what this spool gave, without the planned total of all of them.
+                n += snprintf(line + n, sizeof(line) - n, "  %s %.0f g", slot, static_cast<double>(u.live[i]));
+                if ((l.flags & usage::kRefill) && n < static_cast<int>(sizeof(line)) - 1) {
+                    n += snprintf(line + n, sizeof(line) - n, " (");
+                    if (n < static_cast<int>(sizeof(line)) - 1) n += snprintf(line + n, sizeof(line) - n, tr(i18n::kUsageRefill), l.from_layer);
+                    if (n < static_cast<int>(sizeof(line)) - 1) n += snprintf(line + n, sizeof(line) - n, ")");
+                }
+                continue;
+            }
             n += snprintf(line + n, sizeof(line) - n, "  %s%s%.0f/%.0f g", slot, " ", static_cast<double>(u.live[i]),
                           static_cast<double>(l.grams));
         }
@@ -454,6 +470,18 @@ void usage_line()
     lv_obj_t *l = label(g_content, line, &sw_font_14, kDim);
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(l, lv_pct(100));
+}
+
+// A newer version was found at the update source: say so while no print is running. It is installed
+// from the settings screen or the web app, never by itself.
+void update_line()
+{
+    char found[24];
+    updater::available(found, sizeof(found));
+    if (found[0] == '\0') return;
+    char line[64];
+    snprintf(line, sizeof(line), tr(i18n::kUpdateFound), found);
+    label(g_content, line, &sw_font_14, kAccent);
 }
 
 // Expected end: "15:42", with the date if it is on another day. Empty = unknown.
@@ -699,6 +727,7 @@ void build_printer(const state::Snapshot &s)
         }
     }
     if (active) usage_line();
+    else update_line();
 
     lv_obj_t *units = plain(g_content);
     lv_obj_set_size(units, lv_pct(100), LV_SIZE_CONTENT);
@@ -717,6 +746,32 @@ void build_printer(const state::Snapshot &s)
     if (p.external_shown() > 0) {
         unit_block(units, tr(i18n::kExternal), p.external, p.external_shown(), ams::kExternalUnit);
     }
+}
+
+// What is wrong with the reader or the scale (core/health.hpp), and how to say it.
+core::health::Finding finding(const state::Nfc &n, const state::Scale &sc)
+{
+    return core::health::find(n.reader == state::NfcReader::NotFound, sc.connected, sc.calibrated,
+                              static_cast<core::health::Finding>(sc.finding));
+}
+
+struct DiagTexts {
+    i18n::Key title, fix;
+};
+
+DiagTexts diag_texts(core::health::Finding f)
+{
+    using core::health::Finding;
+    switch (f) {
+        case Finding::ReaderMissing: return {i18n::kDiagReader, i18n::kDiagReaderFix};
+        case Finding::ScaleMissing: return {i18n::kDiagScale, i18n::kDiagScaleFix};
+        case Finding::ScaleLoose: return {i18n::kDiagLoose, i18n::kDiagLooseFix};
+        case Finding::ScaleUncalibrated: return {i18n::kDiagUncal, i18n::kDiagUncalFix};
+        case Finding::ScaleOffZero: return {i18n::kDiagZero, i18n::kDiagZeroFix};
+        case Finding::ScaleRestless: return {i18n::kDiagRestless, i18n::kDiagRestlessFix};
+        case Finding::None: break;
+    }
+    return {i18n::kScale, i18n::kScale};
 }
 
 void refresh_bars(const state::Snapshot &s)
@@ -741,7 +796,12 @@ void refresh_bars(const state::Snapshot &s)
     }
     lv_label_set_text(g_status, text);
 
-    if (!s.scale.connected) {
+    // Line of the scale, or what is wrong with it or the reader; a tap explains it.
+    using core::health::Finding;
+    const Finding wrong = finding(s.nfc, s.scale);
+    if (wrong == Finding::ReaderMissing || wrong == Finding::ScaleLoose || wrong == Finding::ScaleRestless) {
+        snprintf(text, sizeof(text), "%s", tr(diag_texts(wrong).title));
+    } else if (!s.scale.connected) {
         snprintf(text, sizeof(text), "%s: %s", tr(i18n::kScale), tr(i18n::kScaleNotConnected));
     } else if (!s.scale.calibrated) {
         snprintf(text, sizeof(text), "%s: %s", tr(i18n::kScale), tr(i18n::kScaleNotCalibrated));
@@ -751,6 +811,8 @@ void refresh_bars(const state::Snapshot &s)
         snprintf(text, sizeof(text), "%s: %s%s", tr(i18n::kScale), grams, s.scale.stable ? "" : " ~");
     }
     if (strcmp(lv_label_get_text(g_scale), text) != 0) lv_label_set_text(g_scale, text);
+    // Without a scale (it is optional) nothing is wrong.
+    lv_obj_set_style_text_color(g_scale, lv_color_hex(wrong == Finding::None || wrong == Finding::ScaleMissing ? kDim : kWarn), 0);
 
     const size_t weigh = inv::weigh_count();
     if (weigh != g_weigh_shown) {
@@ -787,10 +849,12 @@ void rebuild_content(const state::Snapshot &s)
 void open_settings(lv_event_t *);
 void build_main();
 void open_weight_card(lv_event_t *);
+void on_scale_line(lv_event_t *);
 
 void on_back(lv_event_t *) { lv_screen_load(g_main); }
 
 void on_restart(lv_event_t *) { esp_restart(); }
+void on_update(lv_event_t *) { updater::install(); }   // restarts the device when done; refused during a print
 
 void on_factory_confirmed(lv_event_t *)
 {
@@ -972,8 +1036,15 @@ void open_settings(lv_event_t *)
     char ver[48];
     snprintf(ver, sizeof(ver), "Spulwart %s", esp_app_get_description()->version);
     label(info, ver, &sw_font_14, kDim);
+    char found[24];
+    updater::available(found, sizeof(found));
+    if (found[0] != '\0') {
+        snprintf(ver, sizeof(ver), tr(i18n::kUpdateFound), found);
+        label(info, ver, &sw_font_14, kAccent);
+    }
 
     lv_obj_t *actions = settings_row(g_settings, tr(i18n::kDevice), false);
+    if (found[0] != '\0' && !updater::job_running()) chip(actions, tr(i18n::kUpdateInstall), on_update, true);
     chip(actions, tr(i18n::kRestart), on_restart, false);
     lv_obj_t *factory = chip(actions, tr(i18n::kFactoryReset), on_factory, false);
     lv_obj_set_style_border_color(factory, lv_color_hex(kBad), 0);
@@ -1020,7 +1091,7 @@ void build_main()
     lv_obj_align(g_scale, LV_ALIGN_LEFT_MID, 0, 0);
     lv_obj_set_clickable(g_scale, true);
     lv_obj_set_ext_click_area(g_scale, 12);
-    lv_obj_add_event_cb(g_scale, open_weight_card, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(g_scale, on_scale_line, LV_EVENT_CLICKED, nullptr);
     g_gear = lv_button_create(bottom);
     lv_obj_set_size(g_gear, 56, 34);
     lv_obj_align(g_gear, LV_ALIGN_RIGHT_MID, 0, 0);
@@ -1058,7 +1129,7 @@ void build_main()
 
 enum class CardKind : uint8_t {
     None, Tag, Slot, Picker, Weighed, Weight, Calibrate, Location, LocPicker, Stored, Hms, WeighList, BambuPick,
-    SpoolPick, NewSpool, Staged, Job, Number, Spool, Dry, AutoDry
+    SpoolPick, NewSpool, Staged, Job, Number, Spool, Dry, AutoDry, WeighAsk, EmptyPick, CalCheck, Diag
 };
 lv_obj_t *g_card = nullptr;
 lv_obj_t *g_card_body = nullptr;   // text part of a card with fixed buttons (card_body)
@@ -1066,7 +1137,8 @@ bool g_slot_takes_scan = false;    // opened by the user: a scanned spool goes i
 CardKind g_card_kind = CardKind::None;
 uint32_t g_card_spool = 0;     // spool of the tag card or the slot selection
 lv_obj_t *g_write_label = nullptr;   // status line "Write tag" on the tag card
-lv_obj_t *g_weight_label = nullptr;  // line "On the scale" / "Weight saved" on the tag card
+lv_obj_t *g_weight_label = nullptr;  // line "On the scale" / "Weight saved" on the tag card (weight_row)
+lv_obj_t *g_change_btn = nullptr;    // next to it once the weight is saved: undo, bag
 lv_obj_t *g_empty_label = nullptr;   // scale line on the card "Spool used up?"
 int32_t g_empty_g = 0;               // weight shown in it; stays as is if the tap shakes the scale
 uint32_t g_card_capture_seq = 0;     // capture counter of the scale when the card was opened
@@ -1074,6 +1146,7 @@ uint32_t g_seen_capture_seq = 0;     // last reported capture
 uint32_t g_weighed_close_ms = 0;
 lv_obj_t *g_big_weight = nullptr;    // large weight display (card "Scale")
 lv_obj_t *g_big_state = nullptr;
+lv_obj_t *g_net_label = nullptr;     // below it: without the empty spool that was picked
 lv_obj_t *g_cal_ta = nullptr;       // input of the reference weight (card "Calibrate")
 lv_obj_t *g_cal_msg = nullptr;
 uint32_t g_tag_scans = 0;      // last displayed counter value
@@ -1084,6 +1157,7 @@ lv_obj_t *g_cmd_label = nullptr;       // feedback on the slot card ("Set at the
 uint32_t g_cmd_base_seq = 0;           // printer.cmd_seq when sending
 uint32_t g_cmd_deadline_ms = 0;        // 0 = not waiting for a response
 lv_obj_t *g_stage_label = nullptr;     // line "put it in the AMS" (tag card and card of the removed spool)
+bool g_asleep = false;                 // display off
 uint32_t g_auto_close_ms = 0;          // slot card after insertion: closes by itself, 0 = never
 bool g_cmd_later = false;              // sent only after insertion: wait for the response without a time limit
 
@@ -1099,10 +1173,12 @@ void close_card()
     g_card_spool = 0;
     g_write_label = nullptr;
     g_weight_label = nullptr;
+    g_change_btn = nullptr;
     g_empty_label = nullptr;
     g_empty_g = 0;
     g_big_weight = nullptr;
     g_big_state = nullptr;
+    g_net_label = nullptr;
     g_cal_ta = nullptr;
     g_cal_msg = nullptr;
     g_hms_qr = nullptr;
@@ -1123,11 +1199,16 @@ uint32_t g_stored_close_ms = 0;
 
 void disarm_store() { g_store_until_ms = 0; }
 
+// Calibration and an open question close only through a button (a stray tap would lose the step).
+bool only_by_button()
+{
+    return g_card_kind == CardKind::Calibrate || g_card_kind == CardKind::CalCheck || g_card_kind == CardKind::WeighAsk;
+}
+
 void on_card_background(lv_event_t *e)
 {
-    // The calibration card closes only through its button (a stray tap would lose the step).
     const void *hit = lv_event_get_target(e);
-    if ((hit != g_card && (g_card_body == nullptr || hit != g_card_body)) || g_card_kind == CardKind::Calibrate) return;
+    if ((hit != g_card && (g_card_body == nullptr || hit != g_card_body)) || only_by_button()) return;
     if (g_card_kind == CardKind::Location || g_card_kind == CardKind::Stored) disarm_store();
     close_card();
 }
@@ -1329,6 +1410,8 @@ void show_store_error(const char *text);
 void open_picker(uint32_t spool);
 void on_put_in_ams(lv_event_t *) { open_picker(g_card_spool); }
 void open_loc_picker(uint32_t spool);
+void weight_row(lv_obj_t *c);
+lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *font, uint32_t color);
 void on_empty(lv_event_t *);
 void on_more(lv_event_t *);
 void on_store_button(lv_event_t *) { open_loc_picker(g_card_spool); }
@@ -1519,8 +1602,7 @@ void show_tag_card(const state::Nfc &n)
     lv_obj_set_hidden(g_write_label, true);
     g_write_seq = n.write_seq;
     stage_line(c);
-    g_weight_label = label(c, "", &sw_font_20);
-    lv_obj_set_hidden(g_weight_label, true);
+    weight_row(c);
     g_card_capture_seq = state::read([](const state::Common &s) { return s.scale.capture_seq; });
     Action acts[5];
     int k = 0;
@@ -2364,8 +2446,7 @@ void show_stored_card(const core::Spool &sp)
         snprintf(num, sizeof(num), "%u", static_cast<unsigned>(sp.place));
         label(pl, num, &sw_digits_48);
     }
-    g_weight_label = label(c, "", &sw_font_20);
-    lv_obj_set_hidden(g_weight_label, true);
+    weight_row(c);
     g_card_capture_seq = state::read([](const state::Common &s) { return s.scale.capture_seq; });
     if (armed) label(c, tr(i18n::kStoreNextHint), &sw_font_14, kDim);
     lv_obj_t *row = button_row(c);
@@ -2769,13 +2850,37 @@ void open_weigh_card(lv_event_t *)
 void set_weight_text(const char *text, uint32_t color)
 {
     if (g_weight_label == nullptr) return;
+    lv_obj_t *row = lv_obj_get_parent(g_weight_label);
     if (text == nullptr) {
-        lv_obj_set_hidden(g_weight_label, true);
+        lv_obj_set_hidden(row, true);
         return;
     }
     if (strcmp(lv_label_get_text(g_weight_label), text) != 0) lv_label_set_text(g_weight_label, text);
     lv_obj_set_style_text_color(g_weight_label, lv_color_hex(color), 0);
-    lv_obj_set_hidden(g_weight_label, false);
+    lv_obj_set_hidden(row, false);
+}
+
+void on_weigh_change(lv_event_t *);
+
+// Line on a spool's card, hidden until there is something to say; "Change" once a weight is saved.
+void weight_row(lv_obj_t *c)
+{
+    lv_obj_t *row = plain(c);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 8, 0);
+    lv_obj_set_event_bubble(row, true);
+    g_weight_label = label(row, "", &sw_font_20);
+    lv_label_set_long_mode(g_weight_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_flex_grow(g_weight_label, 1);
+    g_change_btn = button(row, tr(i18n::kWeighChange), on_weigh_change, kLine);
+    lv_obj_set_style_text_font(lv_obj_get_child(g_change_btn, 0), &sw_font_14, 0);
+    lv_obj_set_style_pad_ver(g_change_btn, 6, 0);
+    lv_obj_set_style_pad_hor(g_change_btn, 12, 0);
+    lv_obj_set_ext_click_area(g_change_btn, 6);
+    lv_obj_set_hidden(g_change_btn, true);
+    lv_obj_set_hidden(row, true);
 }
 
 // Line of the tag card: what the scale is doing for this spool right now.
@@ -2792,7 +2897,9 @@ void refresh_weight(const state::Scale &sc)
 {
     if (g_weight_label == nullptr || g_card_spool == 0) return;
     char buf[64];
-    if (sc.capture_seq != g_card_capture_seq && sc.last_spool == g_card_spool) {
+    const bool saved = sc.capture_seq != g_card_capture_seq && sc.last_spool == g_card_spool;
+    lv_obj_set_hidden(g_change_btn, !saved || !sc.can_undo);
+    if (saved && !sc.undone) {
         weighed_text(sc, buf, sizeof(buf));
         set_weight_text(buf, kOk);
     } else if (!sc.connected || !sc.calibrated || sc.target != g_card_spool) {
@@ -2805,25 +2912,178 @@ void refresh_weight(const state::Scale &sc)
     }
 }
 
-// Capture without an open tag card of this spool: short card with the new value.
-void show_weighed_card(const state::Scale &sc)
+// Small caption above a value; several of them next to each other share the width.
+void metric(lv_obj_t *row, const char *caption, const char *value, uint32_t color = kFg)
+{
+    lv_obj_t *m = plain(row);
+    lv_obj_set_height(m, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(m, 1);
+    lv_obj_set_flex_flow(m, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_event_bubble(m, true);
+    label(m, caption, &sw_font_14, kDim);
+    label(m, value, &sw_font_20, color);
+}
+
+void metric_g(lv_obj_t *row, i18n::Key caption, int32_t grams, uint32_t color = kFg, bool sign = false)
+{
+    char buf[24];
+    snprintf(buf, sizeof(buf), sign ? "%+ld g" : "%ld g", static_cast<long>(grams));
+    metric(row, tr(caption), buf, color);
+}
+
+lv_obj_t *metric_row(lv_obj_t *c)
+{
+    lv_obj_t *row = plain(c);
+    lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 12, 0);
+    lv_obj_set_style_pad_top(row, 4, 0);
+    lv_obj_set_event_bubble(row, true);
+    return row;
+}
+
+// The tag card made room for a question or the result: back to it afterwards while the tag is still there.
+bool g_back_to_tag = false;
+
+void leave_weighing()
+{
+    const uint32_t spool = g_card_spool;
+    const bool back = g_back_to_tag;
+    g_back_to_tag = false;
+    close_card();
+    static state::Nfc n;   // not on the stack of the LVGL task
+    n = state::read([](const state::Common &s) { return s.nfc; });
+    if (!back || !n.present) return;
+    bool same = false;
+    inv::read([&](const core::Inventory &inv) {
+        const core::Spool *p = inv.find_by_tag(n.uid);
+        same = p != nullptr && p->id == spool;
+    });
+    if (!same) return;
+    show_tag_card(n);
+    g_tag_close_ms = 0;
+}
+
+void on_weighed_done(lv_event_t *) { leave_weighing(); }
+
+void show_weighed_card(const state::Scale &sc, bool failed = false);
+
+void on_weigh_undo(lv_event_t *)
+{
+    const bool ok = scale::undo();
+    show_weighed_card(state::read([](const state::Common &s) { return s.scale; }), !ok);
+}
+
+void on_weigh_bag(lv_event_t *)
+{
+    // Success shows up as a new weight (handle_scale).
+    if (!scale::in_bag()) show_weighed_card(state::read([](const state::Common &s) { return s.scale; }), true);
+}
+
+// Last weight saved: what it was before, undo, bag. Opens by itself if no card of this spool is open.
+void show_weighed_card(const state::Scale &sc, bool failed)
 {
     static core::Spool sp;   // not on the stack of the LVGL task
     if (!find_spool(sc.last_spool, sp)) return;
-    lv_obj_t *c = open_card(CardKind::Weighed, kOk);
+    if (g_card_kind != CardKind::WeighAsk && g_card_kind != CardKind::Weighed) g_back_to_tag = g_card_kind == CardKind::Tag;
+    lv_obj_t *card = open_card(CardKind::Weighed, failed ? kWarn : kOk);
+    lv_obj_t *c = card_body(card);
     g_card_spool = sp.id;
     spool_lines(c, sp);
-    char buf[64];
-    weighed_text(sc, buf, sizeof(buf));
-    label(c, buf, &sw_font_20, kOk);
-    lv_obj_t *row = button_row(c);
-    button(row, tr(i18n::kClose), on_close_button, kLine);
+    if (failed || sc.undone) {
+        wrapped(c, tr(failed ? i18n::kWeighUndoLate : i18n::kWeighUndone), &sw_font_20, failed ? kWarn : kOk);
+    } else {
+        lv_obj_t *row = metric_row(c);
+        metric_g(row, i18n::kWeighGross, sc.last_g, kOk);
+        if (sc.last_empty > 0) {
+            metric_g(row, i18n::kWeighEmpty, sc.last_empty);
+        } else if (sc.last_before >= 0 && sc.last_rest >= 0) {
+            metric_g(row, i18n::kWeighBefore, sc.last_before);
+            metric_g(row, i18n::kWeighDiff, sc.last_rest - sc.last_before, kFg, true);
+        }
+    }
+    Action acts[3];
+    int k = 0;
+    const bool can = sc.can_undo && !failed;
+    const bool bag = can && !sc.last_bag && sc.bag_g > 0 && sc.last_g > sc.bag_g;
+    if (bag) acts[k++] = {tr(i18n::kDone), on_weighed_done, kAccent};   // three buttons: the first one is the wide one
+    if (can) acts[k++] = {tr(i18n::kWeighUndo), on_weigh_undo};
+    if (bag) acts[k++] = {tr(i18n::kWeighBag), on_weigh_bag};
+    if (!bag) acts[k++] = {tr(i18n::kDone), on_weighed_done, kAccent};
+    card_buttons(card, acts, k);
     g_weighed_close_ms = lv_tick_get() + 10000;
 }
 
-// --- Weighing only: large display with tare (tap the footer)
+void on_weigh_change(lv_event_t *) { show_weighed_card(state::read([](const state::Common &s) { return s.scale; })); }
+
+// --- A weight that does not fit the spool: ask before anything is saved
+
+uint32_t g_seen_ask_seq = 0;
+void open_which_card();
+
+void on_ask_save(lv_event_t *) { scale::answer(scale::Answer::Save); }   // the result shows up as a new weight
+void on_ask_bag(lv_event_t *) { scale::answer(scale::Answer::Bag); }
+
+void on_ask_drop(lv_event_t *)
+{
+    scale::answer(scale::Answer::Drop);
+    leave_weighing();
+}
+
+void on_ask_other(lv_event_t *)
+{
+    scale::answer(scale::Answer::Other);
+    open_which_card();
+}
+
+void show_ask_card(const state::Scale &sc)
+{
+    static core::Spool sp;   // not on the stack of the LVGL task
+    if (!find_spool(sc.ask_spool, sp)) return;
+    if (g_card_kind != CardKind::WeighAsk) g_back_to_tag = g_card_kind == CardKind::Tag;
+    const bool light = sc.ask == static_cast<uint8_t>(core::weigh::Doubt::Light);
+    lv_obj_t *card = open_card(CardKind::WeighAsk, kWarn);
+    lv_obj_t *c = card_body(card);
+    g_card_spool = sp.id;
+    char buf[64];
+    if (light) {
+        strlcpy(buf, tr(i18n::kAskLight), sizeof(buf));
+    } else {
+        snprintf(buf, sizeof(buf), tr(i18n::kAskHeavy), static_cast<long>(sc.ask_g - sc.ask_expected));
+    }
+    wrapped(c, buf, &sw_font_20, kWarn);
+    spool_head_compact(c, sp);
+    lv_obj_t *row = metric_row(c);
+    metric_g(row, i18n::kAskOnScale, sc.ask_g);
+    if (sc.ask_expected >= 0) metric_g(row, i18n::kAskExpected, sc.ask_expected);
+    wrapped(c, tr(light ? i18n::kAskLightHint : i18n::kAskHeavyHint), &sw_font_14, kFg);
+    const bool bag = !light && sc.bag_g > 0 && sc.ask_g > sc.bag_g;
+    if (!light && sc.bag_g <= 0) wrapped(c, tr(i18n::kAskBagHint), &sw_font_14, kDim);
+    Action acts[3];
+    int k = 0;
+    if (light) {
+        acts[k++] = {tr(i18n::kAskDrop), on_ask_drop, kAccent};
+    } else {
+        if (bag) acts[k++] = {tr(i18n::kWeighBag), on_ask_bag, kAccent};
+        acts[k++] = {tr(i18n::kAskOther), on_ask_other};
+    }
+    acts[k++] = {tr(i18n::kAskSave), on_ask_save};
+    card_buttons(card, acts, k);
+}
+
+// --- Weighing only: large display with tare (tap the footer), also without an empty spool picked by the user
+
+core::weigh::Empty g_net;      // subtracted from the large display; g = 0: nothing
+int32_t g_cal_ref_g = 0;       // reference weight that has just been calibrated with
 
 void on_tare(lv_event_t *) { scale::tare(); }
+
+// "Bambu Lab (1000 g)", or the name of a spool type.
+void empty_name(const core::weigh::Empty &e, char *buf, size_t cap)
+{
+    if (e.label_g > 0) snprintf(buf, cap, "%s (%ld g)", e.name, static_cast<long>(e.label_g));
+    else strlcpy(buf, e.name, cap);
+}
 
 void refresh_big_weight(const state::Scale &sc)
 {
@@ -2842,6 +3102,17 @@ void refresh_big_weight(const state::Scale &sc)
     }
     if (strcmp(lv_label_get_text(g_big_weight), buf) != 0) lv_label_set_text(g_big_weight, buf);
     if (strcmp(lv_label_get_text(g_big_state), state_text) != 0) lv_label_set_text(g_big_state, state_text);
+    if (g_card_kind == CardKind::CalCheck) {   // green while it shows the reference weight
+        const bool fits = sc.stable && std::fabs(sc.grams - g_cal_ref_g) <= std::max(2.0f, g_cal_ref_g * 0.005f);
+        lv_obj_set_style_text_color(g_big_weight, lv_color_hex(fits ? kOk : kFg), 0);
+    }
+    if (g_net_label == nullptr) return;
+    if (sc.connected && sc.calibrated && sc.grams >= g_net.g) {
+        snprintf(buf, sizeof(buf), tr(i18n::kNetFilament), std::lround(sc.grams) - static_cast<long>(g_net.g));
+    } else {
+        strlcpy(buf, "-", sizeof(buf));
+    }
+    if (strcmp(lv_label_get_text(g_net_label), buf) != 0) lv_label_set_text(g_net_label, buf);
 }
 
 // --- Calibration on the display: zero point, then the reference weight through a keypad.
@@ -2863,13 +3134,16 @@ void on_cal_zero(lv_event_t *)
     }
 }
 
+void open_cal_check();
+
 void on_cal_ref(lv_event_t *)
 {
     if (g_cal_ta == nullptr) return;
     const float grams = strtof(lv_textarea_get_text(g_cal_ta), nullptr);
     const char *err = scale::cal_ref(grams);
     if (err == nullptr) {
-        open_weight_card(nullptr);   // shows the calibrated weight right away
+        g_cal_ref_g = static_cast<int32_t>(grams);
+        open_cal_check();
         return;
     }
     i18n::Key k = i18n::kCalImplausible;
@@ -2884,6 +3158,16 @@ void on_cal_ref(lv_event_t *)
 }
 
 void on_cal_back(lv_event_t *) { open_weight_card(nullptr); }
+
+void big_weight(lv_obj_t *c)
+{
+    g_big_weight = label(c, "", &sw_digits_48);
+    lv_obj_set_width(g_big_weight, lv_pct(100));
+    lv_obj_set_style_text_align(g_big_weight, LV_TEXT_ALIGN_CENTER, 0);
+    g_big_state = label(c, "", &sw_font_14, kDim);
+    lv_obj_set_width(g_big_state, lv_pct(100));
+    lv_obj_set_style_text_align(g_big_state, LV_TEXT_ALIGN_CENTER, 0);
+}
 
 lv_obj_t *wrapped(lv_obj_t *parent, const char *text, const lv_font_t *font, uint32_t color)
 {
@@ -2963,10 +3247,26 @@ void open_calibrate_card(lv_event_t *)
     button(right, tr(i18n::kBack), on_cal_back, kLine);
 }
 
+// Third step: does the calibrated scale show what it should?
+void open_cal_check()
+{
+    lv_obj_t *card = open_card(CardKind::CalCheck, kAccent);
+    lv_obj_t *c = card_body(card);
+    label(c, tr(i18n::kCalCheck), &sw_font_20);
+    big_weight(c);
+    char buf[160];
+    snprintf(buf, sizeof(buf), tr(i18n::kCalCheckHint), static_cast<long>(g_cal_ref_g));
+    wrapped(c, buf, &sw_font_14, kFg);
+    const Action acts[] = {{tr(i18n::kCalAgain), open_calibrate_card}, {tr(i18n::kCalFits), on_close_button, kAccent}};
+    card_buttons(card, acts, 2);
+    refresh_big_weight(state::read([](const state::Common &s) { return s.scale; }));
+}
+
 // --- Spool by its number: for spools without a tag
 
 lv_obj_t *g_num_ta = nullptr;
 lv_obj_t *g_num_msg = nullptr;
+bool g_num_weigh = false;   // asked for the spool on the scale
 
 void on_number_ok(lv_event_t *)
 {
@@ -2979,11 +3279,20 @@ void on_number_ok(lv_event_t *)
         lv_textarea_set_text(g_num_ta, "");
         return;
     }
+    if (g_num_weigh) {
+        if (sp.stock()) {   // cannot be weighed as long as it is a stock
+            lv_label_set_text(g_num_msg, tr(i18n::kStockHint));
+            return;
+        }
+        close_card();
+        scale::weigh_now(id);   // the result shows up as a new weight or question
+        return;
+    }
     light_if_stored(id);
     show_spool_card(id, "");
 }
 
-void open_number_card(lv_event_t *)
+void number_card(i18n::Key title, i18n::Key hint)
 {
     lv_obj_t *c = open_card(CardKind::Number, kAccent);
     lv_obj_set_flex_flow(c, LV_FLEX_FLOW_ROW);
@@ -2992,8 +3301,8 @@ void open_number_card(lv_event_t *)
     lv_obj_set_size(left, 200, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(left, 10, 0);
-    label(left, tr(i18n::kNumberTitle), &sw_font_20);
-    wrapped(left, tr(i18n::kNumberHint), &sw_font_14, kDim);
+    label(left, tr(title), &sw_font_20);
+    wrapped(left, tr(hint), &sw_font_14, kDim);
     g_num_ta = number_field(left, 6);
     g_num_msg = wrapped(left, "", &sw_font_14, kBad);
     lv_obj_t *right = plain(c);
@@ -3002,6 +3311,18 @@ void open_number_card(lv_event_t *)
     lv_obj_set_style_pad_row(right, 8, 0);
     number_pad(right, g_num_ta, on_number_ok);
     button(right, tr(i18n::kClose), on_close_button, kLine);
+}
+
+void open_number_card(lv_event_t *)
+{
+    g_num_weigh = false;
+    number_card(i18n::kNumberTitle, i18n::kNumberHint);
+}
+
+void open_which_card()
+{
+    g_num_weigh = true;
+    number_card(i18n::kWhichTitle, i18n::kWhichHint);
 }
 
 // --- Card of a spool without a tag on the reader, and "More" from the tag card.
@@ -3122,26 +3443,95 @@ void show_spool_card(uint32_t id, const char *uid)
     card_buttons(card, acts, k);
 }
 
+// Empty spools to choose from; the names in the buttons live as long as the card.
+constexpr size_t kEmptyMax = 7;   // with "Back" four rows
+std::vector<core::weigh::Empty> g_empties;
+void show_weight_card();
+
+void on_empty_pick(lv_event_t *e)
+{
+    const auto i = reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
+    if (i < g_empties.size()) g_net = g_empties[i];
+    show_weight_card();
+}
+
+void open_empty_pick(lv_event_t *)
+{
+    g_empties = spooltypes::list(kEmptyMax);
+    lv_obj_t *card = open_card(CardKind::EmptyPick, kAccent);
+    lv_obj_t *c = card_body(card);
+    label(c, tr(i18n::kNetTitle), &sw_font_20);
+    if (g_empties.empty()) wrapped(c, tr(i18n::kNetNone), &sw_font_14, kDim);
+    static char text[kEmptyMax][80];
+    Action acts[kEmptyMax + 1];
+    int k = 0;
+    for (size_t i = 0; i < g_empties.size(); i++) {
+        char name[64];
+        empty_name(g_empties[i], name, sizeof(name));
+        snprintf(text[i], sizeof(text[i]), "%s: %ld g", name, static_cast<long>(g_empties[i].g));
+        acts[k++] = {text[i], on_empty_pick, kLine, reinterpret_cast<void *>(i)};
+    }
+    acts[k++] = {tr(i18n::kBack), [](lv_event_t *) { show_weight_card(); }, k % 2 == 0 && k > 0 ? kLine : kAccent};
+    card_buttons(card, acts, k);
+}
+
+void show_weight_card()
+{
+    lv_obj_t *card = open_card(CardKind::Weight, kAccent);
+    lv_obj_t *c = card_body(card);
+    label(c, tr(i18n::kScale), &sw_font_20, kDim);
+    big_weight(c);
+    if (g_net.g > 0) {
+        g_net_label = label(c, "", &sw_font_28, kOk);
+        lv_obj_set_width(g_net_label, lv_pct(100));
+        lv_obj_set_style_text_align(g_net_label, LV_TEXT_ALIGN_CENTER, 0);
+        char name[64], buf[128];
+        empty_name(g_net, name, sizeof(name));
+        snprintf(buf, sizeof(buf), tr(i18n::kNetWithout), name, static_cast<long>(g_net.g));
+        lv_obj_set_style_text_align(wrapped(c, buf, &sw_font_14, kDim), LV_TEXT_ALIGN_CENTER, 0);
+    }
+    const Action acts[] = {{tr(i18n::kTare), on_tare, kAccent},
+                           {tr(i18n::kNetPick), open_empty_pick},
+                           {tr(i18n::kCalibrateShort), open_calibrate_card},
+                           {tr(i18n::kClose), on_close_button}};
+    card_buttons(card, acts, 4);
+    refresh_big_weight(state::read([](const state::Common &s) { return s.scale; }));
+}
+
 void open_weight_card(lv_event_t *)
 {
-    lv_obj_t *c = open_card(CardKind::Weight, kAccent);
-    label(c, tr(i18n::kScale), &sw_font_20, kDim);
-    g_big_weight = label(c, "", &sw_digits_48);
-    lv_obj_set_width(g_big_weight, lv_pct(100));
-    lv_obj_set_style_text_align(g_big_weight, LV_TEXT_ALIGN_CENTER, 0);
-    g_big_state = label(c, "", &sw_font_14, kDim);
-    lv_obj_set_width(g_big_state, lv_pct(100));
-    lv_obj_set_style_text_align(g_big_state, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_t *row = button_row(c);
-    button(row, tr(i18n::kTare), on_tare);
-    button(row, tr(i18n::kCalibrateShort), open_calibrate_card, kLine);
-    button(row, tr(i18n::kClose), on_close_button, kLine);
-    refresh_big_weight(state::read([](const state::Common &s) { return s.scale; }));
+    g_net = {};
+    show_weight_card();
+}
+
+// --- What is wrong with the reader or the scale, and what helps
+
+void on_scale_line(lv_event_t *)
+{
+    using core::health::Finding;
+    const Finding f = state::read([](const state::Common &s) { return finding(s.nfc, s.scale); });
+    if (f == Finding::None) {
+        open_weight_card(nullptr);
+        return;
+    }
+    const DiagTexts t = diag_texts(f);
+    lv_obj_t *card = open_card(CardKind::Diag, kWarn);
+    lv_obj_t *c = card_body(card);
+    wrapped(c, tr(t.title), &sw_font_20, kWarn);
+    wrapped(c, tr(t.fix), &sw_font_14, kFg);
+    // The button that helps right away, otherwise the scale itself.
+    Action help = {tr(i18n::kShowScale), open_weight_card, kAccent};
+    if (f == Finding::ScaleUncalibrated) help = {tr(i18n::kCalibrateShort), open_calibrate_card, kAccent};
+    if (f == Finding::ScaleOffZero) {
+        help = {tr(i18n::kTare), [](lv_event_t *) { scale::tare(); open_weight_card(nullptr); }, kAccent};
+    }
+    const Action acts[] = {help, {tr(i18n::kClose), on_close_button}};
+    card_buttons(card, acts, 2);
 }
 
 void handle_scale(const state::Scale &sc)
 {
-    if (g_card_kind == CardKind::Weight) refresh_big_weight(sc);
+    if (g_card_kind == CardKind::Weight || g_card_kind == CardKind::CalCheck) refresh_big_weight(sc);
     if (sc.capture_seq != g_seen_capture_seq) {
         g_seen_capture_seq = sc.capture_seq;
         wake_up();
@@ -3154,12 +3544,21 @@ void handle_scale(const state::Scale &sc)
             show_weighed_card(sc);
         }
     }
+    if (sc.ask == 0) {
+        if (g_card_kind == CardKind::WeighAsk) leave_weighing();   // taken off, or answered in the browser
+    } else if (sc.ask_seq != g_seen_ask_seq) {
+        g_seen_ask_seq = sc.ask_seq;
+        wake_up();
+        if (g_card_kind != CardKind::Calibrate && g_card_kind != CardKind::CalCheck) show_ask_card(sc);
+    } else if (g_card_kind == CardKind::None && !g_asleep && lv_screen_active() == g_main) {
+        show_ask_card(sc);   // another card was on top of it
+    }
     if (g_card_kind == CardKind::Tag || g_card_kind == CardKind::Stored || g_card_kind == CardKind::Staged) {
         refresh_weight(sc);
     }
     refresh_empty(sc);
     if (g_card_kind == CardKind::Weighed && static_cast<int32_t>(lv_tick_get() - g_weighed_close_ms) >= 0) {
-        close_card();
+        leave_weighing();
     }
 }
 
@@ -3237,8 +3636,7 @@ void show_staged_card(uint32_t spool, uint16_t slot)
     }
     spool_lines(c, sp);
     stage_line(c);
-    g_weight_label = label(c, "", &sw_font_20);
-    lv_obj_set_hidden(g_weight_label, true);
+    weight_row(c);
     g_card_capture_seq = state::read([](const state::Common &s) { return s.scale.capture_seq; });
     refresh_weight(state::read([](const state::Common &s) { return s.scale; }));
     const Action acts[] = {{tr(i18n::kStore), on_store_button, kAccent},
@@ -3354,6 +3752,9 @@ uint32_t content_sig(const state::Snapshot &s)
 {
     uint32_t h = 2166136261u;
     sig_val(h, s.index);
+    char found[24] = {};
+    updater::available(found, sizeof(found));
+    sig_str(h, found);
     if (state::several()) {   // dots of the other printers in the header
         for (int i = 0; i < state::kMaxPrinters; i++) {
             const uint32_t color = state::configured(i) ? state::read_printer(i, printer_color) : 0;
@@ -3426,6 +3827,7 @@ uint32_t content_sig(const state::Snapshot &s)
     for (int i = 0; i < u.count; i++) {
         sig_val(h, u.lines[i].slot);
         sig_val(h, u.lines[i].grams);
+        sig_val(h, u.lines[i].from_layer);
     }
     return h;
 }
@@ -3448,7 +3850,6 @@ bool touch_busy()
 // on the scale turns on the light without a tap; the next tap then already
 // applies to the card shown.
 
-bool g_asleep = false;
 lv_display_t *g_display = nullptr;
 lv_obj_t *g_wake_shield = nullptr;
 core::scale::LoadWake g_load_wake;
@@ -3490,9 +3891,9 @@ void go_to_sleep()
 {
     g_asleep = true;
     board_backlight_set(0);
-    // Show the main view on wake-up. A calibration in progress is kept.
+    // Show the main view on wake-up. A calibration in progress and an open question are kept.
     disarm_store();
-    if (g_card_kind != CardKind::Calibrate) close_card();
+    if (!only_by_button()) close_card();
     if (lv_screen_active() != g_main) lv_screen_load(g_main);
     if (g_wake_shield == nullptr) {
         g_wake_shield = lv_obj_create(lv_layer_sys());
@@ -4203,6 +4604,7 @@ void on_tick(lv_timer_t *)
 void start(lv_display_t *display)
 {
     g_seen_capture_seq = state::read([](const state::Common &s) { return s.scale.capture_seq; });
+    g_seen_ask_seq = state::read([](const state::Common &s) { return s.scale.ask_seq; });
     g_seen_bambu_seq = bambu::announce_seq();
     for (int i = 0; i < state::kMaxPrinters; i++) {
         state::read_printer(i, [i](const state::Printer &p) { printer_calls(p, g_seen_printer[i]); });
@@ -4251,14 +4653,18 @@ bool rotated() { return g_rotated.load(); }
 bool set_rotated(bool on)
 {
     if (on == g_rotated.load()) return true;
-    if (settings::set_str(settings::kRotated, on ? "1" : "") != ESP_OK) return false;
-    g_rotated = on;
+    // First the display, then the setting: if the display is busy, nothing has changed and the caller
+    // reports it. Saved without turning, the picture would stand on its head after the next start.
     if (!lvgl_port_lock(1000)) return false;
-    // Image: the display layer reconfigures the panel. Touch: LVGL rotates the points as well.
-    lv_display_set_rotation(g_display, on ? LV_DISPLAY_ROTATION_180 : LV_DISPLAY_ROTATION_0);
-    lv_obj_invalidate(lv_screen_active());
+    const bool saved = settings::set_str(settings::kRotated, on ? "1" : "") == ESP_OK;
+    if (saved) {
+        g_rotated = on;
+        // Image: the display layer reconfigures the panel. Touch: LVGL rotates the points as well.
+        lv_display_set_rotation(g_display, on ? LV_DISPLAY_ROTATION_180 : LV_DISPLAY_ROTATION_0);
+        lv_obj_invalidate(lv_screen_active());
+    }
     lvgl_port_unlock();
-    return true;
+    return saved;
 }
 
 bool set_screen_off(uint32_t seconds)

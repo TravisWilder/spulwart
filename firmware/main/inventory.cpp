@@ -243,10 +243,10 @@ core::Result add(core::Spool &s, int64_t created)
     return r;
 }
 
-core::Result update(core::Spool &s)
+core::Result update(core::Spool &s, bool weighing_undone)
 {
     std::lock_guard<std::mutex> lock(g_mu);
-    const core::Result r = g_inv->update(s, now_s());
+    const core::Result r = g_inv->update(s, now_s(), weighing_undone);
     if (r == core::Result::Ok) {
         enqueue(core::put_line(s));
         adopt_locked();
@@ -260,6 +260,39 @@ core::Result remove(uint32_t id)
     const core::Result r = g_inv->remove(id);
     if (r == core::Result::Ok) enqueue(core::del_line(id));
     return r;
+}
+
+int mark_dried(const uint32_t *spools, int count)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    const int64_t now = now_s();
+    int n = 0;
+    for (int i = 0; i < count && now > 0; i++) {
+        const core::Spool *cur = g_inv->find(spools[i]);
+        if (cur == nullptr) continue;
+        core::Spool s = *cur;
+        core::care::dried(s, now);
+        if (g_inv->set_care(s) != core::Result::Ok) continue;
+        enqueue(core::put_line(s));
+        n++;
+    }
+    return n;
+}
+
+bool settle_air(const std::function<core::care::Air(const core::Inventory &, const core::Spool &)> &air, int max)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    const int64_t now = now_s();
+    if (now == 0) return false;
+    for (const core::Spool &cur : g_inv->all()) {
+        if (cur.dried <= 0 || cur.archived) continue;
+        core::Spool s = cur;
+        if (!core::care::settle(s, air(*g_inv, cur), now)) continue;
+        g_inv->set_care(s);
+        enqueue(core::put_line(s));
+        if (--max <= 0) return true;
+    }
+    return false;
 }
 
 void unlink_tag(const char *uid)

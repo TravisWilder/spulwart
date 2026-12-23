@@ -1,7 +1,7 @@
 <script>
   // Automatic drying of one printer: switch, target humidity per AMS, and the schedule.
   import { onMount } from 'svelte';
-  import { api, poll } from '../lib/api.svelte.js';
+  import { api, poll, session } from '../lib/api.svelte.js';
   import { GOALS, MARGINS, fromClock, planProblem, toClock } from '../lib/autodry.js';
   import { t, ui } from '../lib/i18n.svelte.js';
 
@@ -10,6 +10,8 @@
   let p = $state(null);
   let plan = $state(null);     // the form
   let msg = $state({ at: '', text: '', ok: true });
+  // What decides when the printer heats or gets power is control: locked like the buttons on the status page.
+  const locked = $derived(session.known && session.control === false);
 
   async function load() {
     const r = await api('/api/drying', undefined, { timeout: 4000 });
@@ -47,11 +49,12 @@
       <p class="hint">{t('auto_desc')}</p>
     </div>
     <div class="fields">
-      <div class="wide actions-row"><label class="check"><input type="checkbox" checked={p.on} onchange={(e) => save('on', { on: e.target.checked })}> {t('auto_on')}</label>{@render message('on')}</div>
+      {#if locked}<p class="hint wide">{t('ctl_locked')} <a href="#settings/general">{t('ctl_unlock')}</a></p>{/if}
+      <div class="wide actions-row"><label class="check"><input type="checkbox" disabled={locked} checked={p.on} onchange={(e) => save('on', { on: e.target.checked })}> {t('auto_on')}</label>{@render message('on')}</div>
       {#each p.units as u (u.id)}
         <div>
           <label for="goal_{u.id}">{t('auto_goal', { u: u.name })}</label>
-          <select id="goal_{u.id}" value={u.chosen} onchange={(e) => save('on', { unit: u.id, goal: +e.target.value })}>
+          <select id="goal_{u.id}" disabled={locked} value={u.chosen} onchange={(e) => save('on', { unit: u.id, goal: +e.target.value })}>
             {#each GOALS as g (g)}<option value={g}>{goalText(u, g)}</option>{/each}
           </select>
         </div>
@@ -96,7 +99,7 @@
           {/if}
           <p class="hint wide">{t(p.plug ? 'plan_power' : 'plan_no_plug')}</p>
         {/if}
-        <div class="wide actions-row"><button type="submit">{t('plan_save')}</button>{@render message('plan')}</div>
+        <div class="wide actions-row"><button type="submit" disabled={locked}>{t('plan_save')}</button>{@render message('plan')}</div>
       </div>
     </form>
   {/if}

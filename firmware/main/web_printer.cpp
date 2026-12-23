@@ -357,6 +357,11 @@ esp_err_t get_usage(httpd_req_t *req)
             o["slot_name"] = name;
             o["filament"] = l.filament;
             if (l.spool != 0) o["spool"] = l.spool;
+            if (l.flags & usage::kRefill) {   // took over during the print
+                o["from_layer"] = l.from_layer;
+                o["from_percent"] = l.from_percent;
+                if (l.flags & usage::kRunout) o["runout"] = true;
+            }
             if (l.grams >= 0) {
                 o["grams"] = l.grams;
                 o["live_g"] = c.live[i];
@@ -368,6 +373,26 @@ esp_err_t get_usage(httpd_req_t *req)
         if (c.layer_count > 0) cur["layer_count"] = c.layer_count;
         JsonArray m = cur["mapping"].to<JsonArray>();
         for (int i = 0; i < c.mapping_count; i++) m.add(c.mapping[i]);
+        // Changes of the slot that feeds the extruder (the latest ones), for diagnostics.
+        if (c.switches_total > 0) cur["switches_total"] = c.switches_total;
+        JsonArray sw = cur["switches"].to<JsonArray>();
+        for (int i = 0; i < c.switch_count; i++) {
+            const usage::Switch &w = c.switches[i];
+            JsonObject o = sw.add<JsonObject>();
+            char name[16];
+            if (w.from != 0xFFFF) {
+                ams::short_name(w.from, name, sizeof(name));
+                o["from"] = core::text(name);
+            }
+            if (w.to != 0xFFFF) {
+                ams::short_name(w.to, name, sizeof(name));
+                o["to"] = core::text(name);
+            }
+            o["layer"] = w.layer;
+            o["percent"] = w.percent;
+            if (w.refill) o["refill"] = true;
+            if (w.refill & usage::kRunout) o["runout"] = true;
+        }
     }
     JsonArray hist = doc["history"].to<JsonArray>();
     for (const usage::Record &r : usage::history(printer)) {
@@ -378,14 +403,17 @@ esp_err_t get_usage(httpd_req_t *req)
         o["source"] = usage::source_name(r.source);
         o["percent"] = r.percent;
         JsonArray items = o["items"].to<JsonArray>();
-        for (int i = 0; i < r.count && i < 4; i++) {
+        for (int i = 0; i < r.count && i < usage::kMaxItems; i++) {
             JsonObject it = items.add<JsonObject>();
             it["spool"] = r.items[i].spool;
             if (r.items[i].dg < 0) {
                 it["weigh"] = true;
             } else {
                 it["g"] = r.items[i].dg / 10.0;
+                if (r.items[i].flags & usage::kItemWeigh) it["weigh"] = true;   // estimated
             }
+            if (r.items[i].flags & usage::kItemRefill) it["from_layer"] = r.items[i].from_layer;
+            if (r.items[i].flags & usage::kItemEmptied) it["emptied"] = true;
         }
     }
     return send_json(req, doc);
@@ -401,13 +429,14 @@ esp_err_t post_usage_refetch(httpd_req_t *req)
 
 // Store (write-only) or delete the user's slicer certificate and key.
 // With them Spulwart signs its write commands to the printer.
+constexpr size_t kMaxPem = 3999;   // the settings hold texts of at most 4000 bytes including the end mark
 esp_err_t post_slicer(httpd_req_t *req)
 {
     if (!same_origin_post(req)) return send_error(req, "403 Forbidden", "forbidden");
     if (!authorized(req)) return deny(req);
     std::string body;
     JsonDocument in(json_alloc());
-    if (!read_body(req, body, 8192) || deserializeJson(in, body)) {
+    if (!read_body(req, body, 3 * kMaxPem + 1024) || deserializeJson(in, body)) {
         return send_error(req, "400 Bad Request", "bad_request");
     }
     if (in["clear"].is<bool>() && in["clear"].as<bool>()) {
@@ -422,20 +451,40 @@ esp_err_t post_slicer(httpd_req_t *req)
     const char *crl = in["crl"] | "";
     const bool ck_attempt = *cert != '\0' || *key != '\0';
     const bool crl_attempt = *crl != '\0';
-    const bool ck_ok = strstr(cert, "-----BEGIN") != nullptr && strstr(key, "-----BEGIN") != nullptr &&
-                       strlen(cert) < 6000 && strlen(key) < 6000;
-    const bool crl_ok = strstr(crl, "-----BEGIN") != nullptr && strlen(crl) < 6000;
+    if (strlen(cert) > kMaxPem || strlen(key) > kMaxPem || strlen(crl) > kMaxPem) {
+        body.assign(body.size(), '\0');
+        return send_error(req, "400 Bad Request", "pem_too_long");
+    }
+    const bool ck_ok = strstr(cert, "-----BEGIN") != nullptr && strstr(key, "-----BEGIN") != nullptr;
+    const bool crl_ok = strstr(crl, "-----BEGIN") != nullptr;
     // The CRL may be added later on its own; otherwise cert AND key must be valid.
     if ((ck_attempt && !ck_ok) || (crl_attempt && !crl_ok) || (!ck_attempt && !crl_attempt)) {
         body.assign(body.size(), '\0');
         return send_error(req, "400 Bad Request", "invalid_pem");
     }
-    if (ck_ok) {
-        settings::set_str(settings::kSlicerCert, cert);
-        settings::set_str(settings::kSlicerKey, key);
+    // All or nothing: a new key next to the old certificate would be worse than an error.
+    struct Part {
+        const char *name;
+        const char *value;
+        bool wanted;
+        std::string before;
+    } parts[] = {{settings::kSlicerCert, cert, ck_ok, {}}, {settings::kSlicerKey, key, ck_ok, {}}, {settings::kSlicerCrl, crl, crl_ok, {}}};
+    bool stored = true;
+    for (Part &p : parts) {
+        if (!p.wanted || !stored) continue;
+        p.before = settings::get_str(p.name);
+        stored = settings::set_str(p.name, p.value) == ESP_OK;
     }
-    if (crl_ok) settings::set_str(settings::kSlicerCrl, crl);
+    if (!stored) {
+        for (Part &p : parts) {
+            if (!p.wanted) continue;
+            if (p.before.empty()) settings::erase(p.name);
+            else settings::set_str(p.name, p.before);
+        }
+    }
+    for (Part &p : parts) p.before.assign(p.before.size(), '\0');
     body.assign(body.size(), '\0');   // don't keep the keys longer than necessary
+    if (!stored) return send_error(req, "500 Internal Server Error", "storage");
     printer::reload();
     return send_ok(req);
 }

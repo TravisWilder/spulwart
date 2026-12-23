@@ -17,6 +17,7 @@
   import AccessPanel from './AccessPanel.svelte';
   import Backup from './Backup.svelte';
   import Update from './Update.svelte';
+  import Log from './Log.svelte';
 
   let { firstSetup, sub = 'general', part = '' } = $props();
 
@@ -257,6 +258,8 @@
     <Backup firstSetup={false} />
   {:else if sub === 'update'}
     <Update />
+  {:else if sub === 'log'}
+    <Log />
   {/if}
 {/if}
 

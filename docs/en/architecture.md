@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.37.1; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.39.0; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -29,7 +29,7 @@ Source code, tests and documentation were created with the help of artificial in
 | Compiler | GCC 15.2, optimized for speed (`-O2`) |
 | Touch interface | LVGL 9 |
 | Web interface | Svelte 5, one single file inside the firmware |
-| Image size | about 2.6 MB, 45 percent of the partition is still free |
+| Image size | about 2.6 MB, 43 percent of the partition is still free |
 
 ## The firmware image
 
@@ -151,7 +151,7 @@ webapp/
   src/lib/             logic, texts, access to the API
   tests/               tests of the logic
 installer/             page for installing over USB from the browser (tools/install_page.py)
-tests/                 core, touch interface, smart plug and settings on the PC
+tests/                 core, touch interface, scale, smart plug and settings on the PC
 tools/                 installing, generators, checks, release
 docker/run.sh          every build step in a container
 docs/                  this documentation
@@ -175,15 +175,17 @@ Often there are files with the same name in both places: `core/plug.hpp` knows t
 | `net`, `https` | Wi-Fi, setup network, name, time, own certificate |
 | `printer` | Connection to up to three printers, commands |
 | `ams`, `staging`, `slotset`, `bambu`, `cali` | Assign spools to slots, detect loading and removing, set slots, Bambu spools, K values |
-| `usage`, `printjob`, `ftps` | Consumption: follow the print, find the print file and read it |
+| `usage`, `printjob`, `ftps` | Consumption: follow the print and refills from another spool, find the print file and read it |
 | `autodry` | Automatic drying: record the humidity, dry the damp AMS units once approved or on a schedule, switching smart plugs for it. Runs in the `printer` task |
+| `care` | Drying per spool: detects when an AMS has heated long enough and counts the time in dry air |
 | `inventory` | Spools and locations in memory and on flash |
-| `nfc`, `scale` | Reader and scale |
+| `nfc`, `scale` | Reader and scale. `core/weigh` decides whether a weight fits the spool, `core/health` detects faults of reader and scale |
+| `spooltypes` | Your own spool types and known empty weights |
 | `plug`, `light`, `ha` | Smart plug, shelf light, Home Assistant |
 | `ui`, `i18n` | Touch interface and its texts |
 | `web`, `web_*`, `apikeys` | Web server, one file per area of the API, access keys |
-| `ota`, `updater` | Write firmware, own update source |
-| `events`, `diag`, `crash` | Event list, memory and CPU measurement, crash report that survives the restart |
+| `ota`, `updater` | Write firmware, update from the releases or an own source |
+| `events`, `weblog`, `diag`, `crash` | Event list, console log kept in PSRAM (64 KB) for the web app, memory and CPU measurement, crash report that survives the restart |
 
 ### Example: loading a spool
 
@@ -203,7 +205,7 @@ The touch interface, reader and scale run on core 1, Wi-Fi and most network serv
 |---|---|---|---|---|
 | LVGL | 1 | 4 | 12 KB | Touch interface |
 | `nfc` | 1 | 4 | 6 KB, PSRAM | Reader |
-| `scale` | 1 | 4 | 6 KB, PSRAM | Scale, 10 values per second |
+| `scale` | 1 | 4 | 8 KB, PSRAM | Scale, 10 values per second |
 | `store` | 1 | 2 | 4 KB | Write the inventory to flash |
 | `usage` | 1 | 1 | 8 KB, PSRAM | Print files, one task per printer |
 | `printer` | 0 | 5 | 6 KB | Connection, one task per printer |
@@ -213,8 +215,9 @@ The touch interface, reader and scale run on core 1, Wi-Fi and most network serv
 | `ha` | 0 | 3 | 6 KB | Home Assistant, plus its own MQTT task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Smart plugs, only if one is set up |
 | `light` | 0 | 3 | 6 KB, PSRAM | Shelf light, only when used |
-| `backup` | 0 | 2 | 4 KB | SD card, only if one is inserted |
-| `ota`, `updater` | 0 | 4 | 8 KB | Only during an update |
+| `care` | 0 | 1 | 6 KB, PSRAM | Drying per spool, one look per minute |
+| `backup` | 0 | 2 | 6 KB | SD card, only if one is inserted |
+| `ota`, `updater` | 0 | 4 | 8 KB | Only during an update or the daily search for one |
 
 ESP-IDF adds its own tasks for Wi-Fi, TCP/IP and timers.
 
@@ -252,20 +255,20 @@ Every change to the inventory first adds one line to the log. After 200 lines Sp
 | Home Assistant | to the broker | MQTT, port 1883 by default | User and password, no encryption |
 | Name `spulwart.local` | on the local network | mDNS | none |
 | Time | to `pool.ntp.org` | SNTP | none |
-| Own update source | to the address you enter | HTTPS | TLS and signature |
+| Update | to the project's releases on GitHub, or to the address you enter | HTTPS | TLS and signature |
 
-Only the time and your own update source lead to the internet. There is no telemetry.
+Only the time and the update lead to the internet: once a day the device asks for the newest version (you can turn that off) and loads it when you say so. It sends nothing about itself. There is no telemetry.
 
 ## Security
 
-- **Password:** stored only as a salted hash (SHA-256, 10,000 rounds). Wrong attempts lead to growing waiting times.
+- **Password:** stored only as a salted hash (SHA-256, 10,000 rounds). Wrong attempts lead to growing waiting times, counted per sender.
 - **Sign-ins and access keys:** the device only stores the hash. The cookie cannot be read by scripts and is not sent along from other pages.
 - **Requests that change something** need an extra header. Another web page cannot trigger them in your browser.
 - **Access keys** may only use the paths listed in `core/access.cpp`. Everything not listed is blocked.
 - **Printer certificate:** remembered on the first connection. If it changes, Spulwart does not connect until you confirm it.
 - **Signed commands:** RSA with SHA-256, with the certificate and key you enter yourself. Spulwart does not include any.
 - **Backup:** AES-256-GCM. On the SD card the key comes from values of the chip, for the export from your password (PBKDF2, 100,000 rounds).
-- **Own update source:** the device only installs what is signed with your key (ECDSA P-256) and newer than the running version.
+- **Update over the network:** the device only installs what is signed (ECDSA P-256) and newer than the running version: releases with the project's key, whose public part is built in, an own source with your key. The log under Settings may name network addresses. Whoever may open the web app may read it, an access key never.
 
 > [!NOTE]
 > The flash is not encrypted, and Secure Boot is off. Anyone who has the device in their hands can read out Wi-Fi password, access code and stored keys. Before you pass the device on, use **Erase setup** on the display: it erases the whole settings area of the flash, including earlier values. Versions before 0.35.4 only marked them as deleted. The inventory and the web app's saved views and profiles stay. To erase those and the firmware too, use USB:
@@ -297,6 +300,7 @@ All build steps run in containers, so nothing but Docker has to be installed.
 |---|---|
 | `core` | Logic on the PC, with checks for memory errors (AddressSanitizer, UBSan) |
 | `display` | The real `ui.cpp` with LVGL on the PC: plays through operations and saves pictures |
+| `scale` | The real `scale.cpp` with a simulated load cell |
 | `plug` | The real `plug.cpp` against simulated Shelly plugs |
 | `settings` | The real `settings.cpp`: after erasing the setup, no password or key is left in the flash |
 | `web` | Build, `svelte-check` and tests of the web app's logic |

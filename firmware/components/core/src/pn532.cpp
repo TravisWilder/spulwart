@@ -178,4 +178,10 @@ size_t user_bytes(TagKind k)
     }
 }
 
+size_t usable_bytes(TagKind k, size_t claimed)
+{
+    const size_t real = user_bytes(k);
+    return real > 0 && claimed > real ? real : claimed;
+}
+
 }  // namespace core::pn532

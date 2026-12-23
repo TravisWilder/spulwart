@@ -4,8 +4,10 @@
 
 #include "ams.hpp"
 #include "scale.hpp"
+#include "updater.hpp"
 #include "usage.hpp"
 #include "backup.hpp"
+#include "care.hpp"
 #include "crash.hpp"
 #include "diag.hpp"
 #include "events.hpp"
@@ -32,6 +34,7 @@
 #include "state.hpp"
 #include "ui.hpp"
 #include "web.hpp"
+#include "weblog.hpp"
 
 namespace {
 
@@ -82,6 +85,7 @@ const char *reset_text()
 
 extern "C" void app_main()
 {
+    weblog::start();   // first, so that the log of the startup is kept
     diag::start();
     heap_mark("app_main");
     ESP_ERROR_CHECK(psa_crypto_init() == PSA_SUCCESS ? ESP_OK : ESP_FAIL);
@@ -122,8 +126,10 @@ extern "C" void app_main()
     heap_mark("net");
     plug::start();   // queries the smart plug right away
     ESP_ERROR_CHECK(web::start());
+    updater::start();   // looks for a new version once a day
     heap_mark("web");
     printer::start();
+    care::start();
     ha::start();
     heap_mark("printer");
 

@@ -35,7 +35,11 @@ public:
     // New spool; assigns the ID. s.id is overwritten.
     Result add(Spool &s, int64_t now);
     // Replaces the spool with the same ID; created is kept.
-    Result update(Spool &s, int64_t now);
+    // A different gross weight is a new weighing: consumption starts at zero again, unless
+    // weighing_undone says that s brings back an earlier weight together with its consumption.
+    Result update(Spool &s, int64_t now, bool weighing_undone = false);
+    // Drying: replaces only the fields of core/care.hpp, without counting as a change by the user.
+    Result set_care(const Spool &s);
     Result remove(uint32_t id);
     // Split one spool off the stock `id`; tag (may be empty) goes to the new spool.
     // The rest stays a stock; when one spool is left, it becomes a normal spool.

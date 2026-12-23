@@ -289,6 +289,7 @@ esp_err_t post_import(httpd_req_t *req)
         s.id = replace ? (doc["id"] | 0u) : 0;
         s.created = doc["created"] | static_cast<int64_t>(0);
         s.updated = doc["updated"] | static_cast<int64_t>(0);
+        core::history_from_json(doc.as<JsonObjectConst>(), s);
         staged.push_back(s);
     };
 

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "core/care.hpp"
 #include "core/access.hpp"
 #include "core/update.hpp"
 #include "core/filament.hpp"
@@ -25,6 +26,8 @@
 #include "core/json_text.hpp"
 #include "core/light.hpp"
 #include "core/location.hpp"
+#include "core/logring.hpp"
+#include "core/refill.hpp"
 #include "core/ndef.hpp"
 #include "core/night.hpp"
 #include "core/bambu_rfid.hpp"
@@ -41,6 +44,8 @@
 #include "core/roam.hpp"
 #include "core/signing.hpp"
 #include "core/spool.hpp"
+#include "core/weigh.hpp"
+#include "core/health.hpp"
 
 using namespace core;
 
@@ -295,6 +300,10 @@ static void test_pn532()
     CHECK(kind_from(0x20, nullptr, 0) == TagKind::Iso14443_4);
     CHECK(kind_from(0x44, nullptr, 0) == TagKind::Unknown);
     CHECK(user_bytes(TagKind::Ntag215) == 504);
+    // What the tag claims counts only up to what the chip has; an unknown chip keeps its claim.
+    CHECK(usable_bytes(TagKind::Ntag213, 144) == 144 && usable_bytes(TagKind::Ntag213, 2040) == 144);
+    CHECK(usable_bytes(TagKind::Ntag215, 96) == 96 && usable_bytes(TagKind::Ntag216, 889) == 888);
+    CHECK(usable_bytes(TagKind::Ultralight, 48) == 48 && usable_bytes(TagKind::Ntag215, 0) == 0);
     CHECK(strcmp(kind_name(TagKind::Ntag216), "NTAG216") == 0);
 }
 
@@ -524,6 +533,17 @@ static void test_zip_and_slice()
     zip::Entry en;
     CHECK(zip::find_entry(z.data() + e.cd_offset, e.cd_size, "Metadata/slice_info.config", en));
     CHECK(en.method == 0 && en.size == xml.size() && en.compressed == xml.size());
+    // A stored entry that claims to unpack to more than it holds must not be copied.
+    {
+        zip::Entry odd = en;
+        CHECK(zip::sizes_fit(odd));
+        odd.size = odd.compressed + 1;
+        CHECK(!zip::sizes_fit(odd));
+        odd.method = 8;
+        CHECK(zip::sizes_fit(odd));
+        odd.method = 12;
+        CHECK(!zip::sizes_fit(odd));
+    }
     const size_t lh = zip::local_header_size(z.data() + en.local_offset, z.size() - en.local_offset);
     CHECK(lh == zip::kLocalHeaderSize + 26 + 3);
     const uint8_t *data = z.data() + en.local_offset + lh;
@@ -612,6 +632,16 @@ static void test_usage()
     b = *inv.find(a.id);
     b.gross_g = 880;
     CHECK(inv.update(b, 3) == Result::Ok && inv.find(a.id)->used_dg == 0 && !inv.find(a.id)->weigh_needed);
+    {   // a weighing taken back brings its consumption with it
+        core::Spool back = *inv.find(a.id);
+        const core::Spool now = back;
+        back.gross_g += 100;
+        back.used_dg = 77;
+        back.weigh_needed = true;
+        CHECK(inv.update(back, 3, true) == Result::Ok && inv.find(a.id)->used_dg == 77 && inv.find(a.id)->weigh_needed);
+        back = now;
+        CHECK(inv.update(back, 3) == Result::Ok && inv.find(a.id)->used_dg == 0);
+    }
     Spool d = duplicate_of(*inv.find(a.id));
     CHECK(d.used_dg == 0 && !d.weigh_needed);
 }
@@ -1467,6 +1497,141 @@ static void test_locations()
     CHECK(strcmp(parse(R"({"material":"PLA","out":1})", js).reason, "invalid") == 0);
     Spool dd = duplicate_of(js);
     CHECK(dd.place == 0 && !dd.out);
+}
+
+static void test_weigh()
+{
+    using namespace core::weigh;
+    constexpr int32_t U = core::kUnknown;
+    core::Spool s;
+    strcpy(s.material, "PLA");
+    strcpy(s.brand, "Muster");
+    s.label_g = 1000;
+
+    // Never weighed, empty weight unknown: nothing to compare with
+    CHECK(check(s, 60, U, 15).doubt == Doubt::None && check(s, 1300, U, 15).expected_g == U);
+    // ... but the user's other spools say what an empty one weighs
+    CHECK(check(s, 80, 200, 15).doubt == Doubt::Light && check(s, 100, 200, 15).doubt == Doubt::None);
+
+    s.empty_g = 200;
+    s.gross_g = 900;
+    s.used_dg = 640;                                       // 64 g printed since: 836 g expected, 3 g allowance
+    CHECK(check(s, 836, U, 15).expected_g == 836 && check(s, 836, U, 15).doubt == Doubt::None);
+    CHECK(check(s, 854, U, 15).doubt == Doubt::None && check(s, 855, U, 15).doubt == Doubt::Heavy);
+    CHECK(check(s, 874, U, 40).doubt == Doubt::None);      // adjustable
+    CHECK(check(s, 5000, U, 0).doubt == Doubt::None);      // switched off
+    CHECK(check(s, 400, U, 15).doubt == Doubt::None);      // more used than booked: saved
+    CHECK(check(s, 99, U, 0).doubt == Doubt::Light && check(s, 100, U, 15).doubt == Doubt::None);
+    CHECK(check(s, 200, U, 15).doubt == Doubt::None);      // the empty spool itself
+    s.used_dg = 9000;                                      // more booked than was on it: never below the empty spool
+    CHECK(check(s, 200, U, 15).expected_g == 200);
+    s.weigh_needed = true;                                 // consumption unknown: no comparison
+    CHECK(check(s, 900, U, 15).doubt == Doubt::None && check(s, 900, U, 15).expected_g == U);
+    CHECK(check(s, 50, U, 15).doubt == Doubt::Light);
+
+    // Undo
+    s.used_dg = 640;
+    const Before b = before(s);
+    CHECK(b.gross_g == 900 && b.used_dg == 640 && b.empty_g == 200 && b.weigh_needed && b.rest_g == 636);
+    s.gross_g = 600;
+    s.used_dg = 0;
+    s.weigh_needed = false;
+    core::Spool w = s;
+    CHECK(undo(w, b, 600) && w.gross_g == 900 && w.used_dg == 640 && w.weigh_needed && w.remaining_g() == 636);
+    w = s;
+    w.add_usage(10.0f);                                    // printed since the weighing: stays booked
+    CHECK(undo(w, b, 600) && w.used_dg == 740);
+    w = s;
+    w.gross_g = 650;                                       // changed in the browser meanwhile
+    CHECK(!undo(w, b, 600) && w.gross_g == 650 && w.used_dg == 0);
+
+    // Empty weights of the user's own spools
+    core::Inventory inv;
+    const auto put = [&](const char *brand, int32_t label, int32_t empty) {
+        core::Spool x;
+        strcpy(x.material, "PLA");
+        strcpy(x.brand, brand);
+        x.label_g = label;
+        x.empty_g = empty;
+        CHECK(inv.add(x, 1) == core::Result::Ok);
+    };
+    CHECK(empties(inv, 6).empty());
+    put("Zeta", 1000, 180);
+    put("Alpha", 1000, 250);
+    put("alpha", 1000, 250);
+    put("Alpha", 250, 90);
+    put("", 1000, 111);
+    put("Beta", 1000, U);
+    const auto e = empties(inv, 6);
+    CHECK(e.size() == 3 && e[0].n == 2 && e[0].g == 250 && strcmp(e[0].name, "Alpha") == 0);
+    CHECK(e[1].g == 90 && e[1].label_g == 250 && e[2].g == 180);
+    CHECK(empties(inv, 1).size() == 1);
+
+    // Spool types from the browser
+    JsonDocument d;
+    CHECK(from_types(d["types"], 5).empty());
+    deserializeJson(d, R"({"types":[{"name":"Refill-Halter","g":213},{"name":"","g":100},{"name":"x"},{"name":"y","g":9000},
+                           {"name":"Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaäb","g":50},{"name":"z","g":60}]})");
+    const auto ty = from_types(d["types"], 2);
+    CHECK(ty.size() == 2 && ty[0].g == 213 && strcmp(ty[0].name, "Refill-Halter") == 0 && ty[0].label_g == U);
+    CHECK(ty[1].g == 50 && strlen(ty[1].name) == 46 && ty[1].name[45] == 'a');   // 47 bytes would cut the umlaut
+}
+
+static void test_health()
+{
+    using namespace core::health;
+    using core::scale::Reading;
+    const auto reading = [](float g, bool stable, bool calibrated = true) {
+        Reading r;
+        r.valid = true;
+        r.calibrated = calibrated;
+        r.grams = g;
+        r.stable = stable;
+        return r;
+    };
+    ScaleWatch w;
+    CHECK(w.finding(1000) == Finding::None);
+    w.feed(Reading{}, 5);
+    CHECK(w.finding(1000) == Finding::None);        // no valid reading yet
+    w.feed(reading(0, true), 10);
+    w.feed(reading(700, false), 100);
+    CHECK(w.finding(100) == Finding::None);
+    w.feed(reading(700, false), 130);
+    CHECK(w.finding(130) == Finding::ScaleRestless);
+    w.feed(reading(700, true), 131);
+    CHECK(w.finding(131) == Finding::None);
+    // Clearly below zero, steadily: started with a spool on it
+    w.feed(reading(-800, true), 140);
+    CHECK(w.finding(140) == Finding::ScaleOffZero); // 9 s since the last reading that was all right
+    w.feed(reading(-3, true), 141);
+    w.feed(reading(-800, false), 142);
+    w.feed(reading(-800, true), 145);
+    CHECK(w.finding(145) == Finding::None);
+    w.feed(reading(-800, true), 147);
+    CHECK(w.finding(147) == Finding::ScaleOffZero);
+    // Without calibration there are no grams to judge; the calibration starts over
+    w.feed(reading(0, false, false), 500);
+    CHECK(w.finding(900) == Finding::None);
+    w.feed(reading(-50, false), 901);
+    CHECK(w.finding(902) == Finding::None);
+
+    // Loose contact: three interruptions within ten minutes
+    ScaleWatch l;
+    l.feed(reading(0, true), 10);
+    l.lost(20);
+    l.lost(300);
+    CHECK(l.finding(301) == Finding::None);
+    l.lost(500);
+    CHECK(l.finding(501) == Finding::ScaleLoose && l.finding(619) == Finding::ScaleLoose && l.finding(620) == Finding::None);
+    l.lost(700);
+    CHECK(l.finding(701) == Finding::ScaleLoose);   // 300, 500, 700
+
+    using F = Finding;
+    CHECK(find(true, false, false, F::ScaleLoose) == F::ReaderMissing);
+    CHECK(find(false, false, false, F::ScaleLoose) == F::ScaleLoose);
+    CHECK(find(false, false, true, F::None) == F::ScaleMissing);
+    CHECK(find(false, true, false, F::None) == F::ScaleUncalibrated);
+    CHECK(find(false, true, true, F::ScaleOffZero) == F::ScaleOffZero && find(false, true, true, F::None) == F::None);
 }
 
 static void test_scale()
@@ -2901,7 +3066,7 @@ void test_access()
                           "/api/https", "/api/update", "/api/update/install", "/api/update/source", "/api/reboot", "/api/login",
                           "/api/session/control", "/api/printer/slicer", "/api/printer/control", "/api/printer/ams-filament",
                           "/api/printer/trust-reset", "/api/nfc/bambu-key", "/api/ha", "/api/sd/list", "/api/sd/file", "/api/store",
-                          "/api/diag", "/api/spools/import"}) {
+                          "/api/diag", "/api/log", "/api/spools/import"}) {
         CHECK(!allowed(p, false, true));
         CHECK(!allowed(p, true, true));
     }
@@ -2922,11 +3087,199 @@ void test_access()
     CHECK(bearer("Bearer " + tok + "0").empty());
     CHECK(bearer("Bearer SWK_00112233445566778899aabbccddeeff").empty());
     CHECK(bearer("Bearer").empty());
+    {
+        // Wrong passwords: the pause belongs to the sender. Nobody else on the network can keep the owner out.
+        LoginGuard g;
+        int64_t ms = 1000000;
+        const uint32_t owner = 7, other = 9;
+        CHECK(!g.blocked(owner, ms) && !g.blocked(other, ms));
+        g.failed(other, ms);
+        CHECK(g.blocked(other, ms + 1999) && !g.blocked(other, ms + 2000) && !g.blocked(owner, ms));
+        g.failed(other, ms += 2000);
+        g.failed(other, ms += 4000);
+        CHECK(g.blocked(other, ms + 7999) && !g.blocked(other, ms + 8000) && !g.blocked(owner, ms));
+        for (int i = 0; i < 6; i++) g.failed(other, ms += 61000);      // one a minute, for ever
+        CHECK(g.blocked(other, ms + 59999) && !g.blocked(other, ms + 60000));
+        CHECK(g.blocked(owner, ms + 3999) && !g.blocked(owner, ms + 4000));   // only the short pause for everyone
+        g.passed(owner);                                               // the owner signs in: the count starts anew
+        g.failed(other, ms += 61000);
+        CHECK(!g.blocked(owner, ms) && g.blocked(other, ms + 59999));
+        g.passed(other);
+        CHECK(!g.blocked(other, ms));
+        g.failed(other, ms);                                           // forgotten after a quiet quarter of an hour
+        g.failed(other, ms += 3000);
+        g.failed(other, ms += LoginGuard::kForgetMs + 1);
+        CHECK(!g.blocked(other, ms + 2000));
+        // A sender that changes its address with every attempt: the short pause for everyone limits it.
+        LoginGuard many;
+        ms = 5000000;
+        for (uint32_t who = 100; who < 130; who++) {
+            many.failed(who, ms);
+            ms += LoginGuard::kAllWaitS * 1000;
+        }
+        CHECK(many.blocked(1000, ms - 1) && !many.blocked(1000, ms));
+        many.failed(1000, ms);
+        CHECK(many.blocked(2000, ms + 3999) && !many.blocked(2000, ms + 4000));
+        LoginGuard none;                                               // no address known: one shared place
+        none.failed(0, 0);
+        CHECK(none.blocked(0, 1999) && none.blocked(1, 1999) && !none.blocked(2, 1999) && !none.blocked(0, 2000));
+    }
     CHECK(valid_name("Hausautomation"));
     CHECK(!valid_name(""));
     CHECK(!valid_name(" x"));
     CHECK(!valid_name("a\nb"));
     CHECK(!valid_name(std::string(25, 'a')));
+}
+
+// Drying per spool: heating in the AMS, dry air, storage format.
+void test_care()
+{
+    namespace cc = core::care;
+    using cc::Air;
+    CHECK(cc::ams_air(0, true) == Air::Unknown && cc::ams_air(-1, false) == Air::Unknown);
+    CHECK(cc::ams_air(25, false) == Air::Dry && cc::ams_air(26, false) == Air::Open && cc::ams_air(29, true) == Air::Dry && cc::ams_air(30, true) == Air::Open);
+
+    core::Spool s;
+    s.id = 5;
+    strcpy(s.material, "PETG");
+    CHECK(!cc::settle(s, Air::Dry, 1000) && s.dry_from == 0);   // never dried: nothing to count
+    cc::dried(s, 100000);
+    CHECK(cc::settle(s, Air::Dry, 100600) && s.dry_from == 100600 && !cc::settle(s, Air::Dry, 200000));
+    CHECK(!cc::settle(s, Air::Unknown, 200000) && s.dry_from == 100600);
+    CHECK(cc::settle(s, Air::Open, 100600 + 90 * 60) && s.kept_min == 90 && s.dry_from == 0 && !cc::settle(s, Air::Open, 300000));
+    CHECK(cc::settle(s, Air::Dry, 300000) && cc::settle(s, Air::Open, 299000) && s.kept_min == 90);   // clock set back
+    CHECK(cc::settle(s, Air::Dry, 400000));
+    s.used_at = 390000;
+
+    // Storage: everything comes back; by hand only the date can be set, which starts counting anew.
+    JsonDocument doc;
+    core::to_json(s, doc.to<JsonObject>());
+    core::Spool r;
+    CHECK(!core::from_json(doc.as<JsonObjectConst>(), r, true) && r.dried == 100000 && r.kept_min == 90 && r.dry_from == 400000 && r.used_at == 390000);
+    core::Spool hand = s;
+    deserializeJson(doc, "{\"dried\":100000,\"kept_min\":1,\"used_at\":5}");
+    CHECK(!core::from_json(doc.as<JsonObjectConst>(), hand, false) && hand.kept_min == 90 && hand.used_at == 390000);
+    deserializeJson(doc, "{\"dried\":500000}");
+    CHECK(!core::from_json(doc.as<JsonObjectConst>(), hand, false) && hand.dried == 500000 && hand.kept_min == 0 && hand.dry_from == 0);
+    deserializeJson(doc, "{\"dried\":-1}");
+    CHECK(strcmp(core::from_json(doc.as<JsonObjectConst>(), hand, false).field, "dried") == 0);
+    deserializeJson(doc, "{\"dried\":\"x\"}");
+    CHECK(bool(core::from_json(doc.as<JsonObjectConst>(), hand, false)));
+    deserializeJson(doc, "{\"dried\":0}");
+    CHECK(!core::from_json(doc.as<JsonObjectConst>(), hand, false) && hand.dried == 0);
+    core::Spool plain;
+    strcpy(plain.material, "PLA");
+    core::to_json(plain, doc.to<JsonObject>());
+    CHECK(doc["dried"].isNull() && doc["used_at"].isNull());
+    const core::Spool copy = core::duplicate_of(s);
+    CHECK(copy.dried == 0 && copy.kept_min == 0 && copy.dry_from == 0 && copy.used_at == 0);
+
+    core::Inventory inv;
+    core::Spool a = plain;
+    a.dried = 5000;
+    CHECK(inv.add(a, 1000) == core::Result::Ok && inv.find(a.id)->dried == 1000);   // not in the future
+    a.dried = 900;
+    CHECK(inv.update(a, 2000) == core::Result::Ok && inv.find(a.id)->updated == 2000);
+    cc::dried(a, 3000);
+    strcpy(a.note, "x");
+    CHECK(inv.set_care(a) == core::Result::Ok && inv.find(a.id)->dried == 3000 && inv.find(a.id)->updated == 2000 && inv.find(a.id)->note[0] == 0);
+    a.id = 99;
+    CHECK(inv.set_care(a) == core::Result::NotFound);
+
+    core::Location l;
+    deserializeJson(doc, "{\"name\":\"Box\",\"dry\":true}");
+    CHECK(!core::from_json(doc.as<JsonObjectConst>(), l) && l.dry);
+    core::to_json(l, doc.to<JsonObject>());
+    CHECK(doc["dry"] == true);
+    deserializeJson(doc, "{\"places\":3}");
+    CHECK(!core::from_json(doc.as<JsonObjectConst>(), l) && l.dry && l.places == 3);
+    deserializeJson(doc, "{\"dry\":false}");
+    CHECK(!core::from_json(doc.as<JsonObjectConst>(), l) && !l.dry);
+
+    // One look per minute. PLA: 45 degrees, 12 h usual, so 6 h are enough.
+    uint32_t out[cc::kMaxSlots];
+    const auto look = [](int left, std::initializer_list<uint32_t> spools, int temp = 45, int set = 6) {
+        cc::Heat::Look v;
+        v.left_min = left, v.set_hours = left > 0 ? set : 0, v.temp = left > 0 ? temp : 0, v.need_temp = 45, v.need_hours = 6;
+        for (const uint32_t id : spools) v.spools[v.count++] = id;
+        return v;
+    };
+    {   // a whole stage, spool 3 is added after an hour
+        cc::Heat h;
+        int64_t t = 1000;
+        int first = -1;
+        CHECK(h.feed(look(0, {1, 2}), t, out) == 0);
+        for (int left = 359; left >= 0; left--) {
+            t += 60;
+            const int n = left > 300 ? h.feed(look(left, {1, 2}), t, out) : h.feed(look(left, {1, 2, 3}), t, out);
+            if (n > 0) {
+                CHECK(first < 0 && n == 2 && out[0] == 1 && out[1] == 2);
+                first = left;
+            }
+        }
+        CHECK(first >= 5 && first <= 12);   // a little before the end, not again right after it
+        CHECK(h.feed(look(0, {1, 2, 3}), t + 60, out) == 0);
+    }
+    {   // twice as long: as soon as it is enough, and once more at the end
+        cc::Heat h;
+        int64_t t = 0;
+        int times = 0, last = -1;
+        for (int left = 719; left >= 0; left--) {
+            t += 60;
+            if (h.feed(look(left, {7}, 45, 12), t, out) == 1) times++, last = left;
+        }
+        CHECK(times == 2 && last == 0);
+    }
+    {   // stopped after two hours, started again: the two do not add up
+        cc::Heat h;
+        int64_t t = 0;
+        int n = 0;
+        for (int left = 359; left > 240; left--) n += h.feed(look(left, {7}), t += 60, out);
+        n += h.feed(look(0, {7}), t += 60, out);
+        for (int left = 359; left > 60; left--) n += h.feed(look(left, {7}), t += 60, out);
+        CHECK(n == 0);
+        for (int left = 60; left > 0; left--) n += h.feed(look(left, {7}), t += 60, out);
+        CHECK(n == 1);
+    }
+    {   // the device was restarted while the AMS was heating: what it had done before counts
+        cc::Heat h;
+        int n = 0;
+        int64_t t = 40;
+        for (int left = 135; left > 0; left--) n += h.feed(look(left, {4}), t += 60, out);
+        CHECK(n == 1);
+        cc::Heat unknown;   // duration not reported: only what was seen
+        n = 0;
+        for (int left = 135; left >= 0; left--) n += unknown.feed(look(left, {4}, 45, 0), t += 60, out);
+        CHECK(n == 0);
+    }
+    {   // far too cold does not count, a little colder does, unknown does
+        for (const auto &[temp, want] : {std::pair{34, 0}, std::pair{35, 1}, std::pair{0, 1}}) {
+            cc::Heat h;
+            int64_t t = 0;
+            int n = 0;
+            for (int left = 359; left >= 0; left--) n += h.feed(look(left, {4}, temp), t += 60, out);
+            CHECK(n == want);
+        }
+    }
+    {   // the printer was away: while it goes on heating its own countdown tells, afterwards nobody knows
+        cc::Heat h;
+        int64_t t = 0;
+        int n = h.feed(look(359, {4}), t += 60, out);
+        CHECK(h.feed(look(100, {4}), t += 259 * 60, out) == 0);
+        for (int left = 99; left > 0; left--) n += h.feed(look(left, {4}), t += 60, out);
+        CHECK(n == 1);
+        cc::Heat cut;
+        t = 0;
+        CHECK(cut.feed(look(359, {4}), t += 60, out) == 0 && cut.feed(look(0, {4}), t += 86400, out) == 0);
+        CHECK(cut.feed(look(355, {4}), t += 60, out) == 0);
+    }
+    {   // empty slots, another spool in between
+        cc::Heat h;
+        int64_t t = 0;
+        int n = 0;
+        for (int left = 359; left >= 0; left--) n += h.feed(look(left, {0, left > 180 ? 8u : 9u, 0}), t += 60, out);
+        CHECK(n == 0);
+    }
 }
 
 void test_update()
@@ -3767,14 +4120,249 @@ void test_night()
     now = night.end - 7000;
     CHECK(steps(6900).start < 0 && x.find(0)->phase == Phase::Queued);
 
+    // No humidity value for a while (an AMS reports 0 % right after switching on, an AMS HT without its
+    // power): that is not "dry". Recommendation, approval and stages stay until there is a value again.
+    x = {};
+    a = {};
+    a.fresh = true;
+    a.count = 2;
+    a.units[0] = {.id = 0, .can_dry = true, .goal = 30, .rh = 46, .temp = 25};
+    a.units[1] = {.id = 1, .can_dry = true, .goal = 30, .rh = 33, .temp = 25};
+    now = night.start + 20 * 86400;
+    steps(2 * 3600);
+    a.units[0].rh = -1;
+    steps(1800);
+    CHECK(x.find(0)->phase == Phase::Due);
+    CHECK(x.approve(now) == 1);
+    steps(1800);
+    CHECK(x.find(0)->phase == Phase::Queued && x.find(0)->approved_until > now);
+    a.ready = true;
+    a.units[0].rh = 46;
+    CHECK(steps(60).start == 0);
+    stage();
+    a.units[0].rh = -1;
+    steps(ad::Auto::kCoolMinS + 600);
+    CHECK(x.find(0)->phase == Phase::Cooling && x.find(0)->pass == 1);      // cooled down, nothing measured yet
+    {
+        ad::Auto silent = x;                                                // it never reports again: given up at last
+        for (int64_t t = now; t < now + ad::Auto::kCoolMaxS; t += 30) silent.step(a, t);
+        CHECK(silent.find(0)->phase == Phase::Idle && silent.find(0)->approved_until == 0);
+    }
+    a.ready = false;
+    a.units[0].rh = 41;
+    steps(60);
+    CHECK(x.find(0)->phase == Phase::Queued && x.find(0)->pass == 1);       // not dry: the next stage follows
+    a.units[0].rh = -1;
+    steps(600);
+    CHECK(x.find(0)->phase == Phase::Queued);
+    a.units[0].rh = 30;
+    steps(60);
+    CHECK(x.find(0)->phase == Phase::Idle);                                 // a real value at the target ends it
+
+    // An AMS HT dried here and cools down: its plug stays on until the humidity was measured, like the printer.
+    now = night.start;
+    v = {};
+    v.window = night;
+    v.automatic = true;
+    v.printer = {.set = true, .known = true};
+    v.count = 2;
+    v.units[0] = {.id = 0, .damp = true};
+    v.units[1] = {.id = 128, .damp = true, .socket = {.set = true, .known = true}};
+    Power ht;
+    CHECK(run(ht, 60) == "P+");
+    report(25);
+    v.units[1].wants = true;
+    CHECK(run(ht, 60) == "H+");
+    v.units[1].wants = false;
+    v.units[1].active = true;
+    CHECK(run(ht, 3600).empty());
+    v.units[1].active = false;
+    v.units[1].cooling = true;
+    v.units[1].temp = 30;
+    v.units[0].damp = v.units[1].damp = false;
+    CHECK(run(ht, 2 * 3600).empty() && ht.owns(128) && v.units[1].socket.on);
+    v.units[1].cooling = false;                                             // measured: nothing left to do
+    CHECK(run(ht, 900) == "H-P-");
+
+    // Told to switch off, but the plug refuses (hot nozzle), then there is work again. Whoever switches the
+    // printer off later did that by hand: it stays off for this window, also after a restart of the device.
+    now = night.start;
+    v.printer = {.set = true, .known = true};
+    v.online = false;
+    v.units[0] = {.id = 0, .damp = true};
+    v.units[1] = {.id = 128};
+    Power refused;
+    CHECK(run(refused, 60) == "P+");
+    report(25);
+    v.units[0].damp = false;
+    bool asked = false;
+    for (const int64_t end = now + 1200; now < end;) {
+        now += 20;
+        asked = refused.step(v, now).printer == 0 || asked;                 // not carried out
+    }
+    CHECK(asked && v.printer.on && refused.own().printer == 1);
+    v.units[0].wants = v.units[0].active = true;
+    CHECK(run(refused, 600).empty());
+    v.units[0].active = false;
+    v.printer.on = v.online = false;                                        // by hand
+    CHECK(run(refused, 1800).empty() && refused.own().printer == 0);
+    CHECK(refused.memo().declined == 1 && refused.memo().used == night.end);
+    Power kept;
+    kept.restore(refused.own(), refused.memo());
+    v.units[0].damp = true;
+    CHECK(run(kept, 1800).empty());
+    v.window = {night.start + 86400, night.end + 86400};                    // the next window starts anew
+    now = v.window.start;
+    CHECK(run(kept, 60) == "P+" && kept.memo().declined == 0);
+
     if (before.empty()) unsetenv("TZ");
     else setenv("TZ", before.c_str(), 1);
     tzset();
 }
 
+// Console log in memory: lines in pieces, colour codes, numbering, overflow.
+void test_logring()
+{
+    using core::logring::Ring;
+    std::vector<char> mem(600);
+    Ring r(mem.data(), mem.size());
+    std::string out;
+    CHECK(r.read(0, out, 100) == 0 && out.empty());
+    const char *a = "\x1b[0;32mI (12) net: up";
+    r.write(a, strlen(a));
+    CHECK(r.next() == 0);                                   // not complete yet
+    const char *b = "\x1b[0m\r\n\nW (13) x: a\tb\n";
+    r.write(b, strlen(b));
+    CHECK(r.next() == 2 && r.first() == 0);                 // the empty line is not stored
+    CHECK(r.read(0, out, 1000) == 2 && out == "I (12) net: up\nW (13) x: a b\n");
+    out.clear();
+    CHECK(r.read(1, out, 1000) == 2 && out == "W (13) x: a b\n");
+    out.clear();
+    CHECK(r.read(0, out, 5) == 1 && out == "I (12) net: up\n");   // at least one line
+    CHECK(r.read(2, out, 1000) == 2 && r.read(99, out, 1000) == 2);
+    const std::string big(400, 'x');
+    r.write((big + "\n").c_str(), 401);                    // cut to kMaxLine
+    out.clear();
+    CHECK(r.read(2, out, 1000) == 3 && out.size() == core::logring::kMaxLine + 1);
+    for (int i = 0; i < 200; i++) {                         // wraps around many times
+        const std::string line = "line " + std::to_string(i) + "\n";
+        r.write(line.c_str(), line.size());
+    }
+    CHECK(r.next() == 203 && r.first() > 3 && r.first() < 203);
+    out.clear();
+    CHECK(r.read(0, out, 100000) == 203);                   // older lines are skipped
+    CHECK(out.rfind("line " + std::to_string(r.first() - 3) + "\n", 0) == 0);
+    CHECK(out.size() <= mem.size() && out.substr(out.size() - 9) == "line 199\n");
+    out.clear();
+    uint32_t n = r.first(), lines = 0;
+    while (n < r.next()) {                                  // in portions
+        const size_t before = out.size();
+        n = r.read(n, out, 40);
+        CHECK(out.size() - before <= 40);
+        lines++;
+    }
+    std::string all;
+    r.read(0, all, 100000);
+    CHECK(out == all && lines > 5);
+    std::vector<char> tiny(100);
+    Ring t(tiny.data(), tiny.size());
+    t.write("a\n", 2);
+    CHECK(t.next() == 0);                                   // too small: stays empty
+}
+
+// Automatic refill: which change of the active slot is a refill?
+void test_refill()
+{
+    using namespace core::refill;
+    const auto c = [](uint16_t slot, const char *material, uint32_t rgb) {
+        Content x;
+        x.slot = slot;
+        x.rgb = rgb;
+        snprintf(x.material, sizeof(x.material), "%s", material);
+        return x;
+    };
+    int unit = -1, tray = -1;
+    CHECK(runout({0x07002000, 0x00030001}, &unit, &tray) && unit == 0 && tray == 0);
+    CHECK(runout({0x07012300, 0x00030002}, &unit, &tray) && unit == 1 && tray == 3);
+    CHECK(runout({0x18002000, 0x00030001}, &unit, &tray) && unit == 128 && tray == 0);
+    CHECK(!runout({0x07002000, 0x00020001}, &unit, &tray));    // another AMS message
+    CHECK(!runout({0x03002000, 0x00030001}, &unit, &tray));    // not an AMS
+    CHECK(!runout({0x07000000, 0x00030001}, &unit, &tray));    // no slot named
+    CHECK(same_filament(c(1, "PLA", 0xFF0000), c(2, "pla", 0xFF0000)));
+    CHECK(!same_filament(c(1, "PLA", 0xFF0000), c(2, "PETG", 0xFF0000)) && !same_filament(c(1, "PLA", 1), c(2, "PLA", 2)));
+    CHECK(!same_filament(c(1, "", 5), c(2, "", 5)));           // unknown content is never "the same"
+
+    // One colour: slot 0x0000 runs empty, 0x0100 (not in the job) takes over.
+    Content one[] = {c(0x0000, "PLA", 0xFFFFFF)};
+    Detector d;
+    CHECK(d.active(one, 1, one[0]).line == -1 && d.last() == 0x0000);
+    CHECK(d.active(one, 1, one[0]).line == -1);                 // no change
+    Found f = d.active(one, 1, c(0x0100, "PLA", 0xFFFFFF));
+    CHECK(f.line == 0 && !f.runout);                            // without the message: likely
+    CHECK(d.active(one, 1, c(0x0100, "PLA", 0xFFFFFF)).line == -1);
+    d.reset();
+    d.active(one, 1, one[0]);
+    d.ran_out(0x0000);
+    CHECK(d.is_out(0x0000) && !d.is_out(0x0100));
+    f = d.active(one, 1, c(0x0100, "PLA", 0xFFFFFF));
+    CHECK(f.line == 0 && f.runout && !d.is_out(0x0000));        // with the message: certain, used up once
+    // Another material or colour in the foreign slot: not a refill.
+    d.reset();
+    d.active(one, 1, one[0]);
+    CHECK(d.active(one, 1, c(0x0100, "PETG", 0xFFFFFF)).line == -1);
+    d.reset();
+    d.active(one, 1, one[0]);
+    CHECK(d.active(one, 1, c(0x0100, "PLA", 0x000000)).line == -1);
+
+    // Two colours: changing between the job's slots is never a refill.
+    Content two[] = {c(0x0000, "PLA", 0xFFFFFF), c(0x0001, "PLA", 0x000000)};
+    d.reset();
+    CHECK(d.active(two, 2, two[0]).line == -1 && d.active(two, 2, two[1]).line == -1 && d.active(two, 2, two[0]).line == -1);
+    // White is replaced while black was the last one printed: the only matching filament.
+    d.active(two, 2, two[1]);
+    f = d.active(two, 2, c(0x0102, "PLA", 0xFFFFFF));
+    CHECK(f.line == 0 && !f.runout);
+    // The same filament twice in the job: the one that fed the extruder before is meant, otherwise nobody knows.
+    Content twice[] = {c(0x0000, "PLA", 0xFFFFFF), c(0x0001, "PLA", 0xFFFFFF), c(0x0002, "PLA", 0x00FF00)};
+    d.reset();
+    d.active(twice, 3, twice[1]);
+    CHECK(d.active(twice, 3, c(0x0103, "PLA", 0xFFFFFF)).line == 1);
+    d.reset();
+    d.active(twice, 3, twice[2]);
+    CHECK(d.active(twice, 3, c(0x0103, "PLA", 0xFFFFFF)).line == -1);
+    d.reset();
+    d.active(twice, 3, twice[2]);
+    d.ran_out(0x0000);
+    f = d.active(twice, 3, c(0x0103, "PLA", 0xFFFFFF));
+    CHECK(f.line == 0 && f.runout);                             // the message settles it
+    // The refill spool is a slot of the job itself: only with the message.
+    d.reset();
+    d.active(twice, 3, twice[0]);
+    CHECK(d.active(twice, 3, twice[1]).line == -1);
+    d.reset();
+    d.active(twice, 3, twice[0]);
+    d.ran_out(0x0000);
+    f = d.active(twice, 3, twice[1]);
+    CHECK(f.line == 0 && f.runout);
+    // "None" in between (the printer reports 255 while it changes) is not passed in: nothing is lost.
+    d.reset();
+    d.active(one, 1, one[0]);
+    CHECK(d.active(one, 1, c(core::slot::kNone, "", 0)).line == -1 && d.last() == 0x0000);
+    // The first slot seen is never a refill, whatever it holds.
+    d.reset();
+    CHECK(d.active(one, 1, c(0x0100, "PLA", 0xFFFFFF)).line == -1 && d.last() == 0x0100);
+    CHECK(d.active(one, 1, one[0]).line == -1);
+    // More messages than places: the oldest is forgotten.
+    d.reset();
+    for (uint16_t s = 1; s <= 5; s++) d.ran_out(s);
+    CHECK(!d.is_out(1) && d.is_out(2) && d.is_out(5));
+}
+
 
 int main()
 {
+    test_refill();
+    test_logring();
     test_roam();
     test_parse_valid();
     test_parse_errors();
@@ -3793,6 +4381,9 @@ int main()
     test_openprinttag();
     test_job_tracker();
     test_scale();
+    test_weigh();
+    test_health();
+    test_care();
     test_locations();
     test_light();
     test_plug();

@@ -91,6 +91,13 @@ esp_err_t post_save(httpd_req_t *req)
     if (get(settings::kPrinterHost, id) != host || get(settings::kPrinterSerial, id) != serial) {
         settings::erase(settings::printer_key(settings::kPrinterPin, id).c_str());
     }
+    // A different serial number is a different printer: nothing dries or switches by itself on a printer
+    // it was not set up for. The printer task forgets slots, job and history when it reloads (printer.cpp).
+    if (!fresh && get(settings::kPrinterSerial, id) != serial) {
+        for (const char *key : {settings::kDryAuto, settings::kDryGoals, settings::kDryPlan}) {
+            settings::erase(settings::printer_key(key, id).c_str());
+        }
+    }
     set(settings::kPrinterName, id, name);
     set(settings::kPrinterSerial, id, serial);
     if (!code.empty()) set(settings::kPrinterCode, id, code);

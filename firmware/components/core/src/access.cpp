@@ -84,4 +84,53 @@ bool valid_name(std::string_view n)
     return true;
 }
 
+bool LoginGuard::blocked(uint32_t who, int64_t now_ms) const
+{
+    if (now_ms < all_until_) return true;
+    if (who == 0) who = 1;
+    for (const Sender &e : senders_) {
+        if (e.who == who) return now_ms < e.until;
+    }
+    return false;
+}
+
+void LoginGuard::failed(uint32_t who, int64_t now_ms)
+{
+    if (who == 0) who = 1;
+    Sender *e = nullptr;
+    for (Sender &x : senders_) {
+        if (x.who == who) e = &x;
+    }
+    if (e == nullptr) {   // a free place, otherwise the one whose last failure is the longest ago
+        e = &senders_[0];
+        for (Sender &x : senders_) {
+            if (x.who == 0) {
+                e = &x;
+                break;
+            }
+            if (x.last < e->last) e = &x;
+        }
+        *e = {};
+        e->who = who;
+    }
+    if (now_ms - e->last > kForgetMs) e->failed = 0;
+    if (e->failed < 7) e->failed++;
+    const int wait_s = (1 << e->failed) < kMaxWaitS ? (1 << e->failed) : kMaxWaitS;
+    e->until = now_ms + wait_s * 1000LL;
+    e->last = now_ms;
+    if (++all_failed_ >= kAllAfter) {
+        all_failed_ = kAllAfter;
+        all_until_ = now_ms + kAllWaitS * 1000LL;
+    }
+}
+
+void LoginGuard::passed(uint32_t who)
+{
+    if (who == 0) who = 1;
+    for (Sender &e : senders_) {
+        if (e.who == who) e = {};
+    }
+    all_failed_ = 0;
+}
+
 }  // namespace core::access

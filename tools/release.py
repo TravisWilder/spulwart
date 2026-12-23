@@ -1,10 +1,12 @@
-"""Signs a firmware image for your own update source (format: core/update.hpp).
+"""Signs a firmware image for an update source (format: core/update.hpp): your own, or the
+releases of the public repository, whose public key is built into the firmware.
 
   python3 tools/release.py keygen FOLDER
       creates a key pair: update-private.pem (keep it secret, never put it into the project) and
       update-public.pem (enter it in Spulwart under Settings -> Update)
-  python3 tools/release.py sign PRIVATE.pem IMAGE.bin FOLDER [--notes TEXT]
-      puts spulwart.bin and update.json into FOLDER; publish both together
+  python3 tools/release.py sign PRIVATE.pem IMAGE.bin FOLDER [--notes TEXT] [--name FILE.bin]
+      puts spulwart.bin and update.json into FOLDER; publish both together.
+      --name: file name of the image there (for a release: the name of the BIN that is already in FOLDER)
   python3 tools/release.py verify PUBLIC.pem FOLDER
   python3 tools/release.py selftest
 
@@ -61,16 +63,20 @@ def keygen(folder):
     print(f"Secret: {private}\nPublic: {public}")
 
 
-def sign(private, image_path, folder, notes):
+def sign(private, image_path, folder, notes, name="spulwart.bin"):
     image = open(image_path, "rb").read()
     version, sha = describe(image), hashlib.sha256(image).hexdigest()
     if len(notes.encode()) > 1000 or any(ord(c) < 32 and c != "\n" for c in notes):
         sys.exit("Notes: at most 1000 bytes, no control characters.")
     sig = openssl("dgst", "-sha256", "-sign", private, data=signed_text(version, len(image), sha, notes))
+    if os.path.basename(name) != name or not name.endswith(".bin"):
+        sys.exit("--name: a file name ending in .bin, without a folder.")
     os.makedirs(folder, exist_ok=True)
-    shutil.copyfile(image_path, os.path.join(folder, "spulwart.bin"))
+    target = os.path.join(folder, name)
+    if os.path.abspath(target) != os.path.abspath(image_path):
+        shutil.copyfile(image_path, target)
     with open(os.path.join(folder, "update.json"), "w") as f:
-        json.dump({"version": version, "url": "spulwart.bin", "size": len(image), "sha256": sha, "notes": notes,
+        json.dump({"version": version, "url": name, "size": len(image), "sha256": sha, "notes": notes,
                    "signature": base64.b64encode(sig).decode()}, f, ensure_ascii=False, indent=2)
     print(f"Version {version}, {len(image)} bytes, in {folder}")
 
@@ -99,7 +105,13 @@ def selftest():
         open(d + "/i.bin", "wb").write(image)
         sign(d + "/k/update-private.pem", d + "/i.bin", d + "/out", "Neu\nDazu")
         verify(d + "/k/update-public.pem", d + "/out")
+        # as for a release: the image is already there under its own name
+        sign(d + "/k/update-private.pem", d + "/out/spulwart.bin", d + "/out", "", "spulwart.bin")
+        shutil.copyfile(d + "/i.bin", d + "/out/spulwart-1.2.3.bin")
+        sign(d + "/k/update-private.pem", d + "/out/spulwart-1.2.3.bin", d + "/out", "Neu\nDazu", "spulwart-1.2.3.bin")
+        verify(d + "/k/update-public.pem", d + "/out")
         m = json.load(open(d + "/out/update.json"))
+        assert m["url"] == "spulwart-1.2.3.bin"
         m["notes"] = "anders"
         json.dump(m, open(d + "/out/update.json", "w"))
         try:
@@ -113,11 +125,11 @@ def selftest():
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 s = p.add_subparsers(dest="cmd", required=True)
 a = s.add_parser("keygen"); a.add_argument("folder")
-a = s.add_parser("sign"); a.add_argument("private"); a.add_argument("image"); a.add_argument("folder"); a.add_argument("--notes", default="")
+a = s.add_parser("sign"); a.add_argument("private"); a.add_argument("image"); a.add_argument("folder"); a.add_argument("--notes", default=""); a.add_argument("--name", default="spulwart.bin")
 a = s.add_parser("verify"); a.add_argument("public"); a.add_argument("folder")
 s.add_parser("selftest")
 o = p.parse_args()
 if o.cmd == "keygen": keygen(o.folder)
-elif o.cmd == "sign": sign(o.private, o.image, o.folder, o.notes)
+elif o.cmd == "sign": sign(o.private, o.image, o.folder, o.notes, o.name)
 elif o.cmd == "verify": verify(o.public, o.folder)
 else: selftest()

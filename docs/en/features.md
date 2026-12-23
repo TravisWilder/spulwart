@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.37.1. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.39.0. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -39,8 +39,10 @@ In the browser under **Inventory**.
 - **Details per spool:** Material, subtype, brand, up to four colors with name and opacity, nozzle temperature, light transmission (TD value, for example for HueForge), weights, location and place, slicer profile, note.
 - **What is left, and why:** The remaining filament follows from the last weighing, the empty weight and the consumption since then. The dialog shows the calculation.
 - **Colors:** Pick any color, type a color code or choose from a list: basic colors and the colors of your own spools.
-- **Search and filters:** Free text or exact conditions: `material:PETG left<200g`, `color:red`, `is:weigh`, `no:location`, with a minus in front for “not”.
-- **Columns and views:** 19 columns to choose from. Filters and sorting can be saved as a view and are available in every browser.
+- **Search and filters:** Free text or exact conditions: `material:PETG left<200g`, `color:red`, `is:weigh`, `dried>90d`, `no:location`, with a minus in front for “not”.
+- **Columns and views:** 21 columns to choose from. Filters and sorting can be saved as a view and are available in every browser.
+- **Drying per spool:** Spulwart remembers when a spool was last dried. If an AMS heats long enough, it enters this by itself for all spools inside, no matter who started the drying. A traffic light shows, depending on the material, when it is time again. Dry locations and an AMS with little humidity stretch the time. _(not yet tested on the device)_
+- **Last used:** The last counted print of every spool. `lastused>180d` finds what has been lying around for long. _(not yet tested on the device)_
 - **Stock:** Several identical, unused spools share one row. **Split off** turns one of them into a single spool.
 - **Table:** Download the list as shown as a CSV file for Excel and LibreOffice.
 - **Duplicate and use up:** Use a spool as a template; mark empty spools as used up and show them again if you want to.
@@ -52,7 +54,7 @@ In the browser under **Inventory**.
 
 Key figures and charts across all spools.
 
-- **Key figures:** Number of spools, total filament, spools running low and spools that should be weighed. You set the limit for “low” yourself.
+- **Key figures:** Number of spools, total filament, spools running low and spools that should be weighed or dried. You set the limit for “low” and the days for drying yourself.
 - **Charts:** Remaining filament, number of spools or printed amount by material, brand, color, location and more. Up to twelve, each with its own filter. Clicking a bar opens the matching list.
 
 ![Overview with key figures and three bar charts.](img/w-overview.png)
@@ -79,7 +81,12 @@ The reader sits next to the scale: scanning and weighing is one movement.
 - **Empty weight of a full spool:** When you first weigh a new, full spool, Spulwart works out the empty weight itself and tells you.
 - **Empty weight of an empty spool:** **Empty** on the display saves the weight on the scale as the empty weight and marks the spool as used up.
 - **Your own spool types:** Enter name and empty weight once, then just pick them in the spool dialog.
-- **Tare and calibration:** On the display and in the browser. Tap the scale reading to see the weight in large digits.
+- **Asking when the weight does not fit:** If a spool is heavier than it can be after the last weighing and the prints since, Spulwart does not save but asks: in a bag, a different spool, or save anyway. The same if the spool is evidently not placed properly. You set from how many grams it asks. _(not yet tested on the device)_
+- **Undo:** After weighing, the display shows what is left, what was left before and the difference. One tap brings the old weight back; what has been printed since stays deducted. _(not yet tested on the device)_
+- **Weighing in a bag:** Enter once what your bag or box with desiccant weighs, then one tap deducts it. _(not yet tested on the device)_
+- **Weighing filament without adding the spool:** Put a spool on, choose the empty spool from the list, and the scale shows the filament alone. _(not yet tested on the device)_
+- **Tare and calibration:** On the display and in the browser, with a check at the end. Tap the scale reading to see the weight in large digits.
+- **Self diagnosis:** If the reader or the scale is missing, the scale keeps cutting out or does not settle, or the zero point is off, the display says so in one line at the bottom. A tap on it explains what you can check. _(not yet tested on the device)_
 - **“Please weigh” list:** Collects spools whose consumption is not known exactly or that came out of the AMS after a print.
 
 ![Scale settings in the browser: weight, calibration, your own spool types.](img/w-scale.png)
@@ -91,6 +98,7 @@ In the browser under **Storage**.
 - **Locations with and without places:** Shelves with up to 999 numbered places, boxes without numbers, 100 locations at most.
 - **Suggestion when putting away:** First the spool's own place, otherwise a location that already holds the same material or brand.
 - **Not in storage:** Shows which spools came out of the AMS and are not back in their place yet.
+- **Kept dry:** Mark a location, for example a sealed box with desiccant. There, a day since the drying counts only as a quarter. _(not yet tested on the device)_
 - **Rack light:** An LED strip on the shelf shows in white where a spool is and in green where it belongs. You need a device running the free WLED firmware for this. _(not yet tested on the device)_
 
 ![Storage locations in the browser: shelf with places, dry box, cellar crate.](img/w-storage.png)
@@ -114,6 +122,7 @@ Tested with the Bambu Lab H2C.
 - **Drying on a schedule:** Within a fixed time window, for example at night: by itself on chosen days of the week if an AMS is clearly too damp, or after your approval. Switches the printer and the AMS HT on through their plugs and off again afterwards. _(not yet tested on the device)_
 - **Printer messages:** Code, severity and the slot concerned. A QR code or link leads to the manufacturer's explanation.
 - **Several printers:** Up to three. Tapping the name switches between them; an error or a pause brings the printer concerned to the front. _(not yet tested on the device)_
+- **Another printer under the same number:** If you enter a different serial number, Spulwart asks and then forgets slot assignments, history and automatic drying with its schedule. Spools and smart plugs stay. _(not yet tested on the device)_
 - **Hiding external spools:** For each printer, in the browser and on the display. _(not yet tested on the device)_
 
 ![Clicking a slot in the browser and assigning a spool.](img/w-slot.png)
@@ -125,6 +134,7 @@ The [guide](guide.md#9-track-consumption) explains where the numbers come from.
 - **From the print file:** Grams per filament and slot, deducted from each spool at the end of the print. Read directly from the printer's storage.
 - **During the print:** Shows how much each spool has lost so far and how much it will be according to the file.
 - **When a print is cancelled:** Counted up to the layer reached, calculated from the G-code. _(not yet tested on the device)_
+- **Automatic refill:** If a spool runs empty and the printer goes on with another spool of the same filament, that spool gets a line of its own “refill from layer n”, and each spool is charged with its part. The spool that ran empty is set to 0 g if the printer reported it empty; otherwise its part is calculated and it goes on the “please weigh” list if the layers are not known. _(not yet tested on the device)_
 - **Without a print file:** The spools involved go on the “please weigh” list.
 - **History:** The latest prints with the amount deducted from each spool. Each spool also counts how much has been printed with it in total.
 
@@ -135,7 +145,7 @@ For Shelly plugs that power the printer and the AMS HT.
 - **Switching on:** With one tap on the display or in the browser. Spulwart then connects to the printer by itself.
 - **Switching off:** Asks for confirmation, and only works when nothing is printing, the nozzle is below 50 °C, no AMS is drying and no firmware is being installed.
 - **Switching off after the print:** Can be chosen for each print. Waits until everything has cooled down. A new print cancels it. _(not yet tested on the device)_
-- **AMS HT:** A plug of its own for each AMS HT, switched on the "Status" page. It stays on while the AMS HT is drying; automatic drying switches it by itself when needed. _(not yet tested on the device)_
+- **AMS HT:** A plug of its own for each AMS HT, switched on the "Status" page. It stays on while the AMS HT is drying; automatic drying switches it by itself when needed. When Spulwart switches the printer off, by hand or after the print, the plugs of its AMS HT go off with it. _(not yet tested on the device)_
 - **Supported devices:** Shelly generation 1, and generation 2 and later, with or without a password. The power in watts is shown if the Shelly measures it.
 
 ## Integration
@@ -149,19 +159,21 @@ For home automation and your own programs.
 ## Access and network
 
 - **Password:** Protects the web interface. A browser stays signed in for up to 180 days. You can turn the password off in your own network if you like.
-- **Extra protection for control:** With the password turned off, pause, stop and the smart plug still stay locked until you allow them.
+- **Extra protection for control:** With the password turned off, pause, stop, the smart plug and the settings for automatic drying still stay locked until you allow them.
+- **Wrong password:** After every failed attempt the sender waits longer, up to a minute. Someone who signs in correctly is hardly held up by the failed attempts of others.
 - **HTTPS:** Optional, with a certificate made by the device itself. The browser warns you on the first visit. _(not yet tested on the device)_
 - **Secrets:** Passwords, access code and keys can only be entered and replaced, never shown again.
 - **Wi-Fi:** Connects to the strongest access point. It only switches when reception has been weak for a while and a clearly stronger one is available.
 - **Time zone:** By region and city, with daylight saving time.
 - **Events:** What has happened since the last start: prints, assignments, connections, errors.
+- **Log:** The device's own messages since the last start under **Settings → Log**: follow them live, filter by importance, download. Readable for everyone who may open the web app, so without signing in only with “Web access without password”. Never with an access key. _(not yet tested on the device)_
 
 ## Backup and update
 
 Under **Settings → Backup** and **Update**.
 
-- **Automatically to the SD card:** Settings encrypted, inventory as a readable file. If the device's memory is empty, it restores the settings at startup.
+- **Automatically to the SD card:** Settings encrypted, inventory as a readable file. If the device's memory is empty, it restores the settings at startup. Every backup is read back as a test after writing; only then does it replace the previous one.
 - **Export and import:** Settings as a file with a password of your choice, the inventory as JSON Lines, either added or as a replacement.
 - **Files on the SD card:** View and download them in the browser, read-only.
 - **Update from the browser:** Upload a file; every open browser shows the progress and reloads afterwards. If the new version does not start, the device returns to the old one.
-- **Update from your own source:** Fetches signed firmware from an address you choose. It only looks when you tell it to. _(not yet tested on the device)_
+- **Update over the network:** Fetches signed firmware from the project's releases on GitHub, or from an address and with a key of your own. Once a day the device looks for a new version and announces it in the browser and on the display; you can turn that off. It installs only when you tell it to, and never during a print. _(not yet tested on the device)_

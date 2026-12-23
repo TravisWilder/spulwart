@@ -65,6 +65,7 @@ inline constexpr const char *kHttps = "https";   // "1" = web interface over HTT
 // Own update source (updater.cpp): address and public key (PEM).
 inline constexpr const char *kUpdateUrl = "upd_url";
 inline constexpr const char *kUpdateKey = "upd_key";
+inline constexpr const char *kUpdateAuto = "upd_auto";   // "0" = do not look for a new version by itself
 
 inline constexpr const char *kDefaultHostname = "spulwart";
 inline constexpr const char *kDefaultTimezone = "CET-1CEST,M3.5.0,M10.5.0/3";

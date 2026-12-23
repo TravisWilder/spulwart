@@ -5,6 +5,7 @@
   import { countOf } from '../lib/spools.js';
   import { views, loadViews, saveViews } from '../lib/views.svelte.js';
   import { FIELDS, MEASURES, MAX_CHARTS, chartRows, validCharts } from '../lib/dashboard.js';
+  import { GROUPS, dryAge, dryState, dryText, validLimits } from '../lib/care.js';
   import { parseFilter } from '../lib/filter.js';
   import { filterHash } from '../lib/route.js';
 
@@ -27,12 +28,25 @@
   const total = $derived(sum(active));
   const lowList = $derived(known.filter((s) => s.remaining_g < low).sort((a, b) => a.remaining_g - b.remaining_g));
   const weighList = $derived(active.filter((s) => s.weigh_needed));
+  const DRY_ORDER = { due: 0, soon: 1 };
+  const dampList = $derived(active.map((s) => ({ s, state: dryState(s, views.care) })).filter((x) => x.state in DRY_ORDER)
+    .sort((a, b) => DRY_ORDER[a.state] - DRY_ORDER[b.state] || a.s.dried - b.s.dried));
+  const anyDried = $derived(active.some((s) => s.dried > 0));
+  async function setLimit(group, i, e) {
+    const next = $state.snapshot(views.care);
+    next[group][i] = Number(e.target.value);
+    // Red not before yellow: the other one moves along.
+    if (next[group][0] > next[group][1]) next[group][1 - i] = next[group][i];
+    if (validLimits(next)[group].join() !== next[group].join()) { e.target.value = views.care[group][i]; return; }
+    const r = await saveViews(() => ({ care: next }));
+    if (!r.ok) error = t(r.data.error || 'failed');
+  }
   const unknownCount = $derived(total - sum(known));
 
   // Charts: field, measure, filter and number of rows are configurable.
   let editing = $state(null);   // copy of the charts while customizing
   const charts = $derived(editing ?? views.charts);
-  const ctx = $derived({ low });
+  const ctx = $derived({ low, care: views.care });
   const nameOf = (c, r) => (r.rest ? t('ch_rest', { n: r.n }) : r.key === '' ? t('ov_none') : c.field === 'color' ? t('fam_' + r.key) : r.key);
   const valueOf = (c, v) => (MEASURES[c.measure].kg ? kg(v) : grams(v));
   const chartTitle = (c) => t('ch_title', { measure: t(MEASURES[c.measure].title), field: t(FIELDS[c.field].title) }) + (c.q ? ` · ${c.q}` : '');
@@ -90,9 +104,10 @@
       <div class="kpi"><div class="v">{kg(totalG)} kg</div><div class="k">{t('ov_total')}{#if unknownCount}<br><span class="hint">{t('ov_unknown', { n: unknownCount })}</span>{/if}</div></div>
       <div class="kpi"><div class={['v', lowList.length && 'warn']}>{#if lowList.length}⚠ {/if}{lowList.length}</div><div class="k">{t('ov_low', { g: low })}</div></div>
       <div class="kpi"><div class={['v', weighList.length && 'warn']}>{#if weighList.length}⚖ {/if}{weighList.length}</div><div class="k">{t('ov_weigh')}</div></div>
+      <div class="kpi"><div class={['v', dampList.length && 'warn']}>{dampList.length}</div><div class="k">{t('ov_damp')}</div></div>
     </div>
 
-    {#if lowList.length || weighList.length}
+    {#if lowList.length || weighList.length || anyDried}
       <div class="two">
         <div class="card">
           <h3>⚠ {t('ov_low_list', { g: low })}</h3>
@@ -115,6 +130,33 @@
             </ul>
           {:else}<p class="hint">{t('ov_nothing')}</p>{/if}
         </div>
+        {#if anyDried}
+          <div class="card">
+            <h3>{t('ov_damp')}</h3>
+            {#if dampList.length}
+              <ul class="plain">
+                {#each dampList as { s, state } (s.id)}
+                  <li><a href={'#spool=' + s.id}><b>#{s.id}</b></a> {name(s)} <span class={['right dry', state]} title={dryText(s, t)}>{t('care_since', { n: dryAge(s).days })}</span></li>
+                {/each}
+              </ul>
+            {:else}<p class="hint">{t('ov_nothing')}</p>{/if}
+            <details>
+              <summary>{t('care_limits')}</summary>
+              <table class="ov limits">
+                <thead><tr><th></th><th class="num">{t('care_soon')}</th><th class="num">{t('care_due')}</th></tr></thead>
+                <tbody>
+                  {#each Object.keys(GROUPS) as g (g)}
+                    <tr><td>{t('care_group_' + g)}</td>
+                      {#each [0, 1] as i (i)}
+                        <td class="num"><input type="number" min="1" max="3650" aria-label={`${t('care_group_' + g)}: ${t(i ? 'care_due' : 'care_soon')}`} value={views.care[g][i]} onchange={(e) => setLimit(g, i, e)}></td>
+                      {/each}</tr>
+                  {/each}
+                </tbody>
+              </table>
+              <p class="hint">{t('care_limits_hint')}</p>
+            </details>
+          </div>
+        {/if}
       </div>
     {/if}
 
@@ -180,6 +222,12 @@
   .chart-edit input, .chart-edit select { padding: 5px 8px; }
   .inline { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); margin-bottom: 6px; }
   .inline input { width: 80px; padding: 3px 6px; }
+  .dry { font-size: 13px; white-space: nowrap; }
+  .dry.soon { color: var(--warn); }
+  .dry.due { color: var(--bad); }
+  .limits input { width: 74px; padding: 3px 6px; text-align: right; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--dim); font-size: 13px; }
   ul.plain a { text-decoration: none; }
   ul.plain a:hover { text-decoration: underline; }
 </style>

@@ -7,7 +7,8 @@
 //   POST /api/drying/run                 {"printer":n,"go":true} approves the AMS that are due, false stops
 //                                        everything; {"printer":n,"unit":u,"retry":true}: desiccant replaced
 //   GET  /api/drying/history?printer=n&unit=u   humidity of the last seven days
-// Approving and stopping only for those who may control the job (may_control).
+// Everything that changes something only for those who may control the job (may_control): switching it
+// off stops what is drying, and with a schedule the device heats by itself.
 #include <memory>
 #include <string>
 
@@ -71,6 +72,7 @@ esp_err_t post_settings(httpd_req_t *req)
 {
     if (!same_origin_post(req)) return send_error(req, "403 Forbidden", "forbidden");
     if (!authorized(req)) return deny(req);
+    if (!may_control(req)) return send_error(req, "403 Forbidden", "control_locked");
     JsonDocument in(json_alloc());
     if (!read_json(req, in)) return send_error(req, "400 Bad Request", "bad_request");
     const int id = in["printer"] | 0;

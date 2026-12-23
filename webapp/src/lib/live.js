@@ -9,6 +9,7 @@ export const start = () => ({
   uptime: 0,
   printers: [],
   update: null,       // { phase, percent, version, error }; plus the phases done and unchanged
+  found: '',          // newer version the device has found at its update source
   since: 0,           // start of the restart (ms)
 });
 
@@ -22,7 +23,7 @@ export function next(st, r, now) {
   if (!r.ok && r.status > 0) return { ...st, reach: 'ok', misses: 0 };   // it responds, just not with this
   if (!r.ok) return missed({ ...st, misses: st.misses + 1 }, now);
   const d = r.data;
-  const out = { ...st, reach: 'ok', misses: 0, page: st.page || d.version, version: d.version, uptime: d.uptime_s, printers: d.printers ?? [] };
+  const out = { ...st, reach: 'ok', misses: 0, page: st.page || d.version, version: d.version, uptime: d.uptime_s, printers: d.printers ?? [], found: d.new_version ?? '' };
   if (d.update) {
     out.update = d.update;
     if (d.update.phase === 'restarting' && st.update?.phase !== 'restarting') out.since = now;

@@ -16,7 +16,10 @@
 namespace fake {
 int64_t now_us = 1000000;
 std::map<uint16_t, uint32_t> slots, prev;
-uint32_t scale_target = 0, scale_here = 0;
+uint32_t scale_target = 0, scale_here = 0, weigh_now = 0;
+int answer = -1, undone = 0, bagged = 0;   // scale::Answer of the last tap
+bool undo_ok = true;
+std::vector<core::weigh::Empty> types;     // spool types from the browser
 uint32_t gen = 1;
 std::unique_ptr<core::Inventory> invent = std::make_unique<core::Inventory>();
 struct Sent {
@@ -36,6 +39,7 @@ std::vector<printer::CaliSelect> selected;
 bool link_ok = true;
 int light = -1;
 std::map<std::string, std::string> nvs;
+bool store_ok = true;   // false: saving a setting fails
 std::string nfc_job;
 std::vector<std::pair<events::Kind, uint32_t>> events;
 plug::Info socket;
@@ -43,6 +47,8 @@ autodry::Info autodry;
 int approved = 0, halted = 0, retried = -1;
 bool halt_ok = true;
 usage::Current usage;
+std::string update;   // newer version found at the update source
+int installs = 0;
 std::vector<bool> turned;
 }  // namespace fake
 
@@ -126,7 +132,7 @@ core::Result add(core::Spool &s, int64_t)
     fake::gen++;
     return fake::invent->add(s, 1);
 }
-core::Result update(core::Spool &s) { return fake::invent->update(s, 1); }
+core::Result update(core::Spool &s, bool undone) { return fake::invent->update(s, 1, undone); }
 core::Result split(uint32_t id, const char *tag, core::Spool &out)
 {
     fake::gen++;
@@ -212,7 +218,12 @@ Dry dry_stop(int n, int unit)
 
 namespace settings {
 std::string get_str(const char *k, const char *f) { return fake::nvs.count(k) ? fake::nvs[k] : f; }
-esp_err_t set_str(const char *k, const std::string &v) { fake::nvs[k] = v; return ESP_OK; }
+esp_err_t set_str(const char *k, const std::string &v)
+{
+    if (!fake::store_ok) return ESP_FAIL;
+    fake::nvs[k] = v;
+    return ESP_OK;
+}
 esp_err_t erase_all() { return ESP_OK; }
 }  // namespace settings
 namespace nfc {
@@ -255,8 +266,27 @@ void set_target_here(uint32_t spool) { fake::scale_here = spool; }
 bool tare() { return true; }
 bool cal_zero() { return true; }
 const char *cal_ref(float) { return nullptr; }
+void weigh_now(uint32_t spool) { fake::weigh_now = spool; }
+bool answer(Answer a) { fake::answer = static_cast<int>(a); return true; }
+bool undo() { fake::undone++; return fake::undo_ok; }
+bool in_bag() { fake::bagged++; return true; }
+}
+namespace spooltypes {
+std::vector<core::weigh::Empty> list(size_t max)
+{
+    std::vector<core::weigh::Empty> out;
+    inv::read([&](const core::Inventory &i) { out = core::weigh::empties(i, max); });
+    for (core::weigh::Empty e : fake::types) out.insert(out.begin(), e);
+    if (out.size() > max) out.resize(max);
+    return out;
+}
 }
 namespace usage { Current current(int) { return fake::usage; } }
+namespace updater {
+void available(char *out, size_t cap) { snprintf(out, cap, "%s", fake::update.c_str()); }
+bool job_running() { return false; }
+bool install() { return ++fake::installs > 0; }
+}
 namespace backup { void forget_sd() {} }
 
 // ------------------------------------------------------------ interaction
@@ -1345,6 +1375,16 @@ int main(int argc, char **argv)
     CHECK(!ui::set_brightness(5) && ui::set_brightness(50) && fake::light == 50 && fake::nvs["bright"] == "50");
     CHECK(ui::set_rotated(true) && lv_display_get_rotation(lv_display_get_default()) == LV_DISPLAY_ROTATION_180);
     CHECK(fake::nvs["rotated"] == "1" && ui::set_rotated(false) && fake::nvs["rotated"].empty());
+    // Display busy or storage failing: neither the picture nor the setting changes, and the caller hears it.
+    // Saved without turning, the picture would stand on its head after the next start.
+    fake_lvgl_lock_ok = false;
+    CHECK(!ui::set_rotated(true) && fake::nvs["rotated"].empty());
+    fake_lvgl_lock_ok = true;
+    CHECK(lv_display_get_rotation(lv_display_get_default()) == LV_DISPLAY_ROTATION_0);
+    fake::store_ok = false;
+    CHECK(!ui::set_rotated(true) && lv_display_get_rotation(lv_display_get_default()) == LV_DISPLAY_ROTATION_0);
+    fake::store_ok = true;
+    CHECK(ui::set_rotated(true) && fake::nvs["rotated"] == "1" && ui::set_rotated(false));
     lv_screen_load(ui::g_main);
     run(300);
 
@@ -1470,6 +1510,201 @@ int main(int argc, char **argv)
     run(600);
     CHECK(ui::g_card == nullptr && ui::g_shown_printer == 0);
     CHECK(tap(ui::g_main, "Testdrucker") && ui::g_card_kind == CardKind::Job);   // same as with one printer again
+
+    // 29. A newer version at the update source is announced, but not in the way of a running print.
+    fake::update = "9.9.9";
+    run(600);
+    CHECK(find_text(ui::g_main, "9.9.9") == nullptr);
+    job("IDLE");
+    CHECK(find_text(ui::g_main, "9.9.9") != nullptr && fake::installs == 0);
+    shot("45-update-found");
+    fake::update.clear();
+    run(600);
+    CHECK(find_text(ui::g_main, "9.9.9") == nullptr);
+
+    // 30. A weight that does not fit: question, nothing hides it, every answer reaches the scale.
+    using core::weigh::Doubt;
+    const auto ask = [&](Doubt d, int32_t g, int32_t expected) {
+        state::update([&](state::Common &s) {
+            s.scale.connected = s.scale.calibrated = s.scale.stable = true;
+            s.scale.grams = g;
+            s.scale.target = pla;
+            s.scale.ask = static_cast<uint8_t>(d);
+            s.scale.ask_seq++;
+            s.scale.ask_spool = pla;
+            s.scale.ask_g = g;
+            s.scale.ask_expected = expected;
+        });
+        run(600);
+    };
+    const auto answered = [&] { state::update([](state::Common &s) { s.scale.ask = 0; }); run(600); };
+    const auto weighed = [&](int32_t g, int32_t before, int32_t rest) {
+        state::update([&](state::Common &s) {
+            s.scale.ask = 0;
+            s.scale.capture_seq++;
+            s.scale.last_spool = pla;
+            s.scale.last_g = g;
+            s.scale.last_before = before;
+            s.scale.last_rest = rest;
+            s.scale.can_undo = true;
+            s.scale.undone = s.scale.last_bag = false;
+        });
+        run(600);
+    };
+    for (const char *lang : {"de", "en"}) {
+        const bool de = lang[0] == 'd';
+        state::update([&](state::Common &s) { strlcpy(s.lang, lang, sizeof(s.lang)); s.scale.bag_g = 0; });
+        i18n::set_lang(i18n::parse(lang));
+        reset();
+        scan("04AA01");
+        CHECK(ui::g_card_kind == CardKind::Tag);
+        ask(Doubt::Heavy, 874, 836);
+        CHECK(ui::g_card_kind == CardKind::WeighAsk && on_card(de ? "38 g schwerer als erwartet" : "38 g heavier than expected"));
+        CHECK(on_card("874 g") && on_card("836 g") && on_card(i18n::tr(i18n::kAskBagHint)) && !on_card(i18n::tr(i18n::kWeighBag)));
+        for (i18n::Key k : {i18n::kAskOther, i18n::kAskSave}) CHECK(fully_visible(i18n::tr(k)));
+        shot(de ? "46-too-heavy-de" : "46-too-heavy-en");
+        tap_at(240, lv_obj_get_y(ui::g_card) + 5);               // next to the text: stays
+        CHECK(ui::g_card_kind == CardKind::WeighAsk);
+        answered();                                             // taken off: back to the card of the tag
+        CHECK(ui::g_card_kind == CardKind::Tag);
+        state::update([](state::Common &s) { s.scale.bag_g = 38; });
+        ask(Doubt::Heavy, 874, 836);
+        for (i18n::Key k : {i18n::kWeighBag, i18n::kAskOther, i18n::kAskSave}) CHECK(fully_visible(i18n::tr(k)));
+        shot(de ? "47-too-heavy-bag-de" : "47-too-heavy-bag-en");
+        fake::answer = -1;
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kWeighBag)) && fake::answer == static_cast<int>(scale::Answer::Bag));
+        weighed(836, 612, 586);
+        CHECK(ui::g_card_kind == CardKind::Weighed && on_card("836 g") && on_card("612 g") && on_card("-26 g"));
+        for (i18n::Key k : {i18n::kDone, i18n::kWeighUndo, i18n::kWeighBag}) CHECK(fully_visible(i18n::tr(k)));
+        shot(de ? "48-weighed-de" : "48-weighed-en");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kDone)) && ui::g_card_kind == CardKind::Tag);   // tag still on the reader
+        ask(Doubt::Light, 84, -1);
+        CHECK(on_card(i18n::tr(i18n::kAskLight)) && !on_card(i18n::tr(i18n::kAskExpected)) && !on_card(i18n::tr(i18n::kWeighBag)));
+        shot(de ? "49-too-light-de" : "49-too-light-en");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kAskDrop)) && fake::answer == static_cast<int>(scale::Answer::Drop));
+        answered();
+        CHECK(ui::g_card_kind == CardKind::Tag);
+        ask(Doubt::Light, 84, -1);
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kAskSave)) && fake::answer == static_cast<int>(scale::Answer::Save));
+        answered();
+    }
+    state::update([&](state::Common &s) { strlcpy(s.lang, "de", sizeof(s.lang)); });
+    i18n::set_lang(i18n::Lang::De);
+
+    // A card opened on top of the question does not lose it.
+    reset();
+    ask(Doubt::Heavy, 874, 836);
+    ui::open_weigh_card(nullptr);
+    run(600);
+    CHECK(ui::g_card_kind == CardKind::WeighList);
+    ui::close_card();
+    run(600);
+    CHECK(ui::g_card_kind == CardKind::WeighAsk);
+    // A different spool: its number, then the scale knows.
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kAskOther)) && fake::answer == static_cast<int>(scale::Answer::Other));
+    answered();
+    CHECK(ui::g_card_kind == CardKind::Number && on_card(i18n::tr(i18n::kWhichTitle)));
+    shot("50-which-spool");
+    lv_textarea_set_text(ui::g_num_ta, "2");
+    ui::on_number_ok(nullptr);
+    CHECK(fake::weigh_now == petg && ui::g_card == nullptr);
+    ui::open_number_card(nullptr);                              // the ordinary card still opens the spool
+    CHECK(on_card(i18n::tr(i18n::kNumberTitle)));
+    fake::weigh_now = 0;
+    lv_textarea_set_text(ui::g_num_ta, "2");
+    ui::on_number_ok(nullptr);
+    CHECK(fake::weigh_now == 0 && ui::g_card_kind == CardKind::Spool);
+
+    // 31. Saved while the tag card is open: "Change" leads to undo.
+    reset();
+    scan("04AA01");
+    CHECK(!fully_visible(i18n::tr(i18n::kWeighChange)));
+    weighed(836, 612, 586);
+    CHECK(ui::g_card_kind == CardKind::Tag && on_card("836 g") && fully_visible(i18n::tr(i18n::kWeighChange)));
+    shot("51-saved-on-tag-card");
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kWeighChange)) && ui::g_card_kind == CardKind::Weighed);
+    fake::undone = 0;
+    state::update([](state::Common &s) { s.scale.undone = true; s.scale.can_undo = false; });
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kWeighUndo)) && fake::undone == 1);
+    CHECK(on_card(i18n::tr(i18n::kWeighUndone)) && find_button(ui::g_card, i18n::tr(i18n::kWeighUndo)) == nullptr && !on_card(i18n::tr(i18n::kWeighBag)));
+    shot("52-undone");
+    run(11000);
+    CHECK(ui::g_card_kind == CardKind::Tag);                    // closes by itself
+    weighed(836, 612, 586);
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kWeighChange)));
+    fake::undo_ok = false;
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kWeighUndo)) && on_card(i18n::tr(i18n::kWeighUndoLate)));
+    fake::undo_ok = true;
+
+    // 32. Weighing without adding a spool: empty spool from the browser's types or the user's own spools.
+    reset();
+    core::weigh::Empty type;
+    strlcpy(type.name, "Pappspule", sizeof(type.name));
+    type.g = 163;
+    fake::types = {type};
+    state::update([](state::Common &s) { s.scale.grams = 575; s.scale.target = 0; });
+    ui::on_scale_line(nullptr);
+    run(600);
+    CHECK(ui::g_card_kind == CardKind::Weight && ui::g_net_label == nullptr);
+    for (i18n::Key k : {i18n::kTare, i18n::kNetPick, i18n::kCalibrateShort, i18n::kClose}) CHECK(fully_visible(i18n::tr(k)));
+    shot("53-scale");
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kNetPick)) && on_card("Pappspule: 163 g"));
+    shot("54-empty-spools");
+    CHECK(tap(ui::g_card, "Pappspule: 163 g") && ui::g_card_kind == CardKind::Weight && on_card("Filament: 412 g"));
+    shot("55-net");
+    state::update([](state::Common &s) { s.scale.grams = 100; });
+    run(600);
+    CHECK(!on_card("Filament: -63 g"));                         // less than the empty spool: nothing to show
+    ui::open_weight_card(nullptr);
+    CHECK(ui::g_net_label == nullptr);                          // opened anew: nothing is subtracted
+    fake::types.clear();
+
+    // 33. Calibration ends with a check.
+    ui::open_calibrate_card(nullptr);
+    lv_textarea_set_text(ui::g_cal_ta, "1000");
+    state::update([](state::Common &s) { s.scale.grams = 1001; });
+    ui::on_cal_ref(nullptr);
+    run(600);
+    CHECK(ui::g_card_kind == CardKind::CalCheck && on_card("1001 g") && fully_visible(i18n::tr(i18n::kCalFits)));
+    shot("56-calibration-check");
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kCalAgain)) && ui::g_card_kind == CardKind::Calibrate);
+    ui::close_card();
+
+    // 34. Self-diagnosis: one line, a tap says what helps.
+    using core::health::Finding;
+    const auto line = [&](i18n::Key k) { run(600); return find_text(ui::g_main, i18n::tr(k)) != nullptr; };
+    state::update([](state::Common &s) { s.nfc.reader = state::NfcReader::NotFound; });
+    CHECK(line(i18n::kDiagReader));
+    shot("57-reader-missing");
+    CHECK(tap(ui::g_main, i18n::tr(i18n::kDiagReader)) && ui::g_card_kind == CardKind::Diag && on_card(i18n::tr(i18n::kDiagReaderFix)));
+    shot("58-reader-missing-card");
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kShowScale)) && ui::g_card_kind == CardKind::Weight);
+    ui::close_card();
+    state::update([](state::Common &s) {
+        s.nfc.reader = state::NfcReader::Ready;
+        s.scale.grams = -640;
+        s.scale.finding = static_cast<uint8_t>(Finding::ScaleOffZero);
+    });
+    run(600);
+    ui::on_scale_line(nullptr);
+    run(300);
+    CHECK(on_card(i18n::tr(i18n::kDiagZeroFix)) && tap(ui::g_card, i18n::tr(i18n::kTare)) && ui::g_card_kind == CardKind::Weight);
+    ui::close_card();
+    for (const auto &[f, k] : {std::pair{Finding::ScaleLoose, i18n::kDiagLoose}, {Finding::ScaleRestless, i18n::kDiagRestless}}) {
+        state::update([f](state::Common &s) { s.scale.finding = static_cast<uint8_t>(f); });
+        CHECK(line(k));
+    }
+    state::update([](state::Common &s) { s.scale.finding = 0; s.scale.calibrated = false; });
+    run(600);
+    ui::on_scale_line(nullptr);
+    run(300);
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kCalibrateShort)) && ui::g_card_kind == CardKind::Calibrate);
+    ui::close_card();
+    state::update([](state::Common &s) { s.scale.calibrated = true; s.scale.grams = 0; });
+    run(600);
+    ui::on_scale_line(nullptr);
+    CHECK(ui::g_card_kind == CardKind::Weight);
+    ui::close_card();
 
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;

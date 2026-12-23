@@ -1057,10 +1057,12 @@ void task(void *arg)
     bool first = true;
     for (;;) {
         load_slicer();
+        const std::string serial_before = cn.config.serial;
         {
             std::lock_guard<std::mutex> lock(cn.config_mutex);   // load_config also sets cn.trust
             cn.config = load_config(cn);
         }
+        const bool replaced = !serial_before.empty() && cn.config.complete() && cn.config.serial != serial_before;
         cn.sign.reset();
         state::set_configured(cn.index, cn.config.complete());
         const bool hide = settings::get_str(settings::printer_key(settings::kHideExternal, cn.index).c_str()) == "1";
@@ -1072,15 +1074,19 @@ void task(void *arg)
             p.can_write = g_have_key;
             p.hide_external = hide;
         });
-        if (!cn.config.complete()) {
-            if (cn.index > 0) {
-                // Removed: whatever was stored for its slots no longer belongs to anything.
+        if (replaced) ESP_LOGW(TAG, "Another printer under number %d: slots, job, history and drying forgotten", cn.index + 1);
+        if (!cn.config.complete() || replaced) {
+            if (cn.index > 0 || replaced) {
+                // Removed, or a different serial number: whatever was stored for its slots no longer belongs
+                // to anything, and nothing may dry or switch by itself on a printer it was not set up for.
                 ams::forget_printer(cn.index);
                 bambu::forget_printer(cn.index);
                 cali::forget_printer(cn.index);
                 usage::forget_printer(cn.index);
                 autodry::forget_printer(cn.index);
             }
+        }
+        if (!cn.config.complete()) {
             set_link(cn, state::PrinterLink::NotConfigured);
             uint32_t bits = 0;
             while (!(bits & kNotifyReload)) xTaskNotifyWait(0, UINT32_MAX, &bits, portMAX_DELAY);

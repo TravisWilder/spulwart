@@ -251,6 +251,8 @@ Spool duplicate_of(const Spool &s)
     d.archived = false;
     d.place = 0;
     d.out = false;
+    d.dried = d.dry_from = d.used_at = 0;
+    d.kept_min = 0;
     d.created = 0;
     d.updated = 0;
     return d;
@@ -337,8 +339,23 @@ void to_json(const Spool &s, JsonObject o)
     o["note"] = text(s.note);
     o["bambu"] = text(s.bambu);
     o["archived"] = s.archived;
+    if (s.dried > 0) {
+        o["dried"] = s.dried;
+        if (s.kept_min > 0) o["kept_min"] = s.kept_min;
+        if (s.dry_from > 0) o["dry_from"] = s.dry_from;
+    }
+    if (s.used_at > 0) o["used_at"] = s.used_at;
     o["created"] = s.created;
     o["updated"] = s.updated;
+}
+
+void history_from_json(JsonObjectConst in, Spool &s)
+{
+    const bool dried = s.dried > 0;
+    s.dry_from = dried ? in["dry_from"] | static_cast<int64_t>(0) : 0;
+    s.kept_min = dried ? in["kept_min"] | static_cast<int32_t>(0) : 0;
+    if (s.kept_min < 0 || s.kept_min > kMaxKeptMin) s.kept_min = 0;
+    s.used_at = in["used_at"] | static_cast<int64_t>(0);
 }
 
 ParseError from_json(JsonObjectConst in, Spool &s, bool with_meta)
@@ -448,6 +465,19 @@ ParseError from_json(JsonObjectConst in, Spool &s, bool with_meta)
         t.archived = archived.as<bool>();
     }
 
+    // The date can be entered by hand (dried in a separate dryer); it starts counting anew.
+    JsonVariantConst dried = in["dried"];
+    if (!dried.isNull()) {
+        if (!dried.is<int64_t>()) return {"dried", "invalid"};
+        const int64_t at = dried.as<int64_t>();
+        if (at < 0) return {"dried", "range"};
+        if (at != t.dried) {
+            t.dried = at;
+            t.dry_from = 0;
+            t.kept_min = 0;
+        }
+    }
+
     if (t.stock() && !t.unused()) return {"count", "stock"};
 
     if (with_meta) {
@@ -456,6 +486,7 @@ ParseError from_json(JsonObjectConst in, Spool &s, bool with_meta)
         t.id = id.as<uint32_t>();
         t.created = in["created"] | static_cast<int64_t>(0);
         t.updated = in["updated"] | static_cast<int64_t>(0);
+        history_from_json(in, t);
     }
     s = t;
     return {};

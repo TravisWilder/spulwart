@@ -1,4 +1,5 @@
 #include "web.hpp"
+#include "updater.hpp"
 
 #include "crash.hpp"
 #include "diag.hpp"
@@ -17,6 +18,7 @@
 
 #include "drying.hpp"
 #include "json_alloc.hpp"
+#include "core/access.hpp"
 #include "core/json_text.hpp"
 #include "ams.hpp"
 #include "apikeys.hpp"
@@ -44,6 +46,7 @@
 #include "state.hpp"
 #include "ui.hpp"
 #include "inventory.hpp"
+#include "lwip/sockets.h"
 #include "web_internal.hpp"
 
 // Web app (Svelte, one file, gzip), built from webapp/ by docker/run.sh.
@@ -102,8 +105,7 @@ void token_hash(const char *token, uint8_t out[32])
     size_t n = 0;
     psa_hash_compute(PSA_ALG_SHA_256, reinterpret_cast<const uint8_t *>(token), strlen(token), out, 32, &n);
 }
-int g_failed_logins = 0;
-int64_t g_login_blocked_until_us = 0;
+core::access::LoginGuard g_login_guard;   // HTTP server task only
 esp_timer_handle_t g_restart_timer = nullptr;
 
 // ---------------------------------------------------------------- Helpers
@@ -188,6 +190,10 @@ Session *find_session(httpd_req_t *req)
         uint8_t diff = 0;
         for (int i = 0; i < 32; i++) diff |= s.hash[i] ^ hash[i];
         if (diff != 0) continue;
+        if (clock_set() && s.created == 0) {   // signed in before the clock was set: it ages from now on
+            s.created = static_cast<uint32_t>(now);
+            save_sessions();
+        }
         if (clock_set() && s.created != 0 && now - static_cast<int64_t>(s.created) > kSessionLifetimeS) {
             s = {};
             save_sessions();
@@ -275,25 +281,49 @@ esp_err_t get_session(httpd_req_t *req)
     return send_json(req, doc);
 }
 
-// Check the password, with an increasing delay after failed attempts. true = correct; otherwise
-// the response has already been sent (wrong_status: 401 signs the web app out).
+// The sender of a request as a number: the same address gives the same number. Only for counting
+// failed sign-ins per sender; the address itself is neither kept nor logged.
+uint32_t sender(httpd_req_t *req)
+{
+    sockaddr_storage addr = {};
+    socklen_t len = sizeof(addr);
+    const int fd = httpd_req_to_sockfd(req);
+    if (fd < 0 || getpeername(fd, reinterpret_cast<sockaddr *>(&addr), &len) != 0) return 0;
+    const uint8_t *p = nullptr;
+    size_t n = 0;
+    if (addr.ss_family == AF_INET) {
+        p = reinterpret_cast<const uint8_t *>(&reinterpret_cast<const sockaddr_in *>(&addr)->sin_addr);
+        n = 4;
+    }
+#if LWIP_IPV6
+    if (addr.ss_family == AF_INET6) {
+        p = reinterpret_cast<const uint8_t *>(&reinterpret_cast<const sockaddr_in6 *>(&addr)->sin6_addr);
+        n = 16;
+    }
+#endif
+    uint32_t h = 2166136261u;   // FNV-1a
+    for (size_t i = 0; i < n; i++) h = (h ^ p[i]) * 16777619u;
+    return n > 0 ? h : 0;
+}
+
+// Check the password, with an increasing delay after failed attempts (per sender, core::access::LoginGuard).
+// true = correct; otherwise the response has already been sent (wrong_status: 401 signs the web app out).
 bool password_ok(httpd_req_t *req, const std::string &password, const char *wrong_status, esp_err_t &result)
 {
-    const int64_t now = esp_timer_get_time();
-    if (now < g_login_blocked_until_us) {
+    const int64_t now = esp_timer_get_time() / 1000;
+    const uint32_t who = sender(req);
+    if (g_login_guard.blocked(who, now)) {
         result = send_error(req, "429 Too Many Requests", "wait");
         return false;
     }
     if (!settings::check_password(password)) {
-        g_failed_logins++;
-        const int wait_s = g_failed_logins < 7 ? (1 << g_failed_logins) : 60;
-        g_login_blocked_until_us = now + static_cast<int64_t>(wait_s) * 1000000;
+        g_login_guard.failed(who, now);
         ESP_LOGW(TAG, "Login failed");
         events::add(events::Kind::LoginFailed);
         result = send_error(req, wrong_status, "wrong_password");
         return false;
     }
-    g_failed_logins = 0;
+    g_login_guard.passed(who);
     return true;
 }
 
@@ -729,15 +759,21 @@ esp_err_t post_config(httpd_req_t *req)
         return send_error(req, "400 Bad Request", "invalid_value");
     }
 
+    // What could not be stored is reported at the end; a response "saved" for something that is gone
+    // after the next start helps nobody.
+    bool stored = true;
+    const auto put = [&stored](const char *key, const std::string &value) {
+        stored = settings::set_str(key, value) == ESP_OK && stored;
+    };
     if (!new_password.empty()) {
-        settings::set_password(new_password);
+        if (settings::set_password(new_password) != ESP_OK) return send_error(req, "500 Internal Server Error", "storage");
         clear_sessions();   // end all sessions
     }
     // Can only be turned off after a password has been set (never open during initial setup).
     if (has_open && want_open != g_web_open.load() && settings::password_set()) {
-        settings::set_str(settings::kWebOpen, want_open ? "1" : "");
+        put(settings::kWebOpen, want_open ? "1" : "");
         g_web_open = want_open;
-        settings::set_str(settings::kWebControl, "");   // must be allowed anew each time
+        put(settings::kWebControl, "");   // must be allowed anew each time
         g_web_control = false;
         ESP_LOGW(TAG, "Web access %s", want_open ? "WITHOUT a password" : "with a password again");
     }
@@ -745,41 +781,45 @@ esp_err_t post_config(httpd_req_t *req)
     bool restart = false;
     bool printer_changed = false;
     if (ssid && settings::get_str(settings::kWifiSsid) != ssid) {
-        settings::set_str(settings::kWifiSsid, ssid);
+        put(settings::kWifiSsid, ssid);
         restart = true;
     }
     if (wpass && *wpass) {
-        settings::set_str(settings::kWifiPass, wpass);
+        put(settings::kWifiPass, wpass);
         restart = true;
     }
     if (host && settings::get_str(settings::kHostname, settings::kDefaultHostname) != host) {
-        settings::set_str(settings::kHostname, host);
+        put(settings::kHostname, host);
         restart = true;
     }
     if (tz) {
-        settings::set_str(settings::kTimezone, tz);
-        settings::set_str(settings::kTimezoneName, tz_name ? tz_name : "");   // the city belongs to the rule
+        put(settings::kTimezone, tz);
+        put(settings::kTimezoneName, tz_name ? tz_name : "");   // the city belongs to the rule
         setenv("TZ", tz, 1);
         tzset();
     }
-    if (has_screen_off) ui::set_screen_off(screen_off);
-    if (has_brightness) ui::set_brightness(brightness);
-    if (in["rotated"].is<bool>()) ui::set_rotated(in["rotated"].as<bool>());
+    if (has_screen_off) stored = ui::set_screen_off(screen_off) && stored;
+    if (has_brightness) stored = ui::set_brightness(brightness) && stored;
+    if (in["rotated"].is<bool>()) stored = ui::set_rotated(in["rotated"].as<bool>()) && stored;   // false: display busy
     if (lang) {
-        settings::set_str(settings::kLanguage, lang);
+        put(settings::kLanguage, lang);
         i18n::set_lang(i18n::parse(lang));
         state::update([&](state::Common &s) { strlcpy(s.lang, lang, sizeof(s.lang)); });
     }
     if (pname && settings::get_str(settings::kPrinterName) != pname) {
-        settings::set_str(settings::kPrinterName, pname);
+        put(settings::kPrinterName, pname);
         printer_changed = true;
     }
     const bool endpoint_changed = (phost && settings::get_str(settings::kPrinterHost) != phost) ||
                                   (pserial && settings::get_str(settings::kPrinterSerial) != pserial);
-    if (phost) settings::set_str(settings::kPrinterHost, phost);
-    if (pserial) settings::set_str(settings::kPrinterSerial, pserial);
+    // A different serial number is a different printer: nothing dries by itself on it (see web_printers.cpp).
+    if (const std::string old = settings::get_str(settings::kPrinterSerial); pserial && !old.empty() && old != pserial) {
+        for (const char *key : {settings::kDryAuto, settings::kDryGoals, settings::kDryPlan}) settings::erase(key);
+    }
+    if (phost) put(settings::kPrinterHost, phost);
+    if (pserial) put(settings::kPrinterSerial, pserial);
     if (pcode && *pcode) {
-        settings::set_str(settings::kPrinterCode, pcode);
+        put(settings::kPrinterCode, pcode);
         printer_changed = true;
     }
     if (endpoint_changed) {
@@ -793,6 +833,7 @@ esp_err_t post_config(httpd_req_t *req)
     if (restart) {
         schedule_restart();
     }
+    if (!stored) return send_error(req, "500 Internal Server Error", "storage");
 
     JsonDocument out(json_alloc());
     out["ok"] = true;
@@ -863,7 +904,8 @@ esp_err_t post_backup_import(httpd_req_t *req)
     if (!authorized(req)) return deny(req);
     std::string body;
     JsonDocument in(json_alloc());
-    if (!read_body(req, body, 12288) || deserializeJson(in, body)) {
+    // The file travels as a JSON string: a little larger than the file itself.
+    if (!read_body(req, body, backup::kMaxFile + 2048) || deserializeJson(in, body)) {
         return send_error(req, "400 Bad Request", "bad_request");
     }
     body.assign(body.size(), '\0');
@@ -1065,6 +1107,9 @@ esp_err_t get_live(httpd_req_t *req)
     doc["version"] = esp_app_get_description()->version;
     doc["uptime_s"] = esp_timer_get_time() / 1000000;
     internal::put_printers(doc["printers"].to<JsonArray>());
+    char found[24];
+    updater::available(found, sizeof(found));
+    if (found[0] != '\0') doc["new_version"] = core::text(found);   // announced only, installed on request
     const ota::Progress p = ota::progress();
     if (p.phase != ota::Phase::Idle) {
         JsonObject u = doc["update"].to<JsonObject>();
@@ -1276,6 +1321,7 @@ esp_err_t start()
     internal::register_events(server);
     internal::register_access(server);
     internal::register_update(server);
+    internal::register_log(server);
     return ESP_OK;
 }
 

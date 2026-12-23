@@ -113,6 +113,8 @@ Spulwart understands the printer thanks to projects that describe its protocol p
 - **[RFID-Tag-Guide](https://github.com/Bambu-Research-Group/RFID-Tag-Guide):** layout of the tags on Bambu spools
 - **[OpenPrintTag](https://github.com/OpenPrintTag/openprinttag-specification):** the open tag format by Prusa Research
 
+Ideas for weighing and for drying per spool come from **[SpoolmanScale](https://github.com/Niko11111/SpoolmanScale)**: asking when a weight does not fit, undo, the bag weight and the traffic light for drying. Only the ideas, no code or texts.
+
 ## Made with the help of AI
 
 Source code, tests and documentation of Spulwart were created with the help of artificial intelligence (AI). The [list of all features](docs/en/features.md) says what has not yet been tested on the real device.

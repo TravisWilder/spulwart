@@ -67,6 +67,12 @@ bool find_entry(const uint8_t *cd, size_t n, const char *name, Entry &out)
     return false;
 }
 
+bool sizes_fit(const Entry &e)
+{
+    if (e.method == 0) return e.size == e.compressed;
+    return e.method == 8;
+}
+
 size_t local_header_size(const uint8_t *lh, size_t n)
 {
     if (n < kLocalHeaderSize || le32(lh) != kSigLocal) return 0;

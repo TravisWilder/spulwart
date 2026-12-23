@@ -35,8 +35,11 @@ spool = {
     "location": S, "place": d(I, "0 = no fixed place"), "out": d(B, "Taken out of its storage location"),
     "tag": d(S, "UID of the NFC tag, hex"), "tags": d(arr(S), "Further tags"), "note": S, "slicer_profile": S,
     "profile_id": d(S, "Filament profile of the printer"), "count": d(I, "Stock: number of identical unopened spools"), "archived": d(B, "Used up"),
+    "dried": d(I, "Unix time of the last drying, 0 = unknown; a new value restarts the counting of dry_from and kept_min"),
 }
 read_only = {"remaining_g": d(I, "Filament left"), "weigh_needed": B, "printed_g": N,
+             "dry_from": d(I, "In dry air since (Unix time)"), "kept_min": d(I, "Minutes in dry air since the drying, without the current stay"),
+             "used_at": d(I, "Last print (Unix time)"),
              "printer": d(S, "Only in the answer to save, if the spool is in a slot: what happens at the printer (sent, waiting, printing, no_profile, failed, …)"),
              "created": d(I, "Unix time"), "updated": d(I, "Unix time")}
 read_only = {k: v | {"readOnly": True} for k, v in read_only.items()}

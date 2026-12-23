@@ -8,6 +8,7 @@
   const fresh = $derived(outdated(live.st) && !running(live.st));
   let hidden = $state(false);   // message about the result dismissed
   let ask = $state(false);      // there is unsaved input: do not reload automatically
+  let seen = $state('');        // announced version dismissed
 
   $effect(() => { if (running(live.st)) hidden = false; });
   $effect(() => {
@@ -27,6 +28,13 @@
   });
 </script>
 
+{#if live.st.found && live.st.found !== seen && !text}
+  <div class="bar">
+    <span role="status">{t('upd_new_bar', { v: live.st.found })}</span>
+    <a class="small" href="#settings/update">{t('upd_new_go')}</a>
+    <button class="small sec" onclick={() => (seen = live.st.found)}>{t('close')}</button>
+  </div>
+{/if}
 {#if text && (fresh || !hidden)}
   <div class={['bar', fresh && 'ok', (u?.phase === 'failed' || live.st.reach === 'lost') && 'bad', u?.phase === 'unchanged' && 'warn']}>
     <span role="status">{text}</span>

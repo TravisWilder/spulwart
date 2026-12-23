@@ -160,6 +160,7 @@ Once after assembly. You need a known weight, ideally 500 g or more; a full drin
 1. Tap the scale reading at the bottom of the display and then **Calibrate**.
 2. Empty the scale and tap **Set zero**.
 3. Put the weight on, enter it in grams and tap the tick.
+4. Take the weight off and put it on again. If the scale shows 0 g and then your weight, tap **Looks right**, otherwise **Again**.
 
 In the browser you can do the same under **Settings → Scale**. If the empty scale does not show 0 later on, **Tare** is enough.
 
@@ -211,6 +212,20 @@ It also works the other way round: tap the slot first, then scan the spool. With
 3. Tap **Store**. The display suggests a location and then shows the number of the place in large digits.
 
 ![Spool 2 stored: shelf, place 4.](img/d-stored.png)
+
+### The weight does not fit
+
+If the spool is heavier than expected, Spulwart does not save but asks:
+
+- **In a bag:** You weighed it together with its bag or box. Spulwart deducts that weight. Enter what your bag with desiccant weighs once in the browser under **Settings → Scale**.
+- **Different spool:** The spool on the scale is not the one you scanned. Enter its number or scan its tag.
+- **Save anyway:** The weight is right, the old figure was wrong.
+
+If you simply take the spool off, nothing is saved. You also set under **Settings → Scale** from how many grams Spulwart asks.
+
+![Question on the display: the spool is heavier than expected and was not saved.](img/d-heavy.png)
+
+If you notice a mistake only after saving, tap **Undo**; on the card of a spool it is behind **Change** next to the weight. This works until the next weighing, in the browser too.
 
 ### The spool is empty
 
@@ -271,6 +286,23 @@ Drying ends with the time window at the latest, even if Spulwart fails, because 
 > [!WARNING]
 > **Safety:** When Spulwart dries by itself, an AMS heats without anyone approving or watching. Only switch this on if you can justify it, for example with a smoke detector and nothing flammable nearby.
 
+### When a spool should be dried again
+
+_(not yet tested on the device)_
+
+Once an AMS has heated for at least half as long as manual drying suggests, Spulwart enters **Last dried** for all spools inside. It also counts if you started the drying at the printer or in Bambu Studio. If you dry elsewhere, open the spool in the browser and tap **Dried today**.
+
+The **Overview** page names the spools whose turn it is again: yellow means soon, red means due. These are the days by default; you can change them there under **Limits in days**:
+
+| Material | yellow | red |
+|---|---|---|
+| PA, PPA, PVA | 7 | 14 |
+| PETG, PC, TPU | 30 | 60 |
+| ABS, ASA, PP | 60 | 120 |
+| PLA and others | 90 | 180 |
+
+This is a rough guide. How fast filament really gets damp depends on your room. At a location ticked as **Kept dry** and in an AMS with at most 25 % humidity, a day counts only as a quarter. Spools without an entry get no traffic light; `no:dried` in the search box finds them.
+
 ### Pausing or cancelling a print
 
 Tap the line with the printer's name. The card of the print job has **Pause** and **Stop**; Stop asks for confirmation. In the browser the same buttons are on the **Status** page. This needs the write access from step 4.
@@ -312,6 +344,8 @@ With a microSD card (FAT32) in the device, settings and inventory are saved to i
 
 Upload new firmware under **Settings → Update**: the file `spulwart-<version>.bin` from the [releases page](https://github.com/TravisWilder/spulwart/releases), or `firmware/build/spulwart.bin` if you built it yourself. The new version is running after about half a minute. If it does not start properly, the device returns to the old one. A running print is not affected.
 
+Spulwart can also fetch the update itself. Once a day it asks the project's releases on GitHub whether there is a newer version, and says so in the browser and on the display. **Install** under **Settings → Update** then loads it, checks its signature and restarts; nothing is installed by itself, and not during a print. For this the device contacts GitHub, which sees its internet address as with any download. You can turn the daily check off there, or enter a source and key of your own. _(not yet tested on the device)_
+
 If the web interface can no longer be reached, choose **Update** on the [install page](https://traviswilder.github.io/spulwart/) with the device connected by USB. Settings and inventory stay. _(not yet tested on the device)_
 
 ## 12 Troubleshooting
@@ -322,6 +356,7 @@ If the web interface can no longer be reached, choose **Update** on the [install
 | “wrong access code” | Read the code on the printer again and enter it. It changes, for example, when you create a new one on the printer. |
 | NFC reader “not found” | Check the cable and power, then the switches on the module (SPI). Spulwart tries again every few seconds. |
 | Tag “not writable” | It is write-protected or a different type. NTAG213, 215 and 216 can be written. |
+| A note about the reader or the scale at the bottom of the display | Tap it. The card explains what you can check. |
 | Scale shows nonsense | Check that the load cell is free and nothing touches it. Then calibrate again. |
 | Printer rejects a setting | Repeat the test under **Printer write access**. Without a revocation list, the printer only knows the certificate again after a restart once Bambu Studio has connected. |
 | `spulwart.local` does not open | Look up the device's address on your router's page and enter it directly. Some networks do not pass such names on between subnets. |

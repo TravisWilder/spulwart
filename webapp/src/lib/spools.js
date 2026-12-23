@@ -93,6 +93,8 @@ export const CSV_COLUMNS = [
   ['csv_slot', (s, slots) => slots[s.id] ?? ''],
   ['csv_tags', (s) => allTags(s).join(' ')],
   ['note', (s) => s.note],
+  ['col_dried', (s) => day(s.dried)],
+  ['col_used_at', (s) => day(s.used_at)],
   ['csv_created', (s) => day(s.created)],
   ['archived', (s) => (s.archived ? 1 : 0)],
 ];

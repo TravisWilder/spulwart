@@ -18,6 +18,7 @@
 #include "events.hpp"
 #include "core/ftp_list.hpp"
 #include "core/gcode_layers.hpp"
+#include "core/refill.hpp"
 #include "core/zipdir.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -38,7 +39,7 @@ namespace {
 
 const char *TAG = "usage";
 const char *kNs = "usage";
-constexpr uint8_t kVersion = 1;
+constexpr uint8_t kVersion = 2;   // 2: lines with refills (0.37.3)
 constexpr int kFetchAttempts = 3;
 constexpr TickType_t kRetryDelay = pdMS_TO_TICKS(30000);
 constexpr size_t kMaxListing = 32 * 1024;
@@ -48,6 +49,35 @@ constexpr int64_t kSettleUs = 20LL * 1000000;   // delay after connecting to the
 constexpr int64_t kLayersWaitUs = 10LL * 60 * 1000000;   // how long a cancel waits for the G-code
 // Sum from the G-code versus length from the slicer: further apart = don't use the table.
 constexpr float kMinRatio = 0.6f, kMaxRatio = 1.5f;
+
+// Layouts up to 0.37.2, converted when read: a print running during the update loses nothing.
+struct LineV1 {
+    uint16_t slot;
+    uint8_t filament;
+    uint32_t spool;
+    float grams;
+};
+struct PersistV1 {
+    uint8_t version;
+    core::job::Job job;
+    Source source;
+    uint8_t count;
+    LineV1 lines[8];
+    char file[64];
+};
+struct ItemV1 {
+    uint32_t spool;
+    int32_t dg;
+};
+struct RecordV1 {
+    int64_t time;
+    char name[48];
+    Outcome outcome;
+    Source source;
+    uint8_t percent;
+    uint8_t count;
+    ItemV1 items[4];
+};
 
 // Saved running job (NVS blob "job").
 struct Persist {
@@ -84,6 +114,12 @@ struct Ctx {
     bool scan_titled = false;
     int scan_checked = 0, scan_matches = 0;   // last scan of the files, for diagnostics
     int64_t started_us = 0;      // start of the job, 0 = was already running when the device started
+    // Automatic refill (not in NVS; the lines it adds are)
+    core::refill::Detector refill;
+    uint16_t active = core::slot::kNone;     // last reported active slot, also "none"
+    uint16_t out_seen[4] = {core::slot::kNone, core::slot::kNone, core::slot::kNone, core::slot::kNone};   // runout messages shown now
+    Switch switches[kMaxSwitches];
+    int switch_count = 0, switches_total = 0;
 #if CONFIG_SPULWART_DEV_API
     ReadTest test;               // protected by mu
 #endif
@@ -177,7 +213,8 @@ void save_history_locked(Ctx *g)
 {
     nvs_handle_t h;
     if (nvs_open(kNs, NVS_READWRITE, &h) != ESP_OK) return;
-    nvs_set_blob(h, Key(g, "hist"), g->hist, g->hist_count * sizeof(Record));
+    nvs_set_blob(h, Key(g, "rec"), g->hist, g->hist_count * sizeof(Record));
+    nvs_erase_key(h, Key(g, "hist"));   // list in the layout up to 0.37.2
     nvs_commit(h);
     nvs_close(h);
 }
@@ -187,15 +224,60 @@ void load(Ctx *g)
     nvs_handle_t h;
     if (nvs_open(kNs, NVS_READONLY, &h) != ESP_OK) return;
     size_t len = sizeof(g->hist);
-    if (nvs_get_blob(h, Key(g, "hist"), g->hist, &len) == ESP_OK && len % sizeof(Record) == 0) {
+    if (nvs_get_blob(h, Key(g, "rec"), g->hist, &len) == ESP_OK && len % sizeof(Record) == 0) {
         g->hist_count = static_cast<int>(len / sizeof(Record));
-        for (int i = 0; i < g->hist_count; i++) g->hist[i].time = std::max<int64_t>(g->hist[i].time, 0);   // from an earlier run
+    } else if (nvs_get_blob(h, Key(g, "hist"), nullptr, &len) == ESP_OK && len % sizeof(RecordV1) == 0 &&
+               len <= kHistory * sizeof(RecordV1)) {
+        // Up to 0.37.2: four spools per print, no refills. Stored in the new layout with the next print.
+        RecordV1 *old = static_cast<RecordV1 *>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (old != nullptr && nvs_get_blob(h, Key(g, "hist"), old, &len) == ESP_OK) {
+            g->hist_count = static_cast<int>(len / sizeof(RecordV1));
+            for (int i = 0; i < g->hist_count; i++) {
+                Record &r = g->hist[i];
+                r = Record{};
+                r.time = old[i].time;
+                memcpy(r.name, old[i].name, sizeof(r.name));
+                r.name[sizeof(r.name) - 1] = '\0';
+                r.outcome = old[i].outcome;
+                r.source = old[i].source;
+                r.percent = old[i].percent;
+                r.count = std::min<uint8_t>(old[i].count, 4);
+                for (int k = 0; k < r.count; k++) r.items[k] = Item{old[i].items[k].spool, old[i].items[k].dg, 0, 0};
+            }
+        }
+        heap_caps_free(old);
+    }
+    for (int i = 0; i < g->hist_count; i++) {
+        g->hist[i].time = std::max<int64_t>(g->hist[i].time, 0);   // from an earlier run
+        g->hist[i].count = std::min<uint8_t>(g->hist[i].count, kMaxItems);
     }
     uint32_t done = 0;
     nvs_get_u32(h, Key(g, "done"), &done);
     Persist &p = g->cur;   // read directly into it (not onto the stack)
-    len = sizeof(p);
-    if (nvs_get_blob(h, Key(g, "job"), &p, &len) == ESP_OK && len == sizeof(p) && p.version == kVersion) {
+    len = 0;
+    bool have = false;
+    if (nvs_get_blob(h, Key(g, "job"), nullptr, &len) == ESP_OK && len == sizeof(PersistV1)) {
+        PersistV1 *old = static_cast<PersistV1 *>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (old != nullptr && nvs_get_blob(h, Key(g, "job"), old, &len) == ESP_OK && old->version == 1) {
+            p = Persist{};
+            p.job = old->job;
+            p.source = old->source;
+            p.count = std::min<uint8_t>(old->count, 8);
+            for (int i = 0; i < p.count; i++) {
+                p.lines[i].slot = old->lines[i].slot;
+                p.lines[i].filament = old->lines[i].filament;
+                p.lines[i].spool = old->lines[i].spool;
+                p.lines[i].grams = old->lines[i].grams;
+            }
+            memcpy(p.file, old->file, sizeof(p.file));
+            have = true;
+        }
+        heap_caps_free(old);
+    } else {
+        len = sizeof(p);
+        have = nvs_get_blob(h, Key(g, "job"), &p, &len) == ESP_OK && len == sizeof(p) && p.version == kVersion;
+    }
+    if (have) {
         p.job.key[sizeof(p.job.key) - 1] = '\0';
         p.job.name[sizeof(p.job.name) - 1] = '\0';
         p.job.gcode_file[sizeof(p.job.gcode_file) - 1] = '\0';
@@ -241,7 +323,42 @@ uint16_t slot_from_mapping(uint16_t v, int printer, const state::Printer &p)
     return core::slot::from_printer(v, printer);
 }
 
-// Rebuild the lines from the slot mapping; known grams are kept.
+// Line that takes over from line i (same filament), -1 = line i is the last one.
+int next_line(const Persist &c, int i)
+{
+    for (int k = i + 1; k < c.count; k++) {
+        if (c.lines[k].filament == c.lines[i].filament) return k;
+    }
+    return -1;
+}
+
+// Another spool goes on with the filament of line `from`.
+bool add_refill_locked(Ctx *g, int from, uint16_t slot, bool runout)
+{
+    Persist &c = g->cur;
+    if (c.count >= kMaxLines) {
+        ESP_LOGW(TAG, "Refill not recorded: too many lines");
+        return false;
+    }
+    Line &l = c.lines[c.count];
+    l = Line{};
+    l.slot = slot;
+    l.filament = c.lines[from].filament;
+    l.spool = ams::spool_in(slot);
+    l.grams = c.lines[from].grams;
+    l.from_layer = static_cast<uint16_t>(std::clamp(g->layer, 0, 0xFFFF));
+    l.from_percent = static_cast<uint8_t>(std::clamp(c.job.percent, 0, 100));
+    l.flags = kRefill | (runout ? kRunout : 0);
+    c.count++;
+    g->dirty = true;
+    events::add(events::Kind::Refill, {.spool = l.spool, .slot = slot, .value = l.from_layer, .printer = g->printer});
+    ESP_LOGI(TAG, "Refill: filament %d goes on from slot %04x at layer %d, %d %% (slot %04x %s)", l.filament, slot,
+             l.from_layer, l.from_percent, c.lines[from].slot, runout ? "reported empty" : "not reported empty");
+    return true;
+}
+
+// Rebuild the lines from the slot mapping; known grams and refills are kept. A mapping that names
+// another slot while the print is well under way is a refill, too.
 void build_lines_locked(Ctx *g)
 {
     Persist &c = g->cur;
@@ -249,27 +366,133 @@ void build_lines_locked(Ctx *g)
     const int old_count = c.count;
     memcpy(old, c.lines, sizeof(old));
     c.count = 0;
+    uint16_t slots[core::job::kMaxFilaments];
     state::read_printer(g->printer, [&](const state::Printer &p) {
-        for (int i = 0; i < c.job.mapping_count && c.count < kMaxLines; i++) {
-            const uint16_t slot = slot_from_mapping(c.job.mapping[i], g->printer, p);
-            if (slot == core::job::kNoSlot) continue;
-            Line &l = c.lines[c.count++];
-            l = Line{};
-            l.slot = slot;
-            l.filament = static_cast<uint8_t>(i + 1);
-            for (int k = 0; k < old_count; k++) {
-                if (old[k].filament == l.filament) l.grams = old[k].grams;
+        for (int i = 0; i < c.job.mapping_count; i++) slots[i] = slot_from_mapping(c.job.mapping[i], g->printer, p);
+        return 0;
+    });
+    const bool under_way = g->layer >= 2;
+    struct Moved {
+        int line;
+        uint16_t slot;
+    } moved[core::job::kMaxFilaments];
+    int moved_count = 0;
+    for (int i = 0; i < c.job.mapping_count; i++) {
+        const uint16_t slot = slots[i];
+        if (slot == core::job::kNoSlot) continue;
+        const uint8_t filament = static_cast<uint8_t>(i + 1);
+        bool known = false;
+        float grams = -1;
+        for (int k = 0; k < old_count; k++) {
+            if (old[k].filament != filament) continue;
+            known |= old[k].slot == slot;
+            grams = old[k].grams;
+        }
+        const int first = c.count;
+        const bool has = std::any_of(old, old + old_count, [&](const Line &o) { return o.filament == filament; });
+        if (has && (known || under_way)) {
+            // Keep the filament's lines as they are (with refills).
+            for (int k = 0; k < old_count && c.count < kMaxLines; k++) {
+                if (old[k].filament == filament) c.lines[c.count++] = old[k];
             }
+            if (!known && c.count > first) moved[moved_count++] = {c.count - 1, slot};
+            continue;
+        }
+        if (c.count >= kMaxLines) break;
+        Line &l = c.lines[c.count++];
+        l = Line{};
+        l.slot = slot;
+        l.filament = filament;
+        l.grams = grams;
+    }
+    for (int i = 0; i < moved_count; i++) add_refill_locked(g, moved[i].line, moved[i].slot, g->refill.is_out(c.lines[moved[i].line].slot));
+    // A spool that was replaced keeps its line even if its slot is filled anew during the print.
+    for (int i = 0; i < c.count; i++) {
+        if (c.lines[i].spool == 0 || next_line(c, i) < 0) c.lines[i].spool = ams::spool_in(c.lines[i].slot);
+    }
+}
+
+// --- Automatic refill --------------------------------------------------------
+
+core::refill::Content content_of(const state::Printer &p, uint16_t slot)
+{
+    core::refill::Content c;
+    c.slot = slot;
+    if (const state::Tray *t = state::find_tray(p, slot)) {
+        c.rgb = t->rgb;
+        strlcpy(c.material, t->material, sizeof(c.material));
+    }
+    return c;
+}
+
+// Follow the slot that feeds the extruder while a job runs. Every change goes to the log and to the
+// list for /api/usage, so that a print shows what this printer really reports.
+void watch_slot_locked(Ctx *g)
+{
+    Persist &c = g->cur;
+    uint16_t active = core::slot::kNone;
+    uint16_t out[4];
+    int out_count = 0;
+    core::refill::Content now, lines[core::job::kMaxFilaments];
+    int line_of[core::job::kMaxFilaments], n = 0;
+    state::read_printer(g->printer, [&](const state::Printer &p) {
+        active = p.active_slot;
+        for (int i = 0; i < p.hms_count && out_count < 4; i++) {
+            int unit, tray;
+            if (core::refill::runout(p.hms[i], &unit, &tray)) out[out_count++] = core::slot::make(g->printer, unit, tray);
+        }
+        now = content_of(p, active);
+        for (int i = 0; i < c.count && n < core::job::kMaxFilaments; i++) {
+            if (next_line(c, i) >= 0) continue;   // an earlier spool of this filament
+            line_of[n] = i;
+            lines[n++] = content_of(p, c.lines[i].slot);
         }
         return 0;
     });
-    for (int i = 0; i < c.count; i++) c.lines[i].spool = ams::spool_in(c.lines[i].slot);
+    // A message counts once, when it appears.
+    for (int i = 0; i < out_count; i++) {
+        if (std::find(std::begin(g->out_seen), std::end(g->out_seen), out[i]) != std::end(g->out_seen)) continue;
+        ESP_LOGI(TAG, "Printer reports slot %04x empty at layer %d, %d %%", out[i], g->layer, c.job.percent);
+        g->refill.ran_out(out[i]);
+    }
+    for (int i = 0; i < 4; i++) g->out_seen[i] = i < out_count ? out[i] : core::slot::kNone;
+    if (active == g->active) return;
+    Switch sw;
+    sw.from = g->active;
+    sw.to = active;
+    sw.layer = static_cast<uint16_t>(std::clamp(g->layer, 0, 0xFFFF));
+    sw.percent = static_cast<uint8_t>(std::clamp(c.job.percent, 0, 100));
+    g->active = active;
+    if (active != core::slot::kNone) {
+        const core::refill::Found f = g->refill.active(lines, n, now);
+        // Not before the first layer: until then the filament of the print before may still be loaded.
+        if (f.line >= 0 && g->layer >= 1 && add_refill_locked(g, line_of[f.line], active, f.runout)) {
+            sw.refill = kRefill | (f.runout ? kRunout : 0);
+        }
+    }
+    ESP_LOGI(TAG, "Active slot %04x -> %04x at layer %d, %d %%%s", sw.from, sw.to, sw.layer, sw.percent, sw.refill ? " (refill)" : "");
+    if (g->switch_count == kMaxSwitches) {
+        memmove(&g->switches[0], &g->switches[1], (kMaxSwitches - 1) * sizeof(Switch));
+        g->switch_count--;
+    }
+    g->switches[g->switch_count++] = sw;
+    g->switches_total++;
+}
+
+void reset_refill_locked(Ctx *g)
+{
+    g->refill.reset();
+    g->active = core::slot::kNone;
+    std::fill(std::begin(g->out_seen), std::end(g->out_seen), core::slot::kNone);
+    g->switch_count = g->switches_total = 0;
 }
 
 // --- Accounting --------------------------------------------------------------
 
-bool apply_to_spool(uint32_t id, float grams, bool weigh)
+// empty: the spool ran empty, set its remaining amount to 0; *grams then returns what that took.
+bool apply_to_spool(uint32_t id, float *grams_io, bool weigh, bool empty = false)
 {
+    float grams = *grams_io;
     core::Spool s;
     bool found = false;
     inv::read([&](const core::Inventory &inv) {
@@ -279,17 +502,16 @@ bool apply_to_spool(uint32_t id, float grams, bool weigh)
         }
     });
     if (!found) return false;
-    if (weigh) {
-        s.weigh_needed = true;
-    } else {
-        s.add_usage(grams);
+    if (empty) {
+        grams = static_cast<float>(std::max<int32_t>(s.remaining_g(), 0));
+        *grams_io = grams;
     }
+    if (weigh) s.weigh_needed = true;
+    if (grams > 0) s.add_usage(grams);
+    if (const time_t now = time(nullptr); (grams > 0 || weigh) && now > 1700000000) s.used_at = now;
     if (inv::update(s) != core::Result::Ok) return false;
-    if (weigh) {
-        events::add(events::Kind::WeighNeeded, {.spool = id});
-    } else {
-        events::add(events::Kind::Used, {.spool = id, .value = static_cast<int32_t>(grams * 10 + 0.5f)});
-    }
+    if (grams > 0 || empty) events::add(events::Kind::Used, {.spool = id, .value = static_cast<int32_t>(grams * 10 + 0.5f)});
+    if (weigh) events::add(events::Kind::WeighNeeded, {.spool = id});
     return true;
 }
 
@@ -302,13 +524,24 @@ void drop_layers_locked(Ctx *g)
     g->layers_wanted = false;
 }
 
-// Share of filament `filament` up to the reported layer; -1 = table not usable.
-float layer_fraction_locked(Ctx *g, int filament)
+// Share of the filament's grams that the spool of line i used: from where it took over to where the
+// next spool did, otherwise to the end (finished) or to the layer or progress reached.
+// *exact: by the layer table.
+float line_share_locked(Ctx *g, int i, bool finished, int percent, bool *exact)
 {
-    if (g->layers_state != LayerState::Ready || g->layers == nullptr || g->layer <= 0) return -1;
-    const int col = g->layers->column_of(filament);
-    if (col < 0 || !(g->layers_ok & (1u << col))) return -1;
-    return g->layers->fraction(col, g->layer);
+    const Persist &c = g->cur;
+    const Line &l = c.lines[i];
+    const int next = next_line(c, i);
+    const int col = g->layers_state == LayerState::Ready && g->layers != nullptr ? g->layers->column_of(l.filament) : -1;
+    if (col >= 0 && (g->layers_ok & (1u << col)) && (finished || next >= 0 || g->layer > 0)) {
+        const float from = l.from_layer > 0 ? g->layers->fraction(col, l.from_layer) : 0;
+        const float to = next >= 0 ? g->layers->fraction(col, c.lines[next].from_layer) : finished ? 1 : g->layers->fraction(col, g->layer);
+        *exact = true;
+        return std::max(0.0f, to - from);
+    }
+    *exact = false;
+    const int to = next >= 0 ? c.lines[next].from_percent : percent;
+    return std::max(0, to - l.from_percent) / 100.0f;
 }
 
 void push_history_locked(Ctx *g, const Record &r)
@@ -353,29 +586,36 @@ void account_locked(Ctx *g, Outcome outcome)
     events::add(events::Kind::JobEnd, {.value = rec.percent, .printer = g->printer, .text = outcome_name(outcome)});
     for (int i = 0; i < c.count; i++) {
         Line &l = c.lines[i];
-        if (l.spool == 0) l.spool = ams::spool_in(l.slot);   // assigned only during the print
+        const int next = next_line(c, i);
+        if (l.spool == 0 && next < 0) l.spool = ams::spool_in(l.slot);   // assigned only during the print
         if (l.spool == 0) continue;
         const bool known = outcome != Outcome::Unknown && c.source == Source::File && l.grams >= 0;
-        Item it{l.spool, 0};
-        if (known) {
-            float share = percent / 100.0f;
-            if (outcome == Outcome::Failed) {
-                const float f = layer_fraction_locked(g, l.filament);
-                if (f >= 0) {
-                    share = f;
-                    rec.source = Source::Layers;
-                }
-            }
-            const float g_used = l.grams * share;
-            if (g_used <= 0) continue;
-            if (!apply_to_spool(l.spool, g_used, false)) continue;
+        const bool chain = next >= 0 || (l.flags & kRefill) != 0;   // the filament came from more than one spool
+        Item it{l.spool, 0, l.from_layer, static_cast<uint8_t>(l.flags & kRefill ? kItemRefill : 0)};
+        if (next >= 0 && (c.lines[next].flags & kRunout)) {
+            // The printer reported this spool empty: that is more exact than any calculation.
+            float taken = 0;
+            if (!apply_to_spool(l.spool, &taken, false, true)) continue;
+            it.dg = static_cast<int32_t>(taken * 10 + 0.5f);
+            it.flags |= kItemEmptied;
+        } else if (known) {
+            bool exact = false;
+            float g_used = l.grams * line_share_locked(g, i, outcome == Outcome::Finished, percent, &exact);
+            if (outcome == Outcome::Failed && exact) rec.source = Source::Layers;
+            // Split by progress only: an estimate, so ask for the scale as well.
+            const bool weigh = chain && !exact;
+            if (g_used <= 0 && !weigh) continue;
+            if (g_used < 0) g_used = 0;
+            if (!apply_to_spool(l.spool, &g_used, weigh)) continue;
             it.dg = static_cast<int32_t>(g_used * 10 + 0.5f);
+            if (weigh) it.flags |= kItemWeigh;
         } else {
             if (outcome == Outcome::Failed && percent <= 0) continue;   // nothing printed
-            if (!apply_to_spool(l.spool, 0, true)) continue;
+            float none = 0;
+            if (!apply_to_spool(l.spool, &none, true)) continue;
             it.dg = -1;
         }
-        if (rec.count < 4) rec.items[rec.count++] = it;
+        if (rec.count < kMaxItems) rec.items[rec.count++] = it;
     }
     ESP_LOGI(TAG, "Job settled: %s, %d %%, layer %d, source %s, %d spools", outcome_name(outcome), percent,
              g->layer, source_name(rec.source), rec.count);
@@ -385,6 +625,7 @@ void account_locked(Ctx *g, Outcome outcome)
     if (g->hint_us <= g->started_us + 60LL * 1000000) g->hint[0] = '\0';
     g->ending = false;
     drop_layers_locked(g);
+    reset_refill_locked(g);
 }
 
 Outcome outcome_of(core::job::Event e)
@@ -1010,9 +1251,10 @@ void forget_printer(int printer)
     g->ending = g->dirty = g->fetch_wanted = false;
     g->hist_count = 0;
     drop_layers_locked(g);
+    reset_refill_locked(g);
     nvs_handle_t h;
     if (nvs_open(kNs, NVS_READWRITE, &h) != ESP_OK) return;
-    for (const char *k : {"job", "done", "hist"}) nvs_erase_key(h, Key(g, k));
+    for (const char *k : {"job", "done", "hist", "rec"}) nvs_erase_key(h, Key(g, k));
     nvs_commit(h);
     nvs_close(h);
 }
@@ -1041,6 +1283,7 @@ void on_report(int printer, const core::job::Report &r)
         g->cur = Persist{};
         g->cur.job = g->tracker.job();
         drop_layers_locked(g);
+        reset_refill_locked(g);
         g->layer = r.layer > 0 ? r.layer : 0;
         build_lines_locked(g);
         set_done(g, 0);
@@ -1086,6 +1329,7 @@ void on_report(int printer, const core::job::Report &r)
         }
         break;
     }
+    if (g->tracker.active() && !g->ending) watch_slot_locked(g);
     retry_search_locked(g);
     if (g->dirty && (g->tracker.active() || g->ending)) save_job_locked(g);
     if (g->ending && !waiting_locked(g, g->end_event)) account_locked(g, outcome_of(g->end_event));
@@ -1179,10 +1423,11 @@ Current current(int printer)
     for (int i = 0; i < c.count; i++) {
         const Line &l = c.lines[i];
         if (l.grams < 0) continue;
-        const float f = layer_fraction_locked(g, l.filament);
-        out.live_exact[i] = f >= 0;
-        out.live[i] = l.grams * (f >= 0 ? f : c.job.percent / 100.0f);
+        out.live[i] = l.grams * line_share_locked(g, i, false, c.job.percent, &out.live_exact[i]);
     }
+    out.switch_count = g->switch_count;
+    memcpy(out.switches, g->switches, sizeof(out.switches));
+    out.switches_total = g->switches_total;
     return out;
 }
 
@@ -1199,6 +1444,11 @@ int used_units(int printer, int (&units)[core::job::kMaxFilaments])
         if (v == core::job::kNoSlot || (v & 0xFF) == 0xFF) continue;
         known++;
         if ((v >> 8) < 0xFE) units[n++] = v >> 8;   // 0xFE and 0xFF: external spool holders
+    }
+    // A spool that took over by a refill may sit in an AMS the mapping does not name.
+    for (int i = 0; i < g->cur.count && n < core::job::kMaxFilaments; i++) {
+        const Line &l = g->cur.lines[i];
+        if ((l.flags & kRefill) && !core::slot::external(l.slot)) units[n++] = core::slot::unit_of(l.slot);
     }
     return known > 0 ? n : -1;
 }

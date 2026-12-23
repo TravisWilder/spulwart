@@ -160,6 +160,7 @@ Einmal nach dem Einbau. Du brauchst ein bekanntes Gewicht, am besten 500 g oder 
 1. Tippe unten am Display auf die Anzeige der Waage und dann auf **Kalibrieren**.
 2. Räume die Waage leer und tippe auf **Nullpunkt**.
 3. Lege das Gewicht auf, gib es in Gramm ein und tippe auf den Haken.
+4. Nimm das Gewicht ab und lege es wieder auf. Zeigt die Waage erst 0 g und dann dein Gewicht, tippe auf **Passt**, sonst auf **Nochmal**.
 
 Im Browser geht dasselbe unter **Einstellungen → Waage**. Steht später bei leerer Waage nicht 0, genügt **Tara**.
 
@@ -211,6 +212,20 @@ Andersherum geht es auch: erst das Fach antippen, dann die Spule scannen. Ohne T
 3. Tippe auf **Einlagern**. Das Display schlägt den Ort vor und zeigt danach groß die Nummer des Platzes.
 
 ![Spule 2 eingelagert: Regal, Platz 4.](img/d-stored.png)
+
+### Das Gewicht passt nicht
+
+Ist die Spule schwerer als erwartet, speichert Spulwart nicht, sondern fragt nach:
+
+- **Mit Beutel:** Du hast sie samt Beutel oder Dose gewogen. Spulwart zieht dieses Gewicht ab. Was dein Beutel mit Trockenmittel wiegt, trägst du einmal im Browser unter **Einstellungen → Waage** ein.
+- **Andere Spule:** Auf der Waage liegt nicht die Spule, die du gescannt hast. Gib ihre Nummer ein oder scanne ihren Tag.
+- **Trotzdem speichern:** Das Gewicht stimmt, die alte Angabe war falsch.
+
+Nimmst du die Spule einfach ab, wird nichts gespeichert. Ab wie viel Gramm Spulwart fragt, stellst du ebenfalls unter **Einstellungen → Waage** ein.
+
+![Rückfrage am Display: Die Spule ist schwerer als erwartet und wurde nicht gespeichert.](img/d-heavy.png)
+
+Hast du dich erst nach dem Speichern geirrt, tippe auf **Rückgängig**; auf der Karte einer Spule findest du es hinter **Ändern** neben dem Gewicht. Das geht bis zum nächsten Wiegen, auch im Browser.
 
 ### Spule ist leer
 
@@ -271,6 +286,23 @@ Das Trocknen endet spätestens mit dem Zeitfenster, auch wenn Spulwart ausfällt
 > [!WARNING]
 > **Sicherheit:** Trocknet Spulwart von allein, heizt ein AMS, ohne dass jemand zustimmt oder zusieht. Schalte das nur ein, wenn du das vertreten kannst, zum Beispiel mit Rauchmelder und nichts Brennbarem daneben.
 
+### Wann eine Spule wieder trocknen sollte
+
+_(am Gerät noch nicht geprüft)_
+
+Hat ein AMS mindestens halb so lange geheizt, wie es beim Trocknen von Hand vorgeschlagen wird, trägt Spulwart bei allen Spulen darin **Zuletzt getrocknet** ein. Es zählt auch, wenn du das Trocknen am Drucker oder in Bambu Studio gestartet hast. Trocknest du außerhalb, öffne die Spule im Browser und tippe auf **Heute getrocknet**.
+
+Die Seite **Übersicht** nennt die Spulen, die wieder an der Reihe sind: gelb heißt bald, rot heißt fällig. Ab Werk gelten diese Tage, ändern kannst du sie dort unter **Fristen in Tagen**:
+
+| Material | gelb | rot |
+|---|---|---|
+| PA, PPA, PVA | 7 | 14 |
+| PETG, PC, TPU | 30 | 60 |
+| ABS, ASA, PP | 60 | 120 |
+| PLA und andere | 90 | 180 |
+
+Das sind grobe Richtwerte. Wie schnell Filament wirklich feucht wird, hängt von deinem Raum ab. An einem Lagerort mit dem Haken **Trocken gelagert** und in einem AMS mit höchstens 25 % Feuchte zählt ein Tag nur als Viertel. Spulen ohne Eintrag bekommen keine Ampel; `ohne:getrocknet` im Suchfeld findet sie.
+
 ### Druck anhalten oder abbrechen
 
 Tippe auf die Zeile mit dem Druckernamen. Die Karte des Auftrags hat **Pause** und **Stopp**; Stopp fragt noch einmal nach. Im Browser stehen dieselben Knöpfe auf der Seite **Status**. Das braucht den Schreibzugriff aus Schritt 4.
@@ -312,6 +344,8 @@ Steckt eine microSD-Karte (FAT32) im Gerät, liegen Einstellungen und Inventar v
 
 Neue Firmware lädst du unter **Einstellungen → Update** hoch: die Datei `spulwart-<version>.bin` von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder, wenn du selbst gebaut hast, `firmware/build/spulwart.bin`. Nach etwa einer halben Minute läuft die neue Version. Startet sie nicht richtig, kehrt das Gerät zur alten zurück. Ein laufender Druck wird davon nicht gestört.
 
+Spulwart kann das Update auch selbst holen. Einmal am Tag fragt es bei den Releases des Projekts auf GitHub nach, ob es eine neuere Version gibt, und meldet sie im Browser und auf dem Display. **Installieren** unter **Einstellungen → Update** lädt sie dann, prüft ihre Signatur und startet neu; von selbst wird nichts installiert, und nicht während eines Drucks. Dazu nimmt das Gerät Kontakt zu GitHub auf, das dabei wie bei jedem Download seine Internetadresse sieht. Die tägliche Suche kannst du dort abschalten oder eine eigene Quelle mit eigenem Schlüssel eintragen. _(am Gerät noch nicht geprüft)_
+
 Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähle auf der [Installationsseite](https://traviswilder.github.io/spulwart/) **Update**. Einstellungen und Inventar bleiben. _(am Gerät noch nicht geprüft)_
 
 ## 12 Wenn etwas klemmt
@@ -322,6 +356,7 @@ Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähl
 | „Zugangscode falsch“ | Den Code am Drucker neu ablesen und eintragen. Er ändert sich zum Beispiel, wenn du am Drucker einen neuen erzeugst. |
 | NFC-Leser „nicht gefunden“ | Kabel und Stromversorgung prüfen, dann die Schalter am Modul (SPI). Spulwart versucht es alle paar Sekunden neu. |
 | Tag „nicht beschreibbar“ | Er ist schreibgeschützt oder ein anderer Typ. Zum Beschreiben eignen sich NTAG213, 215 und 216. |
+| Unten am Display steht ein Hinweis zu Leser oder Waage | Darauf tippen. Die Karte erklärt, was du prüfen kannst. |
 | Waage zeigt Unsinn | Prüfen, ob die Wägezelle frei liegt und nichts streift. Dann neu kalibrieren. |
 | Drucker lehnt eine Einstellung ab | Unter **Drucker-Schreibzugriff** den Test wiederholen. Ohne Sperrliste kennt der Drucker das Zertifikat nach einem Neustart erst wieder, wenn Bambu Studio verbunden war. |
 | `spulwart.local` öffnet sich nicht | Auf der Seite deines Routers die Adresse des Geräts nachsehen und direkt eingeben. Manche Netze leiten solche Namen nicht zwischen Teilnetzen weiter. |

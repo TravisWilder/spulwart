@@ -41,9 +41,9 @@
           <table>
             <thead><tr><th>{t('usage_slot')}</th><th>{t('usage_spool')}</th><th class="num">{t('usage_planned')}</th><th class="num">{t('usage_so_far')}</th></tr></thead>
             <tbody>
-              {#each c.lines as l (l.filament)}
+              {#each c.lines as l, i (i)}
                 <tr>
-                  <td>{l.slot_name}</td>
+                  <td>{l.slot_name}{#if l.from_layer !== undefined}<div class="hint">{t(l.runout ? 'usage_refill_out' : 'usage_refill', { n: l.from_layer })}</div>{/if}</td>
                   <td>{#if l.spool}#{l.spool}{:else}<span class="hint">{t('usage_no_spool')}</span>{/if}</td>
                   <td class="num">{l.grams !== undefined ? g1(l.grams) + ' g' : '–'}</td>
                   <td class="num">{l.live_g !== undefined ? g1(l.live_g) + ' g' : '–'}</td>
@@ -64,8 +64,9 @@
           <li>
             <span class="hint when">{when(h.time)}</span>
             <span class="what"><span>{h.name}</span>
-              {#each h.items as it (it.spool)}
-                <span class="badge">#{it.spool} {it.weigh ? t('usage_weigh') : `−${g1(it.g)} g`}</span>
+              {#each h.items as it, k (k)}
+                <span class="badge" title={it.from_layer !== undefined ? t('usage_refill', { n: it.from_layer }) : undefined}>#{it.spool}
+                  {it.g !== undefined ? `−${g1(it.g)} g` : ''}{it.emptied ? ` ${t('usage_emptied')}` : ''}{it.weigh ? ` ${t('usage_weigh')}` : ''}{it.from_layer !== undefined ? ` ${t('usage_from', { n: it.from_layer })}` : ''}</span>
               {/each}
               {#if h.source === 'layers'}<span class="hint">{t('usage_exact')}</span>{/if}
             </span>

@@ -1,5 +1,5 @@
 // Addresses of the views in the hash: #inventory, #settings/update, #settings/printer/0, #spool=17, #location=Regal%20A.
-export const settingsTabs = ['general', 'network', 'printer', 'scale', 'light', 'ha', 'access', 'backup', 'update'];
+export const settingsTabs = ['general', 'network', 'printer', 'scale', 'light', 'ha', 'access', 'backup', 'update', 'log'];
 
 // Up to 0.17, backup and update were tabs of their own: old bookmarks still work.
 const moved = { backup: 'backup', update: 'update' };

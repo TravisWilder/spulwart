@@ -83,5 +83,8 @@ TagKind kind_from(uint8_t sak, const uint8_t *version, size_t version_len);
 const char *kind_name(TagKind k);
 // Usable bytes for NDEF (user memory), 0 = unknown or not writable.
 size_t user_bytes(TagKind k);
+// Bytes that may be read and written: what the tag claims, but never more than the chip has.
+// An unknown chip (user_bytes 0) keeps its claim.
+size_t usable_bytes(TagKind k, size_t claimed);
 
 }  // namespace core::pn532

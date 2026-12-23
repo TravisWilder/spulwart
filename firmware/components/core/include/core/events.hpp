@@ -42,6 +42,9 @@ enum class Kind : uint8_t {
     DryStuck,     // target not reached in several passes
     DryStopped,   // ended before its time, approval withdrawn
     DryFailed,    // the AMS does not start
+    Refill,       // another spool goes on with the filament during a print; spool, slot, value: layer
+    WeighUndone,  // spool: the last weight was taken back
+    SpoolsDried,  // entered as dried; text: AMS, value: number of spools
     kCount
 };
 const char *kind_name(Kind k);

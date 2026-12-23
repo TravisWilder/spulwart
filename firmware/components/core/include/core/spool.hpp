@@ -18,6 +18,7 @@ inline constexpr int kMaxColors = 4;
 inline constexpr int kMoreTags = 2;          // additional tags besides the first one
 inline constexpr int32_t kUnknown = -1;     // weight unknown
 inline constexpr int32_t kMaxWeightG = 20000;
+inline constexpr int32_t kMaxKeptMin = 20 * 366 * 24 * 60;
 inline constexpr int kMaxCount = 999;        // spools in one stock
 
 struct Spool {
@@ -51,6 +52,11 @@ struct Spool {
     char note[160] = {};
     char bambu[33] = {};           // identifier of a Bambu spool (tray_uuid, 32 hex digits), empty = none
     bool archived = false;         // used up or retired
+    // Drying (core/care.hpp). Unix times, 0 = unknown or not
+    int64_t dried = 0;             // last dried
+    int64_t dry_from = 0;          // in dry air since
+    int32_t kept_min = 0;          // minutes in dry air since the drying, without the current stay
+    int64_t used_at = 0;           // last print with this spool
     int64_t created = 0;           // Unix time, 0 = unknown
     int64_t updated = 0;
 
@@ -73,7 +79,7 @@ struct Spool {
 // Equal in everything that is set at the printer: material, first color, profile, temperatures, K values?
 bool same_print_setting(const Spool &a, const Spool &b);
 
-// Copy for "Duplicate": without ID, tags, weighing, consumption, place and timestamps.
+// Copy for "Duplicate": without ID, tags, weighing, consumption, drying, place and timestamps.
 Spool duplicate_of(const Spool &s);
 
 // Field names and errors when parsing.
@@ -90,6 +96,8 @@ void to_json(const Spool &s, JsonObject out);
 // partial changes, copy the old spool first). id, created and updated are
 // only taken over if with_meta is set (loading from storage).
 ParseError from_json(JsonObjectConst in, Spool &s, bool with_meta);
+// What only this device records about drying and use (dry_from, kept_min, used_at): from storage or an import.
+void history_from_json(JsonObjectConst in, Spool &s);
 
 // Lowercase hex without separators, 4 to 20 hex digits (2 to 10 bytes).
 bool valid_tag(const char *tag);

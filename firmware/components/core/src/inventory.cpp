@@ -102,11 +102,12 @@ Result Inventory::add(Spool &s, int64_t now)
     s.id = next_id_++;
     s.created = now;
     s.updated = now;
+    if (now > 0 && s.dried > now) s.dried = now;
     list_.push_back(s);
     return Result::Ok;
 }
 
-Result Inventory::update(Spool &s, int64_t now)
+Result Inventory::update(Spool &s, int64_t now, bool weighing_undone)
 {
     Spool *cur = find_mut(s.id);
     if (cur == nullptr) return Result::NotFound;
@@ -116,12 +117,23 @@ Result Inventory::update(Spool &s, int64_t now)
     if (const Result r = check_place(s, cur); r != Result::Ok) return r;
     s.created = cur->created;
     s.updated = now;
-    if (s.gross_g != cur->gross_g) {
+    if (now > 0 && s.dried > now) s.dried = now;   // "today" in a browser whose clock is ahead
+    if (s.gross_g != cur->gross_g && !weighing_undone) {
         // New weighing: consumption since then starts at zero again.
         s.used_dg = 0;
         s.weigh_needed = false;
     }
     *cur = s;
+    return Result::Ok;
+}
+
+Result Inventory::set_care(const Spool &s)
+{
+    Spool *cur = find_mut(s.id);
+    if (cur == nullptr) return Result::NotFound;
+    cur->dried = s.dried;
+    cur->dry_from = s.dry_from;
+    cur->kept_min = s.kept_min;
     return Result::Ok;
 }
 

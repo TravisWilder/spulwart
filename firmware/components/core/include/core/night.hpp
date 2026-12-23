@@ -7,6 +7,8 @@
 //    printer stays on; if someone switches a plug off, it stays off until the window is over
 //    (AMS HT: or until it is no longer needed).
 //  - Without an approval, the printer is switched on once per window at most.
+//  - While an AMS cools down after a drying that was started here, its power stays on: the humidity
+//    measured afterwards decides whether another stage follows.
 //  - It is switched off when nothing is left to do and every AMS has cooled down. Without a connection only
 //    if the plug shows no load: someone may have started a print at the printer.
 #pragma once
@@ -81,6 +83,7 @@ public:
     static constexpr int64_t kBootS = 900;       // that long the printer has to come up and report
     static constexpr int64_t kStartS = 2 * 3600 + kBootS;   // less time left: not worth switching on
     static constexpr int kCoolC = 45;            // AMS cooled down
+    static constexpr int64_t kLeaveS = 120;      // asked to switch off, still on and not asked again: it was refused
 
     Step step(const View &v, int64_t now);
 
@@ -90,7 +93,17 @@ public:
         int32_t units[autodry::kMaxUnits] = {-1, -1, -1, -1, -1, -1, -1, -1};
     };
     const Own &own() const { return own_; }
+    // What else has to survive a restart within a window: otherwise the printer could be switched on
+    // a second time by itself, or again after someone switched it off.
+    struct Memo {
+        int64_t used = 0;        // end of the window in which the printer was switched on by itself
+        int64_t window = 0;      // end of the window the two "declined" belong to
+        int32_t declined_units[autodry::kMaxUnits] = {-1, -1, -1, -1, -1, -1, -1, -1};   // AMS HT switched off by someone
+        uint8_t declined = 0;    // the printer was switched off by someone during the window
+    };
+    Memo memo() const;
     void restore(const Own &o);
+    void restore(const Own &o, const Memo &m);
     bool owns(int unit) const;
 
 private:
@@ -98,11 +111,12 @@ private:
     bool seen_on_ = false, leaving_ = false;     // printer: was on since then; was told to switch off
     bool declined_ = false;                      // someone switched it off during the window
     int64_t used_ = 0;                           // end of the window in which it was switched on by itself
-    int64_t on_at_ = 0, idle_since_ = 0;
+    int64_t window_ = 0;                         // end of the window that was open last
+    int64_t on_at_ = 0, idle_since_ = 0, leave_at_ = 0;   // leave_at_: when it was last told to switch off
     struct Extra {
         int id = -1;
         bool seen_on = false, leaving = false, declined = false;
-        int64_t idle_since = 0;
+        int64_t idle_since = 0, leave_at = 0;
     } extra_[autodry::kMaxUnits];
     Extra *extra(int id);
     void set_own(int id, bool on);

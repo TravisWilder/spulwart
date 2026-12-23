@@ -9,6 +9,7 @@
   import { whereIs } from '../lib/storage.js';
   import { canShow, setLight, show } from '../lib/light.svelte.js';
   import Bulb from './Bulb.svelte';
+  import { dryState, dryText } from '../lib/care.js';
   import { parseFilter } from '../lib/filter.js';
   import { COLUMNS, sortSpools } from '../lib/columns.js';
   import { filterOf } from '../lib/route.js';
@@ -46,7 +47,7 @@
   const brands = $derived([...new Set(spools.map((s) => s.brand).filter(Boolean))].sort());
 
   const filter = $derived(parseFilter(query));
-  const ctx = $derived({ slots, low: views.low });
+  const ctx = $derived({ slots, low: views.low, care: views.care });
   const shown = $derived(sortSpools(
     spools.filter((s) => (showArchived || !s.archived) && (!material || s.material === material) && filter.test(s, ctx)), sort, slots));
 
@@ -177,6 +178,11 @@
   });
 </script>
 
+{#snippet dryBadge(s)}
+  {const state = $derived(views.columns.includes('dried') ? '' : dryState(s, views.care))}
+  {#if state === 'soon' || state === 'due'}<span class={['badge gap', state === 'due' ? 'bad' : 'warn']} title={dryText(s, t)}>{t('care_badge')}</span>{/if}
+{/snippet}
+
 <AmsPanel {spools} onslots={(m, keys) => { slots = m; slotKeys = keys; }} onchanged={load} />
 
 <section>
@@ -282,7 +288,9 @@
                 {#if k === 'color'}
                   <td><Swatches spool={s} /></td>
                 {:else if k === 'material'}
-                  <td>{#if isStock(s)}<b class="stock">{s.count} ×</b> {/if}{s.material}{#if s.subtype}<span class="hint gap">{s.subtype}</span>{/if}{#if s.tag}<span class="badge gap" title={allTags(s).join(', ')}>NFC{s.tags?.length ? ` ×${allTags(s).length}` : ''}</span>{/if}{#if slots[s.id] && !views.columns.includes('slot')}<span class="badge gap">{slots[s.id]}</span>{/if}</td>
+                  <td>{#if isStock(s)}<b class="stock">{s.count} ×</b> {/if}{s.material}{#if s.subtype}<span class="hint gap">{s.subtype}</span>{/if}{#if s.tag}<span class="badge gap" title={allTags(s).join(', ')}>NFC{s.tags?.length ? ` ×${allTags(s).length}` : ''}</span>{/if}{#if slots[s.id] && !views.columns.includes('slot')}<span class="badge gap">{slots[s.id]}</span>{/if}{@render dryBadge(s)}</td>
+                {:else if k === 'dried'}
+                  <td class="num extra" data-label={t(c.title)}>{#if s.dried}<span class={['dry', dryState(s, views.care)]} title={dryText(s, t)}>{cell(c, s)}</span>{/if}</td>
                 {:else if k === 'remaining_g'}
                   <td class="num rest">
                     {#if isStock(s)}<span class="hint">{t('stock_each')}</span> {/if}{grams(s.remaining_g)}{#if s.weigh_needed}<span class="badge warn gap" title={t('weigh_needed_hint')}>{t('weigh_badge')}</span>{/if}
@@ -334,6 +342,10 @@
   .pop { position: absolute; z-index: 5; top: 100%; left: 0; width: max-content; max-width: min(420px, 86vw); display: grid; gap: 4px; padding: 10px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px #0008; }
   .help { grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 13px; width: min(560px, 86vw); max-width: none; }
   .help .hint { grid-column: 1 / -1; margin: 4px 0 0; }
+  .dry::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--dim); }
+  .dry.ok::before { background: var(--ok); }
+  .dry.soon::before { background: var(--warn); }
+  .dry.due::before { background: var(--bad); }
   .flt-err { color: var(--warn); margin-top: 6px; }
   @media (max-width: 700px) {
     td.extra { color: var(--dim); font-size: 13px; }

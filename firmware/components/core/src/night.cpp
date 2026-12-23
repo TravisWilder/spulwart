@@ -81,7 +81,22 @@ Power::Extra *Power::extra(int id)
     return place;
 }
 
-void Power::restore(const Own &o)
+Power::Memo Power::memo() const
+{
+    Memo m;
+    m.used = used_;
+    m.window = window_;
+    m.declined = declined_ ? 1 : 0;
+    int n = 0;
+    for (const Extra &e : extra_) {
+        if (e.id >= 0 && e.declined) m.declined_units[n++] = e.id;
+    }
+    return m;
+}
+
+void Power::restore(const Own &o) { restore(o, Memo{}); }
+
+void Power::restore(const Own &o, const Memo &m)
 {
     *this = {};
     own_ = o;
@@ -89,6 +104,12 @@ void Power::restore(const Own &o)
     seen_on_ = own_.printer != 0;
     for (const int32_t id : own_.units) {
         if (Extra *e = id >= 0 ? extra(id) : nullptr; e != nullptr) e->seen_on = true;
+    }
+    used_ = m.used;
+    window_ = m.window;
+    declined_ = m.declined != 0;
+    for (const int32_t id : m.declined_units) {
+        if (Extra *e = id >= 0 ? extra(id) : nullptr; e != nullptr) e->declined = true;
     }
 }
 
@@ -117,10 +138,22 @@ Step Power::step(const View &v, int64_t now)
     Step out;
     const bool open = v.window.open(now);
     const bool worth = open && v.window.end - now >= kStartS;
-    if (!open) {
+    // Outside the window, or another window began without a step in between (a restart, a long window).
+    const bool begins = open && v.window.end != window_;
+    if (open) window_ = v.window.end;
+    if (!open || begins) {
+        out.changed = declined_ || begins;
         declined_ = false;
-        for (Extra &e : extra_) e.declined = e.declined && e.idle_since == 0;
+        for (Extra &e : extra_) {
+            const bool still = e.declined && e.idle_since == 0;
+            out.changed = out.changed || still != e.declined;
+            e.declined = still;
+        }
     }
+
+    // Told to switch off, but still on and not told again since: it was refused (hot nozzle, plug not
+    // reachable) and there is work again. Whoever switches it off later did that by hand.
+    if (leaving_ && v.printer.known && v.printer.on && now - leave_at_ >= kLeaveS) leaving_ = false;
 
     // What became of the printer's plug since the last time?
     if (own_.printer != 0) {
@@ -157,8 +190,11 @@ Step Power::step(const View &v, int64_t now)
         Extra *e = extra(u.id);
         if (e == nullptr) continue;
         const Socket &s = u.socket;
-        // An AMS that is not reported at all may need its own power to be seen.
-        const bool need = u.wants || u.active || (!u.reported && u.damp && v.online && v.automatic && worth);
+        // After a drying started here the humidity is measured once the AMS has cooled down: it needs its
+        // power for that, like the printer. An AMS that is not reported at all may need it to be seen.
+        const bool need = u.wants || u.active || (worth && u.cooling) ||
+                          (!u.reported && u.damp && v.online && v.automatic && worth);
+        if (e->leaving && s.known && s.on && now - e->leave_at >= kLeaveS) e->leaving = false;   // refused, see above
         if (owns(u.id)) {
             if (s.known && !s.busy && !s.on && (e->seen_on || e->leaving)) {
                 e->declined = !e->leaving;
@@ -180,6 +216,7 @@ Step Power::step(const View &v, int64_t now)
         } else if (ours && s.on && !need && now - e->idle_since >= kIdleS && (!u.reported || u.temp <= kCoolC)) {
             out.unit = u.id;             // again with every step until it is off
             e->leaving = true;
+            e->leave_at = now;
         }
     }
 
@@ -197,8 +234,9 @@ Step Power::step(const View &v, int64_t now)
         idle_since_ = 0;
     } else if (v.printer.on && own_.printer != 0 && !work && cool && !extra_on && out.unit < 0 && (v.online || !v.load) && now - idle_since_ >= kIdleS &&
                now - on_at_ >= kBootS) {
-        out.printer = 0;
+        out.printer = 0;                 // again with every step until it is off
         leaving_ = true;
+        leave_at_ = now;
     }
     return out;
 }

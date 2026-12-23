@@ -1,8 +1,11 @@
 #include "updater.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <memory>
 #include <mutex>
+#include <new>
 
 #include "core/update.hpp"
 #include "esp_app_desc.h"
@@ -20,6 +23,8 @@
 #include "ota.hpp"
 #include "psa/crypto.h"
 #include "settings.hpp"
+#include "state.hpp"
+#include "update_default.hpp"
 
 namespace updater {
 namespace {
@@ -27,6 +32,7 @@ namespace {
 const char *TAG = "updater";
 constexpr int kTimeoutMs = 15000;
 constexpr int kMaxRedirects = 5;
+constexpr size_t kMaxUrl = 2048;   // longest address followed (signed links of download servers)
 constexpr size_t kManifestMax = 8192;
 constexpr size_t kChunk = 4096;
 constexpr uint32_t kStack = 8192;   // internal: writes to flash
@@ -35,6 +41,18 @@ std::mutex g_mutex;
 Status g_status;
 core::update::Manifest g_found;   // verified and newer than the running version
 bool g_running = false;
+bool g_by_itself = false;         // the running search was started by the timer
+std::atomic<bool> g_auto{true};
+std::atomic<int64_t> g_next_us{0};   // next search by itself
+constexpr int64_t kFirstUs = 5LL * 60 * 1000000;         // after the start
+constexpr int64_t kDayUs = 24LL * 3600 * 1000000;
+constexpr int64_t kAgainUs = 3600LL * 1000000;           // after a failed search
+constexpr uint64_t kTickUs = 10ULL * 60 * 1000000;       // how often the timer looks whether it is time
+
+// The user's own source wins; without one, the built-in source with the built-in key.
+bool own_source() { return !settings::get_str(settings::kUpdateUrl).empty(); }
+std::string source_url() { return own_source() ? settings::get_str(settings::kUpdateUrl) : std::string(kDefaultUrl); }
+std::string source_key() { return own_source() ? settings::get_str(settings::kUpdateKey) : std::string(kDefaultKey); }
 
 void set(Phase p, const char *error = "")
 {
@@ -60,7 +78,7 @@ bool signature_ok(const core::update::Manifest &m)
     }
     mbedtls_pk_context pk;
     mbedtls_pk_init(&pk);
-    const bool ok = load_key(settings::get_str(settings::kUpdateKey), &pk) &&
+    const bool ok = load_key(source_key(), &pk) &&
                     mbedtls_pk_verify(&pk, MBEDTLS_MD_SHA256, hash, sizeof(hash), sig, sig_len) == 0;
     mbedtls_pk_free(&pk);
     return ok;
@@ -80,9 +98,11 @@ public:
         cfg.user_agent = "Spulwart";
         client_ = esp_http_client_init(&cfg);
         if (client_ == nullptr) return "no_memory";
+        // On the heap: the handshake below needs the stack.
+        std::unique_ptr<char[]> now(new (std::nothrow) char[kMaxUrl]());
+        if (!now) return "no_memory";
         for (int i = 0; i <= kMaxRedirects; i++) {
-            char now[2048] = {};
-            if (esp_http_client_get_url(client_, now, sizeof(now)) != ESP_OK || strncmp(now, "https://", 8) != 0) return "upd_redirect";
+            if (esp_http_client_get_url(client_, now.get(), kMaxUrl) != ESP_OK || strncmp(now.get(), "https://", 8) != 0) return "upd_redirect";
             if (esp_http_client_open(client_, 0) != ESP_OK) return "upd_connect";
             length_ = esp_http_client_fetch_headers(client_);
             const int code = esp_http_client_get_status_code(client_);
@@ -111,7 +131,7 @@ private:
 const char *run_check()
 {
     Download d;
-    if (const char *e = d.open(settings::get_str(settings::kUpdateUrl))) return e;
+    if (const char *e = d.open(source_url())) return e;
     std::string json;
     char buf[512];
     int n;
@@ -137,7 +157,7 @@ const char *run_check()
 
 const char *download(const core::update::Manifest &m, ota::Writer &w)
 {
-    const std::string url = core::update::resolve(settings::get_str(settings::kUpdateUrl), m.url);
+    const std::string url = core::update::resolve(source_url(), m.url);
     if (url.empty()) return "upd_format";
     Download d;
     if (const char *e = d.open(url)) return e;
@@ -202,7 +222,14 @@ void task(void *arg)
     const char *failure = install ? run_install() : run_check();
     if (failure != nullptr) {
         ESP_LOGW(TAG, "%s: %s", install ? "Update" : "search", failure);
-        set(Phase::Failed, failure);
+        bool quiet;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            quiet = !install && g_by_itself;
+        }
+        // A search nobody asked for fails silently (no network, source unreachable) and comes again.
+        set(quiet ? Phase::Idle : Phase::Failed, quiet ? "" : failure);
+        if (!install) g_next_us = esp_timer_get_time() + kAgainUs;
     } else if (install) {
         set(Phase::Done);
         vTaskDelay(pdMS_TO_TICKS(2500));   // lets the web app still see the result
@@ -212,15 +239,20 @@ void task(void *arg)
         std::lock_guard<std::mutex> lock(g_mutex);
         g_running = false;
     }
+    // The TLS handshake is the deepest point: this number shows how much room was left.
+    ESP_LOGI(TAG, "Stack reserve: %u bytes", static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
     vTaskDelete(nullptr);
 }
 
-bool start(bool install)
+bool start(bool install, bool by_itself = false)
 {
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         if (g_running || (install && g_found.version.empty())) return false;
+        // A search by itself never replaces what the user is looking at or installing.
+        if (by_itself && (g_status.phase == Phase::Installing || g_status.phase == Phase::Done)) return false;
         g_running = true;
+        g_by_itself = by_itself;
         g_status.phase = install ? Phase::Installing : Phase::Checking;
         g_status.percent = 0;
         g_status.error.clear();
@@ -230,6 +262,7 @@ bool start(bool install)
             g_status.notes.clear();
         }
     }
+    if (!install) g_next_us = esp_timer_get_time() + kDayUs;
     if (xTaskCreatePinnedToCore(task, "updater", kStack, install ? reinterpret_cast<void *>(1) : nullptr, 4, nullptr, 0) == pdPASS) return true;
     set(Phase::Failed, "no_memory");
     std::lock_guard<std::mutex> lock(g_mutex);
@@ -237,7 +270,61 @@ bool start(bool install)
     return false;
 }
 
+// esp_timer task (small stack): only cheap checks here, the work is done by the task "updater".
+void tick(void *)
+{
+    if (!g_auto.load() || esp_timer_get_time() < g_next_us.load()) return;
+    if (ota::busy() || job_running()) return;   // look again at the next tick
+    if (!state::read([](const state::Common &s) { return s.net.sta_connected; })) return;
+    start(false, true);
+}
+
 }  // namespace
+
+void start()
+{
+    g_auto = settings::get_str(settings::kUpdateAuto, "1") != "0";
+    g_next_us = kFirstUs;
+    // Updates over the network need the layout with two app partitions.
+    if (esp_ota_get_next_update_partition(nullptr) == nullptr) return;
+    esp_timer_create_args_t args = {};
+    args.callback = tick;
+    args.name = "upd_tick";
+    esp_timer_handle_t timer = nullptr;
+    if (esp_timer_create(&args, &timer) == ESP_OK) esp_timer_start_periodic(timer, kTickUs);
+}
+
+bool automatic() { return g_auto.load(); }
+
+void set_automatic(bool on)
+{
+    settings::set_str(settings::kUpdateAuto, on ? "1" : "0");
+    g_auto = on;
+}
+
+bool job_running()
+{
+    for (int i = 0; i < state::kMaxPrinters; i++) {
+        if (!state::configured(i)) continue;
+        const bool on = state::read_printer(i, [](const state::Printer &p) {
+            if (p.link != state::PrinterLink::Online) return false;
+            for (const char *s : {"PREPARE", "SLICING", "RUNNING", "PAUSE"}) {
+                if (strcmp(p.job_state, s) == 0) return true;
+            }
+            return false;
+        });
+        if (on) return true;
+    }
+    return false;
+}
+
+void available(char *out, size_t cap)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    strlcpy(out, g_status.phase == Phase::Available ? g_status.version.c_str() : "", cap);
+}
+
+const char *default_source() { return kDefaultUrl; }
 
 const char *phase_name(Phase p)
 {
@@ -263,7 +350,7 @@ std::string source() { return settings::get_str(settings::kUpdateUrl); }
 
 std::string key_id()
 {
-    const std::string pem = settings::get_str(settings::kUpdateKey);
+    const std::string pem = source_key();
     std::string out;
     mbedtls_pk_context pk;
     mbedtls_pk_init(&pk);
@@ -311,11 +398,7 @@ const char *set_source(const std::string &url, const std::string &key)
     return nullptr;
 }
 
-bool check()
-{
-    if (source().empty()) return false;
-    return start(false);
-}
-bool install() { return start(true); }
+bool check() { return start(false); }
+bool install() { return !job_running() && start(true); }
 
 }  // namespace updater

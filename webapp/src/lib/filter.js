@@ -3,10 +3,12 @@
 //   blue petg              every word must occur somewhere
 //   material:PETG,PLA      field contains one of the values
 //   brand=Prusament        field is exactly this value
-//   left<200g  td>=2.5     compare numbers (g or kg); created>2026-01-31 for dates
+//   left<200g  td>=2.5     compare numbers (g or kg); created>2026-01-31 for dates,
+//                          dried>90d: more than 90 days ago
 //   color:red              color name or hue
 //   is:weigh  has:tag  without:location
 //   -brand:Bambu           leading minus: not; "two words" in quotation marks
+import { dryState } from './care.js';
 import { allTags, countOf, isStock } from './spools.js';
 
 // Hues with their names in both languages.
@@ -48,12 +50,13 @@ const NUMBER = {
   id: (s) => s.id, left: (s) => known(s.remaining_g), label: (s) => known(s.label_g), empty: (s) => known(s.empty_g),
   gross: (s) => known(s.gross_g), used: (s) => s.used_g ?? 0, printed: (s) => s.printed_g ?? 0, td: (s) => (s.td > 0 ? s.td : null),
   place: (s) => s.place || null, count: countOf, nozzle: (s) => s.nozzle_max_c || null,
-  created: (s) => s.created || null, updated: (s) => s.updated || null,
+  dried: (s) => s.dried || null, used_at: (s) => s.used_at || null, created: (s) => s.created || null, updated: (s) => s.updated || null,
 };
-const DATES = ['created', 'updated'];
+const DATES = ['created', 'updated', 'dried', 'used_at'];
 const FLAG = {
   weigh: (s) => !!s.weigh_needed, stock: isStock, ams: (s, c) => !!c.slots?.[s.id], out: (s, c) => !!s.out && !!s.location && !c.slots?.[s.id],
   used_up: (s) => !!s.archived, bambu: (s) => !!s.bambu, low: (s, c) => s.remaining_g >= 0 && s.remaining_g < (c.low ?? 150),
+  damp: (s, c) => ['soon', 'due'].includes(dryState(s, c.care, c.now)),
   clear: (s) => (s.alpha ?? []).some((a) => a < 255), multi: (s) => (s.colors ?? []).length > 1,
 };
 
@@ -64,11 +67,12 @@ const NAMES = {
   nr: 'id', nummer: 'id', id: 'id', rest: 'left', left: 'left', remaining: 'left', nenn: 'label', label: 'label', leergewicht: 'empty', empty: 'empty',
   brutto: 'gross', gross: 'gross', verbraucht: 'used', used: 'used', gedruckt: 'printed', printed: 'printed', td: 'td', platz: 'place', place: 'place',
   anzahl: 'count', count: 'count', düse: 'nozzle', duese: 'nozzle', nozzle: 'nozzle', angelegt: 'created', created: 'created',
+  getrocknet: 'dried', dried: 'dried', benutzt: 'used_at', lastused: 'used_at', last_used: 'used_at',
   geändert: 'updated', geaendert: 'updated', updated: 'updated',
 };
 const FLAGS = {
   wiegen: 'weigh', weigh: 'weigh', vorrat: 'stock', stock: 'stock', ams: 'ams', unterwegs: 'out', out: 'out', aufgebraucht: 'used_up', used: 'used_up',
-  bambu: 'bambu', wenig: 'low', low: 'low', transparent: 'clear', clear: 'clear', mehrfarbig: 'multi', multicolor: 'multi', multicolour: 'multi',
+  bambu: 'bambu', wenig: 'low', low: 'low', feucht: 'damp', damp: 'damp', transparent: 'clear', clear: 'clear', mehrfarbig: 'multi', multicolor: 'multi', multicolour: 'multi',
 };
 const IS = ['ist', 'is'], HAS = ['hat', 'has'], WITHOUT = ['ohne', 'no', 'without'];
 
@@ -132,6 +136,9 @@ function condition(token) {
     return { test: HAS.includes(word) ? f : (s, c) => !f(s, c) };
   }
   if (name === null) return { error: 'flt_unknown', word: rawName };
+  // Age of a date: "90t", "90d"
+  const age = DATES.includes(name) ? value.match(/^(\d+)[td]$/i) : null;
+  if (age) return { test: (s, c) => { const x = NUMBER[name](s); return x !== null && COMPARE[op](Math.floor(((c.now ?? Date.now() / 1000) - x) / 86400), Number(age[1])); } };
   if (name in NUMBER) {
     const v = number(value, name);
     if (Number.isNaN(v)) return { error: 'flt_not_number', word: value };
@@ -148,7 +155,7 @@ function condition(token) {
   };
 }
 
-// Parse a filter: { test(spool, { slots, low }), errors: [{ key, word }] }. Parts with errors don't count.
+// Parse a filter: { test(spool, { slots, low, care }), errors: [{ key, word }] }. Parts with errors don't count.
 export function parseFilter(q) {
   const parts = [], errors = [];
   for (const tk of tokens(q ?? '')) {

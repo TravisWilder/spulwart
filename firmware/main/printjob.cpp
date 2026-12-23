@@ -119,7 +119,7 @@ bool read_plate(ftps::Session &s, const char *path, int plate, core::slice::Plat
         if (err == "no entry") err = "no slice_info";
         return false;
     }
-    if (e.size > kMaxSliceInfo || (e.method != 0 && e.method != 8)) {
+    if (e.size > kMaxSliceInfo || e.compressed > kMaxSliceInfo || !zip::sizes_fit(e)) {
         err = "slice_info unsupported";
         return false;
     }

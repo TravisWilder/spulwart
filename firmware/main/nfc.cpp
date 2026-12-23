@@ -380,7 +380,8 @@ void read_ndef(uint8_t tg, pn::TagKind kind, TagRead &r)
         r.data.format = nd::Format::Blank;   // no CC: not set up for NDEF
         return;
     }
-    const size_t capacity = cc.data_bytes < nd::kMaxArea ? cc.data_bytes : nd::kMaxArea;
+    const size_t claimed = pn::usable_bytes(kind, cc.data_bytes);
+    const size_t capacity = claimed < nd::kMaxArea ? claimed : nd::kMaxArea;
     r.capacity = static_cast<uint16_t>(capacity);
     r.writable = cc.writable && !locked;
     memcpy(s_area, blk + 8, 8);   // pages 4 and 5
@@ -583,7 +584,9 @@ WriteResult do_write(const pn::TargetA &t, pn::TagKind kind, const Job &j, bool 
     bool locked = false;
     if (!read_header(t.tg, cc, locked, blk)) return WriteResult::Failed;
     if (!cc.writable || locked) return WriteResult::NotWritable;
-    const size_t capacity = cc.data_bytes < nd::kMaxArea ? cc.data_bytes : nd::kMaxArea;
+    // A wrong size in the CC must not lead the write into the lock and configuration pages.
+    const size_t claimed = pn::usable_bytes(kind, cc.data_bytes);
+    const size_t capacity = claimed < nd::kMaxArea ? claimed : nd::kMaxArea;
 
     char host[33];
     state::read([&](const state::Common &s) { strlcpy(host, s.net.hostname, sizeof(host)); });

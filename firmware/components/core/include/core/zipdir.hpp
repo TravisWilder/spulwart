@@ -34,6 +34,10 @@ struct Entry {
 // Finds `name` (exact match, case-sensitive) in the central directory.
 bool find_entry(const uint8_t *cd, size_t n, const char *name, Entry &out);
 
+// Whether the two sizes fit the method: a stored entry is as long as its data.
+// Check before copying `size` bytes out of a buffer that holds `compressed` bytes.
+bool sizes_fit(const Entry &e);
+
 // Length of the local header including name and extra field; 0 = not a local header.
 size_t local_header_size(const uint8_t *lh, size_t n);
 

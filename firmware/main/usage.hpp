@@ -6,7 +6,9 @@
 // Metadata/slice_info.config. At the end they are deducted from the spools in
 // these slots: in full on FINISH, on a cancel by the layer reached (G-code of the
 // plate, otherwise by progress). Without a file the spool is marked
-// "please weigh". The running job is stored in NVS (namespace "usage"),
+// "please weigh". If the printer goes on with another spool of the same filament
+// during the print (automatic refill, core/refill.hpp), that spool gets a line of its
+// own "from layer n" and each spool is charged with its part. The running job is stored in NVS (namespace "usage"),
 // so that a restart in the middle of a print loses nothing and counts
 // nothing twice.
 #pragma once
@@ -59,14 +61,29 @@ const char *layer_state_name(LayerState s);
 enum class Outcome : uint8_t { Finished, Failed, Unknown };
 const char *outcome_name(Outcome o);
 
-inline constexpr int kMaxLines = 8;
+inline constexpr int kMaxLines = 12;   // filaments of the job plus refills
 
 struct Line {
     uint16_t slot = 0;      // ams::key
     uint8_t filament = 0;   // filament number in the project (1-based)
     uint32_t spool = 0;     // 0 = no spool assigned to the slot
-    float grams = -1;       // from the print file, -1 = unknown
+    float grams = -1;       // of the filament in the whole print, from the print file; -1 = unknown
+    // Refill: this spool took over the filament at this point (0 = from the start).
+    uint16_t from_layer = 0;
+    uint8_t from_percent = 0;
+    uint8_t flags = 0;
 };
+inline constexpr uint8_t kRefill = 1;   // Line::flags: took over during the print
+inline constexpr uint8_t kRunout = 2;   // the printer reported that the spool before ran empty
+
+// Change of the slot that feeds the extruder during a print, for diagnostics.
+struct Switch {
+    uint16_t from = 0xFFFF, to = 0xFFFF;   // 0xFFFF = none
+    uint16_t layer = 0;
+    uint8_t percent = 0;
+    uint8_t refill = 0;     // 0 = no, otherwise kRefill, possibly with kRunout
+};
+inline constexpr int kMaxSwitches = 8;
 
 struct Current {
     bool active = false;
@@ -89,6 +106,9 @@ struct Current {
     int layer_count = 0;    // from the G-code
     float live[kMaxLines] = {};   // used so far (by layer, otherwise by progress); only if grams >= 0
     bool live_exact[kMaxLines] = {};
+    int switch_count = 0;   // the latest changes of the active slot, oldest first
+    Switch switches[kMaxSwitches];
+    int switches_total = 0;
 };
 Current current(int printer);
 // AMS (printer's identifiers) from which the running job takes filament, possibly several times the same one;
@@ -100,7 +120,13 @@ bool refetch(int printer);
 struct Item {
     uint32_t spool = 0;
     int32_t dg = 0;         // deducted in 0.1 g; -1 = "please weigh" set
+    uint16_t from_layer = 0;   // refill: took over at this layer
+    uint8_t flags = 0;
 };
+inline constexpr uint8_t kItemRefill = 1;    // Item::flags: took over during the print
+inline constexpr uint8_t kItemEmptied = 2;   // ran empty according to the printer: remaining amount set to 0
+inline constexpr uint8_t kItemWeigh = 4;     // amount estimated, "please weigh" set as well
+inline constexpr int kMaxItems = 6;
 
 struct Record {
     int64_t time = 0;       // Unix time, 0 = unknown, < 0 = recorded before the clock was set
@@ -109,7 +135,7 @@ struct Record {
     Source source = Source::Pending;
     uint8_t percent = 0;
     uint8_t count = 0;
-    Item items[4];
+    Item items[kMaxItems];
 };
 inline constexpr int kHistory = 10;
 std::vector<Record> history(int printer);   // newest first

@@ -34,7 +34,7 @@ namespace cn = core::night;
 const char *TAG = "autodry";
 constexpr uint32_t kSavedVersion = 3;        // same layout; 1 (0.36.0): without the waiting time, up to 2: without "night"
 constexpr uint32_t kFileMagic = 0x31485244;   // "DRH1"
-constexpr int kSaveEvery = 4;                 // new values, i.e. every two hours
+constexpr int kSaveEvery = 1;                 // new values, i.e. every half hour: a restart or power failure costs little
 constexpr float kLoadW = 50;                  // an idle printer needs less than this
 
 struct Saved {                                // NVS, not part of the backup
@@ -49,10 +49,16 @@ struct Last {
     uint8_t ht = 0;
     uint8_t spare = 0;
 };
-struct Night {                                // NVS, not part of the backup
+struct NightV1 {                              // as stored up to 0.37.1
     uint32_t version = 1;
     cn::Power::Own own;
     Last last[ca::kMaxUnits];
+};
+struct Night {                                // NVS, not part of the backup
+    uint32_t version = 2;
+    cn::Power::Own own;
+    Last last[ca::kMaxUnits];
+    cn::Power::Memo memo;                     // what else a restart within the window must not forget
 };
 struct Course {
     int32_t unit = -1;
@@ -145,9 +151,13 @@ Ctx *ensure(int printer)
     if (g->on && (!saved || s->version < 2)) g->logic.judge_now();   // no waiting time stored: as after switching on
     g->plan.parse(settings::get_str(settings::printer_key(settings::kDryPlan, printer).c_str()));
     if (const auto n = std::make_unique<Night>();
-        settings::load_private(night_key(printer).c_str(), n.get(), sizeof(Night)) && n->version == 1) {
-        g->power.restore(n->own);
+        settings::load_private(night_key(printer).c_str(), n.get(), sizeof(Night)) && n->version == 2) {
+        g->power.restore(n->own, n->memo);
         memcpy(g->last, n->last, sizeof(g->last));
+    } else if (const auto old = std::make_unique<NightV1>();
+               settings::load_private(night_key(printer).c_str(), old.get(), sizeof(NightV1)) && old->version == 1) {
+        g->power.restore(old->own);
+        memcpy(g->last, old->last, sizeof(g->last));
     }
     load_course(printer, g);
     g->info.on = g->on;
@@ -414,6 +424,7 @@ void poll(int printer)
         if (keep || g->new_values >= kSaveEvery) {
             night = std::make_unique<Night>();
             night->own = g->power.own();
+            night->memo = g->power.memo();
             memcpy(night->last, g->last, sizeof(night->last));
         }
         if (s.changed || g->dirty) {

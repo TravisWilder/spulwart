@@ -144,6 +144,20 @@ struct Scale {
     uint32_t last_spool = 0;
     int32_t last_g = 0;
     int32_t last_empty = 0;     // empty weight determined along the way (new, full spool), 0 = none
+    int32_t last_rest = -1;     // remaining filament after and before this weighing, -1 = unknown
+    int32_t last_before = -1;
+    bool last_bag = false;      // the bag has already been subtracted
+    bool can_undo = false;
+    bool undone = false;        // the last weight was taken back
+    // A weight that does not fit waits for an answer (core::weigh::Doubt, 0 = no question).
+    uint8_t ask = 0;
+    uint32_t ask_seq = 0;       // increases with every question
+    uint32_t ask_spool = 0;
+    int32_t ask_g = 0;
+    int32_t ask_expected = -1;
+    int32_t bag_g = 0;          // settings
+    int32_t margin_g = 15;
+    uint8_t finding = 0;        // core::health::Finding from the course of the readings
 };
 
 enum class NfcReader : uint8_t { Starting, Ready, NotFound };

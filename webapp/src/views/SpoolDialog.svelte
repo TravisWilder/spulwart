@@ -1,13 +1,15 @@
 <script>
   import { onMount, untrack } from 'svelte';
   import { api, poll } from '../lib/api.svelte.js';
-  import { t, fmt } from '../lib/i18n.svelte.js';
+  import { t, fmt, ui } from '../lib/i18n.svelte.js';
   import { nfc, recentTag } from '../lib/nfc.svelte.js';
   import ProfileField from './ProfileField.svelte';
   import Swatches from './Swatches.svelte';
   import { sameName, freePlaces, ranges } from '../lib/storage.js';
   import ColorList from './ColorList.svelte';
   import { allTags, couldBeEmpty, fullSpoolEmpty, maxEmpty, suggestEmpty, MAX_TAGS } from '../lib/spools.js';
+  import { dayOf, dryState, dryText, unixOf } from '../lib/care.js';
+  import { views } from '../lib/views.svelte.js';
   import { isPaletteName, parseHex } from '../lib/colors.js';
   import { typesFromSpools, withType } from '../lib/spooltypes.js';
   import { loadTypes, saveTypes, spoolTypes } from '../lib/spooltypes.svelte.js';
@@ -37,6 +39,7 @@
     weighed: false,
     place: s0.place ? String(s0.place) : '',
     out: !!(s0.out && s0.location),
+    dried: dayOf(s0.dried),
   });
   let k = $state((s0.k ?? []).map((x) => ({ ...x })));
 
@@ -210,6 +213,10 @@
   const percent = $derived(rest.grams !== null && parseInt(f.label_g) > 0 ? Math.min(100, (rest.grams / parseInt(f.label_g)) * 100) : null);
   const title = $derived([[f.material, f.subtype].map((x) => x.trim()).filter(Boolean).join(' '), f.brand.trim(), f.color_name.trim()].filter(Boolean).join(' · '));
 
+  // Drying: what the date in the field means right now.
+  const dryNow = $derived(f.dried === dayOf(s0.dried) ? s0 : { material: f.material, dried: unixOf(f.dried) });
+  const dryLight = $derived(dryState({ ...dryNow, material: f.material }, views.care));
+
   // Rarely used fields are collapsed; the ones that are set are shown in the row.
   const MORE = ['td', 'nozzle_min_c', 'nozzle_max_c', 'slicer_profile'];
   let more = $state(false);
@@ -237,6 +244,7 @@
     body.place = curLoc && curLoc.places > 0 ? (parseInt(f.place) || 0) : 0;
     body.out = !!f.location.trim() && f.out;
     if (f.weighed) { body.used_g = 0; body.weigh_needed = false; }
+    if (!stock && f.dried !== dayOf(s0.dried)) body.dried = unixOf(f.dried);
     if (f.bambu_unlink) body.bambu = '';
     if (isNew && s0.bambu) body.bambu = s0.bambu;                    // from the Bambu tag that was read
     if (isNew && usedG > 0 && !f.weighed) body.used_g = usedG;       // already used according to the tag
@@ -360,11 +368,23 @@
         {#if canKeepType}<div class="full"><button type="button" class="small sec" onclick={keepType}>{t('type_keep')}</button></div>{/if}
         {#if typeMsg.text}<div class={['full msg', typeMsg.ok ? 'ok' : 'err']} role="status">{typeMsg.text}</div>{/if}
       </div>
-      {#if !isNew && s0.printed_g > 0}<div class="hint usage-info">{t('printed_total', { g: fmt(s0.printed_g, 1) })}</div>{/if}
+      {#if !isNew && s0.printed_g > 0}<div class="hint usage-info">{t('printed_total', { g: fmt(s0.printed_g, 1) })}{#if s0.used_at}{' · '}{t('last_used', { d: new Date(s0.used_at * 1000).toLocaleDateString(ui.lang, { day: '2-digit', month: '2-digit', year: 'numeric' }) })}{/if}</div>{/if}
       {#if !isNew && (usedG > 0 || s0.weigh_needed)}
         <div class="usage-info">
           {#if s0.weigh_needed}<div class="callout warn">{t('weigh_needed_hint')}</div>{/if}
           <label class="check"><input type="checkbox" bind:checked={f.weighed}> {t('mark_weighed')}</label>
+        </div>
+      {/if}
+
+      {#if !stock}
+        <div class="dlg-section">{t('sec_drying')}</div>
+        <div class="form-grid">
+          <div><label for="dried">{t('col_dried')}</label><input id="dried" type="date" max={dayOf(Date.now() / 1000)} bind:value={f.dried}></div>
+          <div class="two dry-line">
+            <span class={['dry', dryLight]}>{dryText(dryNow, t)}</span>
+            {#if f.dried !== dayOf(Date.now() / 1000)}<button type="button" class="small sec" onclick={() => (f.dried = dayOf(Date.now() / 1000))}>{t('care_now')}</button>{/if}
+          </div>
+          <div class="full hint">{t('care_hint')}</div>
         </div>
       {/if}
 
@@ -472,6 +492,9 @@
 <style>
   .usage-info { display: grid; gap: 6px; margin-top: 10px; }
   .dlg-foot .msg { margin: 0; }
+  .dry-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; align-self: end; min-height: 38px; }
+  .dry.soon { color: var(--warn); }
+  .dry.due { color: var(--bad); }
   .bambu-info { display: grid; gap: 4px; margin-top: 10px; }
   .col { display: grid; gap: 4px; }
   .col input[type=range] { width: 100%; margin: 0; }

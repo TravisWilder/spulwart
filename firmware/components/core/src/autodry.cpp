@@ -253,6 +253,9 @@ Step Auto::step(const View &v, int64_t now)
         Track &t = *tp;
         const uint32_t bit = 1u << (tp - tracks_);
         const bool watched = u.can_dry && u.goal > 0 && u.rh >= 0;
+        // No value at the moment (an AMS reports 0 % right after switching on, or without its power supply).
+        // That is not "dry": what was decided on the last value stays until there is a new one.
+        const bool blind = u.can_dry && u.goal > 0 && u.rh < 0;
         const int start_at = u.goal + kMargin;
 
         if (u.left_min > 0) {
@@ -299,7 +302,7 @@ Step Auto::step(const View &v, int64_t now)
         case Phase::Cooling: {
             const int64_t cooled = now - t.since;
             const bool near = t.base_temp != Unit::kNoTemp && u.temp != Unit::kNoTemp && u.temp <= t.base_temp + kCoolDelta;
-            if (cooled < kCoolMinS || (!near && cooled < kCoolMaxS)) break;
+            if (cooled < kCoolMinS || ((!near || blind) && cooled < kCoolMaxS)) break;
             if (!watched || u.rh <= u.goal) {
                 if (watched && t.own && t.pass > 0) report(What::Done, u);
                 t.pass = 0;
@@ -317,6 +320,7 @@ Step Auto::step(const View &v, int64_t now)
             break;
         }
         case Phase::Idle:
+            if (blind) break;
             if (!watched || u.rh < start_at - kSlack || (t.above_since == 0 && u.rh < start_at)) {
                 t.above_since = 0;
             } else if (t.above_since == 0 && !judge_now_) {
@@ -329,13 +333,14 @@ Step Auto::step(const View &v, int64_t now)
             break;
         case Phase::Due:
             // A little below the threshold, so that it does not come and go.
+            if (blind) break;
             if (!watched || u.rh < start_at - kSlack) {
                 t.note = Note::None;
                 enter(t, Phase::Idle);
             }
             break;
         case Phase::Queued:
-            if (!watched || u.rh <= u.goal) {
+            if (!blind && (!watched || u.rh <= u.goal)) {
                 t.approved_until = 0;
                 enter(t, Phase::Idle);
             } else if (now >= t.approved_until) {
@@ -365,7 +370,7 @@ Step Auto::step(const View &v, int64_t now)
             }
             break;
         case Phase::Stuck:
-            if (!watched || u.rh <= u.goal) {
+            if (!blind && (!watched || u.rh <= u.goal)) {
                 t.pass = 0;
                 enter(t, Phase::Idle);
             }

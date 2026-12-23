@@ -58,7 +58,7 @@ MASK_INIT = r"""(() => {
     }
     busy = false;
   };
-  // Prüft, ob noch etwas Echtes sichtbar wäre (für das Löschen des Bildes).
+  // Checks whether anything real would still be visible (to delete the picture in that case).
   window.__leak = () => {
     const txt = document.body.innerText;
     if (/\b\d{1,3}(\.\d{1,3}){3}\b/.test(txt.replace(/0\.0\.0\.0/g, ''))) return true;
