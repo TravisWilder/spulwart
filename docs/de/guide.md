@@ -59,9 +59,18 @@ Rot an E+, schwarz an E−, weiß an A−, grün an A+. Zeigt die Waage beim Auf
 
 ## 2 Firmware aufspielen
 
-Das erste Mal geht es über USB, danach nur noch über den Browser. Du brauchst einen Rechner mit Linux oder macOS, Docker und Python 3. Alle Befehle gibst du im Hauptordner des Repos ein.
+Das erste Mal geht es über USB, danach über WLAN in der Web-App. Es gibt zwei Wege:
 
-### Bauen
+- **Im Browser:** Schließe das Gerät per USB an, öffne die [Installationsseite](https://traviswilder.github.io/spulwart/) und folge den Schritten dort. Du brauchst dafür nur Chrome, Edge oder Firefox am Rechner. _(am Gerät noch nicht geprüft)_ Danach geht es mit [Schritt 3](#3-ins-wlan-bringen) weiter.
+- **Auf der Kommandozeile:** wie unten beschrieben. Nur so kannst du vorher die alte Firmware sichern. Du brauchst einen Rechner mit Linux oder macOS, Python 3 und dieses Repo (**Code → Download ZIP** oder `git clone`). Alle Befehle gibst du in seinem Hauptordner ein.
+
+### Firmware holen
+
+Lade `spulwart-<version>.zip` von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) und entpacke die Datei im Hauptordner. Danach hast du einen Ordner `spulwart-<version>` mit allem, was das Gerät braucht.
+
+### Oder selbst bauen
+
+Dafür brauchst du Docker.
 
 ```bash
 docker/run.sh build
@@ -89,15 +98,17 @@ Die Datei enthält auch WLAN-Name und Passwort. Gib sie nicht weiter.
 
 ### Aufspielen
 
+`spulwart-*/` steht für den entpackten Ordner. Hast du die Firmware selbst gebaut, nimm stattdessen `firmware/build`.
+
 ```bash
 # nur prüfen, schreibt nichts
-.cache/venv/bin/python tools/flash_app.py --full firmware/build --dry-run
+.cache/venv/bin/python tools/flash_app.py --full spulwart-*/ --dry-run
 
 # schreiben
-.cache/venv/bin/python tools/flash_app.py --full firmware/build
+.cache/venv/bin/python tools/flash_app.py --full spulwart-*/
 ```
 
-Hast du fertige Images bekommen, gib statt `firmware/build` den Ordner `firmware` an, in dem sie liegen. Einen anderen Anschluss gibst du mit `--port` an. Das Werkzeug prüft jeden geschriebenen Teil und startet das Gerät neu.
+Einen anderen Anschluss gibst du mit `--port` an. Das Werkzeug prüft jeden geschriebenen Teil und startet das Gerät neu.
 
 > [!NOTE]
 > Beim ersten Aufspielen mit `--full` gehen alle Einstellungen der alten Firmware verloren.
@@ -255,7 +266,7 @@ Beides steht unter **Einstellungen → Zugang**. Ein Zugriffsschlüssel wird nur
 
 Steckt eine microSD-Karte (FAT32) im Gerät, liegen Einstellungen und Inventar von selbst darauf. Die Einstellungen sind verschlüsselt und passen nur zu diesem Gerät. Für ein anderes Gerät oder zur Sicherheit exportierst du beides unter **Einstellungen → Sicherung**; die Datei mit den Einstellungen schützt du dabei mit einem eigenen Passwort.
 
-Neue Firmware lädst du unter **Einstellungen → Update** hoch: die Datei `firmware/build/spulwart.bin`. Nach etwa einer halben Minute läuft die neue Version. Startet sie nicht richtig, kehrt das Gerät zur alten zurück. Ein laufender Druck wird davon nicht gestört.
+Neue Firmware lädst du unter **Einstellungen → Update** hoch: die Datei `spulwart-<version>.bin` von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder, wenn du selbst gebaut hast, `firmware/build/spulwart.bin`. Nach etwa einer halben Minute läuft die neue Version. Startet sie nicht richtig, kehrt das Gerät zur alten zurück. Ein laufender Druck wird davon nicht gestört.
 
 ## 12 Wenn etwas klemmt
 

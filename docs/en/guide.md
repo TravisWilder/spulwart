@@ -59,9 +59,18 @@ Red to E+, black to E−, white to A−, green to A+. If the scale shows less in
 
 ## 2 Install the firmware
 
-The first time goes over USB, after that only through the browser. You need a computer with Linux or macOS, Docker and Python 3. Run all commands in the main folder of the repository.
+The first time goes over USB, after that over Wi-Fi in the web interface. There are two ways:
 
-### Build
+- **In the browser:** connect the device by USB, open the [install page](https://traviswilder.github.io/spulwart/) and follow the steps there. You need nothing else but Chrome, Edge or Firefox on a computer. _(not yet tested on the device)_ Then continue with [step 3](#3-connect-to-wi-fi).
+- **On the command line:** as described below. This way you can also back up the old firmware first. You need a computer with Linux or macOS, Python 3 and this repository (**Code → Download ZIP** or `git clone`). Run all commands in its main folder.
+
+### Get the firmware
+
+Download `spulwart-<version>.zip` from the [releases page](https://github.com/TravisWilder/spulwart/releases) and unpack it in the main folder. This gives you a folder `spulwart-<version>` with everything the device needs.
+
+### Or build it yourself
+
+This needs Docker.
 
 ```bash
 docker/run.sh build
@@ -89,15 +98,17 @@ The file also contains your Wi-Fi name and password. Do not pass it on.
 
 ### Flash
 
+`spulwart-*/` stands for the unpacked folder. If you built the firmware yourself, use `firmware/build` instead.
+
 ```bash
 # only check, writes nothing
-.cache/venv/bin/python tools/flash_app.py --full firmware/build --dry-run
+.cache/venv/bin/python tools/flash_app.py --full spulwart-*/ --dry-run
 
 # write
-.cache/venv/bin/python tools/flash_app.py --full firmware/build
+.cache/venv/bin/python tools/flash_app.py --full spulwart-*/
 ```
 
-If you received ready-made images, give the `firmware` folder they are in instead of `firmware/build`. Use `--port` for a different port. The tool verifies every part it writes and restarts the device.
+Use `--port` for a different port. The tool verifies every part it writes and restarts the device.
 
 > [!NOTE]
 > The first time you flash with `--full`, all settings of the old firmware are lost.
@@ -255,7 +266,7 @@ Both are under **Settings → Access**. An access key is only shown once. With H
 
 With a microSD card (FAT32) in the device, settings and inventory are saved to it automatically. The settings are encrypted and only fit this device. For another device, or to be safe, export both under **Settings → Backup**; you protect the settings file with a password of your own.
 
-Upload new firmware under **Settings → Update**: the file `firmware/build/spulwart.bin`. The new version is running after about half a minute. If it does not start properly, the device returns to the old one. A running print is not affected.
+Upload new firmware under **Settings → Update**: the file `spulwart-<version>.bin` from the [releases page](https://github.com/TravisWilder/spulwart/releases), or `firmware/build/spulwart.bin` if you built it yourself. The new version is running after about half a minute. If it does not start properly, the device returns to the old one. A running print is not affected.
 
 ## 12 Troubleshooting
 

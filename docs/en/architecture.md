@@ -150,6 +150,7 @@ webapp/
   src/views/           pages, panels and dialogs
   src/lib/             logic, texts, access to the API
   tests/               tests of the logic
+installer/             page for installing over USB from the browser (tools/install_page.py)
 tests/                 core, touch interface, smart plug and settings on the PC
 tools/                 installing, generators, checks, release
 docker/run.sh          every build step in a container

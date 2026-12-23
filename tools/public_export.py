@@ -4,8 +4,9 @@
   python3 tools/public_export.py --check FOLDER  checks a folder with source code or images
   python3 tools/public_export.py --selftest
 
-The folder contains source/ (last commit without the Git history) and firmware/ (images freshly built
-from it, with checksums and licenses, can be flashed with tools/flash_app.py --full).
+The folder contains source/ (last commit without the Git history), firmware/ (images freshly built
+from it, with checksums and licenses, can be flashed with tools/flash_app.py --full) and
+release/ (the same images as ZIP, the app alone as BIN, checksums).
 
 It checks for keys, addresses, names of this computer and forbidden files. A finding is only
 reported with file, line and kind, never with its value.
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -45,6 +47,7 @@ KNOWN = {
     "537c67924183a658": "test value from RFC 5869, A.1",
     "bedfbc17dfedc3a7": "digit table 00 to 99 of the C++ library (in the image)",
     "f808a94bbf769f6f": "made-up key with one byte too many",
+    "282683b69c412f5a": "checksum of the package in tools/install_page.py",
 }
 
 PEM = re.compile(r"-----BEGIN [A-Z0-9 ]+-----(?:\\n|\s|\"|')*[A-Za-z0-9+/]{30,}")
@@ -227,6 +230,16 @@ def assemble():
     sums = {n: hashlib.sha256(open(f"{firmware}/{n}", "rb").read()).hexdigest() for n in IMAGES}
     with open(f"{firmware}/SHA256SUMS", "w", encoding="utf-8") as f:
         f.writelines(f"{s}  {n}\n" for n, s in sums.items())
+    # Files for a release: everything for the first installation, and the app alone for the update in the browser.
+    release, name = f"{target}/release", f"spulwart-{version}"
+    os.makedirs(release)
+    with zipfile.ZipFile(f"{release}/{name}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        for n in (*IMAGES, "LICENSE", "THIRD-PARTY.txt", "SHA256SUMS"):
+            z.write(f"{firmware}/{n}", f"{name}/{n}")
+    shutil.copyfile(f"{firmware}/spulwart.bin", f"{release}/{name}.bin")
+    with open(f"{release}/SHA256SUMS", "w", encoding="utf-8") as f:
+        for n in (f"{name}.bin", f"{name}.zip"):
+            f.write(f"{hashlib.sha256(open(f'{release}/{n}', 'rb').read()).hexdigest()}  {n}\n")
     own = f"{ROOT}/firmware/build/spulwart.bin"
     same = os.path.exists(own) and hashlib.sha256(open(own, "rb").read()).hexdigest() == sums["spulwart.bin"]
     print(f"Image {sums['spulwart.bin'][:16]}…, {'same as' if same else 'NOT the same as'} firmware/build/spulwart.bin")

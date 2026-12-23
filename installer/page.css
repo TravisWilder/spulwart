@@ -1,0 +1,17 @@
+:root { --bg: #101418; --card: #1a2027; --line: #2a323b; --fg: #e8eef2; --dim: #9aa7b2; --acc: #3fa7d6; --warn: #d6a33f; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 0 16px 32px; max-width: 720px; background: var(--bg); color: var(--fg); font: 16px/1.55 system-ui, sans-serif; }
+header { display: flex; justify-content: space-between; align-items: center; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.name { font-size: 18px; font-weight: 600; }
+button { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; }
+nav { display: flex; gap: 8px; }
+nav button[aria-pressed="true"] { border-color: var(--acc); }
+h1 { font-size: 26px; line-height: 1.25; margin: 28px 0 12px; text-wrap: balance; }
+a { color: var(--acc); }
+li { margin: 6px 0; }
+.warn { border: 1px solid var(--warn); border-radius: 6px; padding: 10px 14px; }
+.install { background: var(--acc); border-color: var(--acc); color: #06131a; font-weight: 600; font-size: 18px; padding: 12px 28px; margin: 8px 0 20px; }
+footer { margin-top: 24px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; }
+/* Only the chosen language is visible; page.js sets it on <html>. */
+html[lang="en"] body [lang="de"], html[lang="de"] body [lang="en"] { display: none; }

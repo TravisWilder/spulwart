@@ -150,6 +150,7 @@ webapp/
   src/views/           Seiten, Bereiche und Dialoge
   src/lib/             Logik, Texte, Zugriff auf die Schnittstelle
   tests/               Tests der Logik
+installer/             Seite für die Installation über USB aus dem Browser (tools/install_page.py)
 tests/                 Logik, Touch-Oberfläche, Steckdose und Einstellungen am PC
 tools/                 Aufspielen, Generatoren, Prüfungen, Veröffentlichung
 docker/run.sh          jeder Bauschritt in einem Container

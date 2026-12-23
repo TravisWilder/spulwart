@@ -64,7 +64,7 @@ Spulwart läuft im Alltag an einem Bambu Lab H2C. Einiges ist fertig gebaut und 
 
 ## Bauen
 
-Du brauchst Docker (arm64 oder amd64).
+Nur nötig, wenn du etwas ändern willst: Die fertige Firmware liegt auf der [Release-Seite](https://github.com/TravisWilder/spulwart/releases). Zum Selberbauen brauchst du Docker (arm64 oder amd64).
 
 ```bash
 docker/run.sh build
@@ -74,8 +74,8 @@ Das Ergebnis ist `firmware/build/spulwart.bin`. Der erste Aufruf lädt das Image
 
 ## Aufspielen
 
-- **Das erste Mal über USB:** siehe [Schritt 2 der Anleitung](docs/de/guide.md#2-firmware-aufspielen).
-- **Danach** im Browser unter Einstellungen → Update oder mit `tools/upload_ota.sh firmware/build/spulwart.bin`.
+- **Das erste Mal über USB:** im Browser auf der [Installationsseite](https://traviswilder.github.io/spulwart/) _(am Gerät noch nicht geprüft)_ oder auf der Kommandozeile, siehe [Schritt 2 der Anleitung](docs/de/guide.md#2-firmware-aufspielen).
+- **Danach** im Browser unter Einstellungen → Update, mit der `.bin`-Datei von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder deiner eigenen `firmware/build/spulwart.bin`. Auf der Kommandozeile: `tools/upload_ota.sh <Datei>`.
 
 ## Testen
 
@@ -94,6 +94,7 @@ Baut und prüft alles parallel: Logik und Display am PC, die Weboberfläche, die
 | `firmware/components/core/` | Logik ohne Zugriff auf die Hardware, läuft auch in den Tests |
 | `firmware/components/board/` | Hardware-Schicht, alle Pin-Nummern |
 | `webapp/` | Weboberfläche (Svelte), in die Firmware eingebaut |
+| `installer/` | Seite für die Installation über USB aus dem Browser |
 | `tests/` | Tests |
 | `tools/` | Aufspielen, Schriften, Texte, Prüfungen |
 | `.cache/` | Zwischenspeicher beim Bauen (nicht einchecken) |

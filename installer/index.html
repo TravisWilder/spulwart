@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Nothing may be loaded from or sent to other servers. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>Install Spulwart</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="page.css">
+<script type="module" src="esp-web-tools/install-button.js"></script>
+<script type="module" src="page.js"></script>
+</head>
+<body>
+<header>
+  <span class="name">Spulwart</span>
+  <nav><button type="button" data-lang="en">English</button><button type="button" data-lang="de">Deutsch</button></nav>
+</header>
+
+<main lang="en">
+  <h1>Install Spulwart over USB</h1>
+  <p>Writes the ready-made firmware <b class="version"></b> to the device, directly from the browser. Only for the display module <b>WT32-SC01 Plus</b>. This way of installing has not yet been tested on a real device.</p>
+  <ol>
+    <li>Connect the device to the computer with a USB cable.</li>
+    <li>Click <b>Install</b> and choose the device, usually “USB JTAG/serial debug unit”.</li>
+    <li>Choose <b>Install Spulwart</b>. At <b>Erase device</b>:
+      <ul>
+        <li><b>First installation:</b> tick the box. This erases the whole device.</li>
+        <li><b>Spulwart is already installed:</b> leave it empty, and settings and inventory stay.</li>
+      </ul>
+    </li>
+    <li>When it is done, continue with <a href="https://github.com/TravisWilder/spulwart/blob/main/docs/en/guide.md#3-connect-to-wi-fi">step 3 of the guide</a>. If the display stays dark, unplug the device and plug it in again.</li>
+  </ol>
+  <p class="warn"><b>Want to go back to the old firmware later?</b> <a href="https://github.com/TravisWilder/spulwart/blob/main/docs/en/guide.md#back-up-what-is-on-the-device">Back up the device</a> first. That does not work on this page.</p>
+  <esp-web-install-button manifest="manifest.json">
+    <button slot="activate" type="button" class="install">Install</button>
+    <p slot="unsupported" class="warn">This browser cannot access USB devices. Use Chrome, Edge or Firefox on a computer, or install <a href="https://github.com/TravisWilder/spulwart/blob/main/docs/en/guide.md#2-install-the-firmware">from the command line</a>.</p>
+    <p slot="not-allowed" class="warn">Installing only works when the page is opened over HTTPS.</p>
+  </esp-web-install-button>
+</main>
+
+<main lang="de">
+  <h1>Spulwart über USB installieren</h1>
+  <p>Schreibt die fertige Firmware <b class="version"></b> direkt aus dem Browser auf das Gerät. Nur für das Display-Modul <b>WT32-SC01 Plus</b>. Dieser Weg ist am echten Gerät noch nicht geprüft.</p>
+  <ol>
+    <li>Schließe das Gerät mit einem USB-Kabel an den Rechner an.</li>
+    <li>Klicke auf <b>Installieren</b> und wähle das Gerät aus, meist „USB JTAG/serial debug unit“.</li>
+    <li>Wähle <b>Install Spulwart</b> (der Dialog ist auf Englisch). Bei <b>Erase device</b>:
+      <ul>
+        <li><b>Erste Installation:</b> Setze den Haken. Damit wird das ganze Gerät gelöscht.</li>
+        <li><b>Spulwart ist schon drauf:</b> Lass ihn weg, dann bleiben Einstellungen und Inventar.</li>
+      </ul>
+    </li>
+    <li>Danach geht es mit <a href="https://github.com/TravisWilder/spulwart/blob/main/docs/de/guide.md#3-ins-wlan-bringen">Schritt 3 der Anleitung</a> weiter. Bleibt das Display dunkel, zieh das Kabel ab und steck es wieder an.</li>
+  </ol>
+  <p class="warn"><b>Willst du später zur alten Firmware zurück?</b> <a href="https://github.com/TravisWilder/spulwart/blob/main/docs/de/guide.md#vorhandenen-inhalt-sichern">Sichere vorher das Gerät</a>. Auf dieser Seite geht das nicht.</p>
+  <esp-web-install-button manifest="manifest.json">
+    <button slot="activate" type="button" class="install">Installieren</button>
+    <p slot="unsupported" class="warn">Dieser Browser kann nicht auf USB-Geräte zugreifen. Nimm Chrome, Edge oder Firefox am Rechner, oder installiere <a href="https://github.com/TravisWilder/spulwart/blob/main/docs/de/guide.md#2-firmware-aufspielen">über die Kommandozeile</a>.</p>
+    <p slot="not-allowed" class="warn">Installieren geht nur, wenn die Seite über HTTPS geöffnet ist.</p>
+  </esp-web-install-button>
+</main>
+
+<footer>
+  <p lang="en">Free for noncommercial use, without warranty. This page is hosted by GitHub, which sees your IP address when you open it. The installation itself sends no data to the internet.</p>
+  <p lang="de">Kostenlos für nicht kommerzielle Nutzung, ohne Gewähr. Die Seite liegt bei GitHub; GitHub sieht beim Öffnen deine IP-Adresse. Die Installation selbst sendet keine Daten ins Internet.</p>
+  <p><a href="https://github.com/TravisWilder/spulwart">GitHub</a> · <a href="LICENSE">License</a> · <a href="THIRD-PARTY.txt">Third-party (firmware)</a> · <a href="esp-web-tools/THIRD-PARTY.txt">Third-party (installer)</a></p>
+</footer>
+</body>
+</html>

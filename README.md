@@ -64,7 +64,7 @@ Spulwart is in daily use with a Bambu Lab H2C. Some features are finished and te
 
 ## Build
 
-You need Docker (arm64 or amd64).
+Only needed if you want to change something: ready-made firmware is on the [releases page](https://github.com/TravisWilder/spulwart/releases). To build it yourself, you need Docker (arm64 or amd64).
 
 ```bash
 docker/run.sh build
@@ -74,8 +74,8 @@ The result is `firmware/build/spulwart.bin`. The first run downloads the image `
 
 ## Install
 
-- **First time, over USB:** see [step 2 of the guide](docs/en/guide.md#2-install-the-firmware).
-- **After that,** in the browser under Settings → Update, or with `tools/upload_ota.sh firmware/build/spulwart.bin`.
+- **First time, over USB:** in the browser on the [install page](https://traviswilder.github.io/spulwart/) _(not yet tested on the device)_ or on the command line, see [step 2 of the guide](docs/en/guide.md#2-install-the-firmware).
+- **After that,** in the browser under Settings → Update, with the `.bin` file from the [releases page](https://github.com/TravisWilder/spulwart/releases) or your own `firmware/build/spulwart.bin`. From the command line: `tools/upload_ota.sh <file>`.
 
 ## Test
 
@@ -94,6 +94,7 @@ This builds and checks everything in parallel: core logic and display on the PC,
 | `firmware/components/core/` | Logic without hardware access, also runs in the tests |
 | `firmware/components/board/` | Hardware layer, all pin numbers |
 | `webapp/` | Web interface (Svelte), embedded in the firmware |
+| `installer/` | Page for installing over USB from the browser |
 | `tests/` | Tests |
 | `tools/` | Installing, fonts, texts, checks |
 | `.cache/` | Build cache (do not commit) |
