@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api, session, refreshSession } from './lib/api.svelte.js';
-  import { ui, t, tLink, setLang } from './lib/i18n.svelte.js';
+  import { ui, t, tLink } from './lib/i18n.svelte.js';
   import { live, watchLive } from './lib/live.svelte.js';
   import { dot } from './lib/live.js';
   import { nextTheme, theme } from './lib/theme.svelte.js';
@@ -13,16 +13,17 @@
   import Status from './views/Status.svelte';
   import Settings from './views/Settings.svelte';
   import Backup from './views/Backup.svelte';
+  import LangSelect from './views/LangSelect.svelte';
   import { settingsHash, settingsTabs, parseHash } from './lib/route.js';
 
   const tabs = ['inventory', 'storage', 'overview', 'status', 'settings'];
   let tab = $state('inventory');
   let sub = $state(settingsTabs[0]);   // sub-tab of the settings
-  let part = $state('');               // tab in the printer settings, kept until another one is opened
+  let parts = $state({});              // tab inside a sub-tab (general, printer, apis), kept until another one is opened
 
   function go(name) {
     tab = name;
-    history.replaceState(null, '', name === 'settings' ? settingsHash(sub, part) : '#' + name);
+    history.replaceState(null, '', name === 'settings' ? settingsHash(sub, parts[sub]) : '#' + name);
   }
 
   const inside = $derived(session.authorized && session.password_set);
@@ -35,11 +36,6 @@
     return live.st.printers.map((p) => `${p.name || t('printer')}: ${tLink(p.link)}`).join(' · ') || t('live_no_printer');
   });
 
-  async function changeLang(e) {
-    setLang(e.target.value);
-    if (session.authorized) await api('/api/config', { lang: ui.lang });
-  }
-
   async function logout() {
     await api('/api/logout', {});
     session.authorized = false;
@@ -49,13 +45,13 @@
     document.documentElement.lang = ui.lang;
     refreshSession();
     // Link to a tab (#storage), a sub-tab (#settings/update) or
-    // a spool (#spool=17, e.g. from the overview): open it there.
+    // a spool (#spool=17, e.g. from the statistics): open it there.
     const onHash = () => {
       const r = parseHash(location.hash, tabs);
       if (!r) return;
       tab = r.tab;
       if (r.sub) sub = r.sub;
-      if (r.part) part = r.part;
+      if (r.part) parts[r.sub] = r.part;
     };
     onHash();
     addEventListener('hashchange', onHash);
@@ -79,10 +75,8 @@
       {:else}<circle cx="8" cy="8" r="5.6" /><path d="M8 2.4v11.2a5.6 5.6 0 0 0 0-11.2z" fill="currentColor" />{/if}
     </svg>
   </button>
-  <select value={ui.lang} onchange={changeLang} style="width:auto" aria-label="Sprache / Language">
-    <option value="de">Deutsch</option>
-    <option value="en">English</option>
-  </select>
+  <!-- Signed in, the language is chosen in the settings (General, Language). -->
+  {#if !inside}<LangSelect compact />{/if}
   {#if session.authorized && session.password_set && !session.open}
     <button class="sec" onclick={logout}>{t('logout')}</button>
   {/if}
@@ -107,6 +101,6 @@
   {:else if tab === 'status'}
     <Status />
   {:else if tab === 'settings'}
-    <Settings firstSetup={false} {sub} {part} />
+    <Settings firstSetup={false} {sub} part={parts[sub]} />
   {/if}
 </main>

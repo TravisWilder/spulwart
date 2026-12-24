@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.40.0; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.41.1; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -29,7 +29,7 @@ Source code, tests and documentation were created with the help of artificial in
 | Compiler | GCC 15.2, optimized for speed (`-O2`) |
 | Touch interface | LVGL 9 |
 | Web interface | Svelte 5, one single file inside the firmware |
-| Image size | about 2.6 MB, 43 percent of the partition is still free |
+| Image size | about 2.6 MB, 42 percent of the partition is still free |
 
 ## The firmware image
 
@@ -64,7 +64,7 @@ The 16 MB of flash are divided like this:
 | Wi-Fi (precompiled by Espressif) and WPA | 342 KB | 13 % |
 | Encryption and certificates (Mbed TLS) | 208 KB | 8 % |
 | FreeRTOS, drivers and system start | 194 KB | 7 % |
-| Embedded files: web app, license texts, API description, icon | 201 KB | 8 % |
+| Embedded files: web app, license texts, API description, icon | 211 KB | 8 % |
 | Text constants of all parts, merged by the linker | 146 KB | 5 % |
 | File systems, settings store, flash and SD card | 128 KB | 5 % |
 | TCP/IP and mDNS | 125 KB | 5 % |
@@ -272,7 +272,7 @@ Only the time and the update lead to the internet: once a day the device asks fo
 - **Requests that change something** need an extra header. Another web page cannot trigger them in your browser.
 - **Access keys** may only use the paths listed in `core/access.cpp`. Everything not listed is blocked.
 - **Printer certificate:** remembered on the first connection. If it changes, Spulwart does not connect until you confirm it.
-- **Signed commands:** RSA with SHA-256, with the certificate and key you enter yourself. Spulwart does not include any.
+- **Signed commands:** RSA with SHA-256, with the certificate and key you enter yourself. Spulwart does not include any. If the printer does not know the certificate yet after it was switched on, Spulwart sends it again and repeats the command.
 - **Backup:** AES-256-GCM. On the SD card the key comes from values of the chip, for the export from your password (PBKDF2, 100,000 rounds).
 - **Update over the network:** the device only installs what is signed (ECDSA P-256) and newer than the running version: releases with the project's key, whose public part is built in, an own source with your key. The log under Settings may name network addresses. Whoever may open the web app may read it, an access key never.
 
@@ -285,7 +285,7 @@ Only the time and the update lead to the internet: once a day the device asks fo
 
 ## Web app
 
-- **One file:** Vite packs script and styles into a single HTML file of about 498 KB. Compressed it takes 159 KB in the image, and the device delivers it that way.
+- **One file:** Vite packs script and styles into a single HTML file of about 533 KB. Compressed it takes 170 KB in the image, and the device delivers it that way.
 - **Nothing from outside:** no fonts, scripts or images from other servers.
 - **Current values:** the page asks for them regularly, every 1 to 5 seconds depending on the page, and pauses while it is hidden. There are no WebSockets.
 - **API:** JSON under `/api/`. The part that is open to your own programs is described as OpenAPI 3.1; you can download it from the device at `/api/openapi.json`.

@@ -3,6 +3,7 @@
 //   POST /api/spool/save             create (without id) or change (with id)
 //   POST /api/spool/delete           {"id":N}
 //   POST /api/spool/duplicate        {"id":N} -> new spool
+//   POST /api/spool/fill_empty       {"id":N} -> {"count":n}   its empty weight for all others of this brand without one
 //   GET  /api/spools/export          file in the snapshot format
 //   POST /api/spools/import?mode=replace|append   the same file
 //   GET  /api/locations              storage locations with occupancy
@@ -195,6 +196,18 @@ esp_err_t post_duplicate(httpd_req_t *req)
     if (!found) return send_error(req, "404 Not Found", "not_found");
     const core::Result r = inv::add(s);
     return r == core::Result::Ok ? send_spool(req, s) : send_result(req, r);
+}
+
+esp_err_t post_fill_empty(httpd_req_t *req)
+{
+    if (!same_origin_post(req)) return send_error(req, "403 Forbidden", "forbidden");
+    if (!authorized(req)) return deny(req);
+    JsonDocument doc(json_alloc());
+    if (!read_json(req, doc)) return send_error(req, "400 Bad Request", "bad_request");
+    const int n = inv::fill_empty(doc["id"] | 0u);
+    doc.clear();
+    doc["count"] = n;
+    return send_json(req, doc);
 }
 
 esp_err_t post_split(httpd_req_t *req)
@@ -510,6 +523,7 @@ void register_inventory(httpd_handle_t server)
         {"/api/spool/delete", HTTP_POST, post_delete},
         {"/api/spool/duplicate", HTTP_POST, post_duplicate},
         {"/api/spool/split", HTTP_POST, post_split},
+        {"/api/spool/fill_empty", HTTP_POST, post_fill_empty},
         {"/api/spools/export", HTTP_GET, get_export},
         {"/api/spools/import", HTTP_POST, post_import},
         {"/api/locations", HTTP_GET, get_locations},

@@ -83,7 +83,7 @@
       {:else if reply === 'failed'}<span class="msg err">{t('ctl_rejected', { m: printer.last_cmd_result })}</span>{/if}
     </p>
     {#if printer.control === 'locked'}
-      <p class="hint">{t('ctl_locked')} <a href="#settings/general">{t('ctl_unlock')}</a></p>
+      <p class="hint">{t('ctl_locked')} <a href="#settings/general/web">{t('ctl_unlock')}</a></p>
     {:else if printer.control === 'no_signing'}
       <p class="hint">{t('ctl_no_signing')} <a href="#settings/printer/all">{t('ctl_setup')}</a></p>
     {/if}

@@ -7,13 +7,14 @@
   import Swatches from './Swatches.svelte';
   import { sameName, freePlaces, ranges } from '../lib/storage.js';
   import ColorList from './ColorList.svelte';
-  import { allTags, couldBeEmpty, fullSpoolEmpty, maxEmpty, parsePrice, suggestEmpty, MAX_TAGS } from '../lib/spools.js';
+  import { allTags, couldBeEmpty, fullSpoolEmpty, maxEmpty, parsePrice, suggestEmpty, surelyFull, MAX_TAGS } from '../lib/spools.js';
   import { dayOf, dryState, dryText, unixOf } from '../lib/care.js';
   import { views } from '../lib/views.svelte.js';
   import { isPaletteName, parseHex } from '../lib/colors.js';
   import { typesFromSpools, withType } from '../lib/spooltypes.js';
   import { loadTypes, saveTypes, spoolTypes } from '../lib/spooltypes.svelte.js';
   import LabelDialog from './LabelDialog.svelte';
+  import RulerPanel from './RulerPanel.svelte';
 
   let { spool, materials, brands, spools = [], slot = null, slotName = '', onsaved, onclose } = $props();
 
@@ -37,6 +38,7 @@
     tags: [...(s0.tags ?? [])],
     count: String(s0.count ?? 1),
     archived: !!s0.archived,
+    empty_est: !!s0.empty_est,
     bambu_unlink: false,
     weighed: false,
     place: s0.place ? String(s0.place) : '',
@@ -65,27 +67,35 @@
   const scaleG = $derived(scale && scale.calibrated && scale.stable && scale.grams >= 50 ? scale.grams : null);
   const text = (v) => String(v ?? '').trim();
   const usual = $derived(suggestEmpty(spools, f.brand, f.label_g, s0.id ?? 0));
-  // New full spool weighed for the first time: empty weight = gross minus label weight, filled in
-  // automatically as long as nobody has touched the field (as on the device, core/empty_weight.cpp).
+  // New full spool weighed for the first time: empty weight = gross minus label weight. Filled in by itself
+  // only if the user's other spools say the same (as on the device, core/empty_weight.cpp): an opened spool
+  // can look like a new one, so otherwise the form asks.
   const neverUsed = usedG <= 0 && !(s0.printed_g > 0) && !(s0.gross_g >= 0) && !s0.weigh_needed;
   let emptyAuto = $state('');
   let emptyTouched = false;
   function autoEmpty() {
     if (emptyTouched || !neverUsed || (text(f.empty_g) !== '' && text(f.empty_g) !== emptyAuto)) return;
     const g = fullSpoolEmpty(parseInt(f.gross_g), parseInt(f.label_g), usual);
-    emptyAuto = g === null ? '' : String(g);
+    emptyAuto = surelyFull(g, usual) ? String(g) : '';
     f.empty_g = emptyAuto;
+    f.empty_est = false;
   }
-  function setEmpty(g) {
+  function setEmpty(g, estimated = false) {
     emptyTouched = true;
     f.empty_g = String(g);
+    f.empty_est = estimated;
+    ruler = false;
   }
-  // Otherwise as a suggestion: the same calculation, and what the user's own spools of this brand weigh.
+  // Otherwise as a question: the same calculation, and what the user's own spools of this brand weigh.
   const emptySuggest = $derived.by(() => {
     const g = parseInt(f.gross_g) - parseInt(f.label_g);
     return text(f.empty_g) === '' && usedG <= 0 && g >= 30 && g <= maxEmpty(parseInt(f.label_g)) ? g : null;
   });
-  const emptyOwn = $derived(text(f.empty_g) === '' ? usual : null);
+  const emptyOwn = $derived(text(f.empty_g) === '' || (f.empty_est && usual && !usual.estimated && String(usual.grams) !== text(f.empty_g)) ? usual : null);
+  const ownText = $derived(!emptyOwn ? '' : t(emptyOwn.estimated ? 'empty_own_est' : emptyOwn.measured ? 'empty_own_weighed' : 'empty_own', { g: emptyOwn.grams, n: emptyOwn.count }));
+  // Weighed, but what it weighs empty is unknown: new, opened, or measure the winding.
+  const emptyMissing = $derived(text(f.empty_g) === '' && parseInt(f.gross_g) > 0);
+  let ruler = $state(false);
   // Empty spool on the scale (this one or an identical one).
   const emptyScale = $derived(scale?.calibrated && scale.stable && couldBeEmpty(scale.grams, parseInt(f.label_g)) && String(scale.grams) !== text(f.empty_g) ? scale.grams : null);
   function takeEmpty() {
@@ -99,7 +109,7 @@
   const typeRows = $derived([
     ...spoolTypes.list.map((x) => ({ key: `t:${x.name}`, g: x.g, saved: true, text: `${x.name} · ${x.g} g` })),
     ...ownTypes.map((x) => ({ key: `o:${x.brand}|${x.label}|${x.g}`, g: x.g, saved: false,
-      text: `${x.brand}${x.label > 0 ? ` ${x.label} g` : ''} · ${x.g} g${x.measured ? ` · ${t('type_weighed')}` : ''}` })),
+      text: `${x.brand}${x.label > 0 ? ` ${x.label} g` : ''} · ${x.g} g${x.measured ? ` · ${t('type_weighed')}` : x.estimated ? ` · ${t('type_estimated')}` : ''}` })),
   ]);
   const typeKey = $derived.by(() => {
     const same = typeRows.filter((x) => String(x.g) === text(f.empty_g));
@@ -208,7 +218,7 @@
     const g = parseInt(f.gross_g), e = parseInt(f.empty_g), l = parseInt(f.label_g);
     const used = f.weighed || String(f.gross_g ?? '').trim() !== num(s0.gross_g, 0) ? 0 : Math.round(usedG);
     const printed = used > 0 ? ` − ${t('calc_printed', { g: used })}` : '';
-    if (!isNaN(g) && !isNaN(e)) return { grams: Math.max(0, g - e - used), how: `${t('calc_weighed', { g })} − ${t('calc_empty', { g: e })}${printed}` };
+    if (!isNaN(g) && !isNaN(e)) return { grams: Math.max(0, g - e - used), about: f.empty_est ? '≈ ' : '', how: `${t('calc_weighed', { g })} − ${t(f.empty_est ? 'calc_empty_est' : 'calc_empty', { g: e })}${printed}` };
     if (isNaN(g) && !isNaN(l)) return { grams: Math.max(0, l - used), how: t('calc_label', { g: l }) + printed };
     return { grams: null, how: t(isNaN(g) ? 'calc_no_label' : 'calc_no_empty') };
   });
@@ -237,6 +247,7 @@
       const v = String(f[k] ?? '').trim();
       body[k] = v === '' ? (k.startsWith('nozzle') ? 0 : -1) : Number(v);
     }
+    body.empty_est = f.empty_est && body.empty_g >= 0;
     body.colors = f.colors;
     body.alpha = clear ? f.alpha.map(Number) : [];
     body.td = Number(String(f.td ?? '').replace(',', '.')) || 0;
@@ -290,7 +301,7 @@
         {#if title}<div class="hint">{title}</div>{/if}
       </div>
       <div class="left" title={rest.how}>
-        <b>{stock ? `${parseInt(f.count)} × ` : ''}{rest.grams === null ? '–' : `${rest.grams} g`}</b>
+        <b>{stock ? `${parseInt(f.count)} × ` : ''}{rest.grams === null ? '–' : `${rest.about ?? ''}${rest.grams} g`}</b>
         <span class="hint">{t('remaining')}{percent === null ? '' : ` · ${Math.round(percent)} %`}</span>
         {#if percent !== null}<span class="meter"><span style="width:{percent}%"></span></span>{/if}
       </div>
@@ -343,7 +354,7 @@
         {#if !stock}
           <div><label for="gross_g">{t('weighed_with_spool')}</label><span class="suffix" data-unit="g"><input id="gross_g" type="number" min="0" max="20000" placeholder={t('never')} bind:value={f.gross_g} oninput={() => { grossTouched = true; autoEmpty(); }}></span></div>
         {/if}
-        <div><label for="empty_g">{t('empty_weight')}</label><span class="suffix" data-unit="g"><input id="empty_g" type="number" min="0" max="20000" placeholder={t('unknown')} bind:value={f.empty_g} oninput={() => (emptyTouched = true)}></span></div>
+        <div><label for="empty_g">{t('empty_weight')}</label><span class="suffix" data-unit="g"><input id="empty_g" type="number" min="0" max="20000" placeholder={t('unknown')} bind:value={f.empty_g} oninput={() => { emptyTouched = true; f.empty_est = false; }}></span></div>
         <div><label for="label_g">{t('label_weight')}</label><span class="suffix" data-unit="g"><input id="label_g" type="number" min="0" max="20000" bind:value={f.label_g} oninput={autoEmpty}></span></div>
         <div class="two">
           <label for="spool_type">{t('type')}</label>
@@ -355,18 +366,27 @@
         </div>
         <div><label for="price" title={t('price_full')}>{t('price')}</label><span class="suffix" data-unit={views.currency}><input id="price" inputmode="decimal" maxlength="9" pattern="\d+([.,]\d\d?)?" title={t('price_full')} placeholder={t('unknown')} bind:value={f.price}></span></div>
         {#if !single}<div><label for="count">{t('spool_count')}</label><input id="count" type="number" min="1" max="999" bind:value={f.count}></div>{/if}
-        <div class="full hint">{rest.how}{#if rest.grams !== null}{' = '}<b class="result">{t(stock ? 'calc_rest_each' : 'calc_rest', { g: rest.grams })}</b>{/if}</div>
+        {#if !emptyMissing || stock}<div class="full hint">{rest.how}{#if rest.grams !== null}{' = '}<b class="result">{t(stock ? 'calc_rest_each' : 'calc_rest', { g: rest.grams })}</b>{/if}</div>{/if}
         {#if stock}<div class="full hint">{t('stock_hint')}</div>{/if}
         {#if !stock && scaleG !== null && String(scaleG) !== String(f.gross_g)}
           <div class="full"><button type="button" class="small" onclick={() => { grossTouched = true; f.gross_g = String(scaleG); autoEmpty(); }}>{t('from_scale', { g: scaleG })}</button></div>
         {/if}
         {#if emptyAuto && text(f.empty_g) === emptyAuto}<div class="full hint">{t('empty_auto')}</div>{/if}
-        {#if emptySuggest !== null}
-          <div class="full"><button type="button" class="small sec" onclick={() => setEmpty(emptySuggest)}>{t('empty_suggest', { g: emptySuggest })}</button></div>
+        {#if emptyMissing && !stock}
+          <div class="full callout ask" role="group" aria-label={t('empty_ask')}>
+            <b>{t(emptySuggest !== null ? 'empty_ask' : 'empty_missing')}</b>
+            <div class="row">
+              {#if emptySuggest !== null}<button type="button" class="small" onclick={() => setEmpty(emptySuggest)}>{t('empty_if_new', { g: emptySuggest })}</button>{/if}
+              {#if emptyOwn !== null && emptyOwn.grams <= parseInt(f.gross_g)}<button type="button" class="small" onclick={() => setEmpty(emptyOwn.grams, emptyOwn.estimated)}>{t('empty_if_opened', { how: ownText })}</button>{/if}
+              {#if parseInt(f.label_g) > 0}<button type="button" class="small sec" aria-expanded={ruler} onclick={() => (ruler = !ruler)}>{t('ruler_open')}</button>{/if}
+            </div>
+            {#if ruler}<RulerPanel {spools} id={s0.id ?? 0} brand={f.brand} label={f.label_g} gross={f.gross_g} onuse={(g) => setEmpty(g, true)} />
+            {:else}<div class="hint">{t('empty_later')}</div>{/if}
+          </div>
+        {:else if emptyOwn !== null}
+          <div class="full"><button type="button" class="small sec" onclick={() => setEmpty(emptyOwn.grams, emptyOwn.estimated)}>{ownText}</button></div>
         {/if}
-        {#if emptyOwn !== null}
-          <div class="full"><button type="button" class="small sec" onclick={() => setEmpty(emptyOwn.grams)}>{t(emptyOwn.measured ? 'empty_own_weighed' : 'empty_own', { g: emptyOwn.grams, n: emptyOwn.count })}</button></div>
-        {/if}
+        {#if f.empty_est && text(f.empty_g) !== ''}<div class="full hint">{t('empty_est_hint')}</div>{/if}
         {#if emptyScale !== null}
           <div class="full"><button type="button" class="small sec" onclick={takeEmpty}>{t('empty_from_scale', { g: emptyScale })}</button></div>
         {/if}
@@ -497,6 +517,7 @@
 {#if label}<LabelDialog spools={[s0]} onclose={() => (label = false)} />{/if}
 
 <style>
+  .ask .row { margin: 8px 0; flex-wrap: wrap; }
   .usage-info { display: grid; gap: 6px; margin-top: 10px; }
   .dlg-foot .msg { margin: 0; }
   .dry-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; align-self: end; min-height: 38px; }

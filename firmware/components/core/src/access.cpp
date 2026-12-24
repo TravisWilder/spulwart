@@ -18,6 +18,7 @@ constexpr Route kRoutes[] = {
     {"/api/spool/delete", true, Need::Write},
     {"/api/spool/duplicate", true, Need::Write},
     {"/api/spool/split", true, Need::Write},
+    {"/api/spool/fill_empty", true, Need::Write},
     {"/api/spool/store", true, Need::Write},
     {"/api/location/save", true, Need::Write},
     {"/api/location/delete", true, Need::Write},

@@ -25,16 +25,17 @@ export const withType = (types, t) => validTypes({ types: [...types, t] });
 export const withoutType = (types, name) => types.filter((x) => x.name !== name);
 
 // What the user's own spools already provide: one row per brand, label weight and empty weight.
-// measured = at least one of them was weighed empty.
+// measured = at least one of them was weighed empty; estimated = all of them are estimates.
 export function typesFromSpools(spools, brand = '') {
   const b = brand.trim().toLowerCase();
   const rows = new Map();
   for (const s of spools) {
     if (!(s.empty_g > 0) || !(s.brand ?? '').trim()) continue;
     const key = `${s.brand.trim().toLowerCase()}|${s.label_g}|${s.empty_g}`;
-    const r = rows.get(key) ?? { brand: s.brand.trim(), label: s.label_g, g: s.empty_g, n: 0, measured: false };
+    const r = rows.get(key) ?? { brand: s.brand.trim(), label: s.label_g, g: s.empty_g, n: 0, measured: false, estimated: true };
     r.n++;
-    r.measured ||= s.gross_g === s.empty_g;
+    r.measured ||= s.gross_g === s.empty_g && !s.empty_est;
+    r.estimated &&= !!s.empty_est;
     rows.set(key, r);
   }
   const own = (r) => (b && r.brand.toLowerCase() === b ? 0 : 1);

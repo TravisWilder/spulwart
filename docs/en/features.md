@@ -2,13 +2,13 @@
 
 # All features
 
-As of version 0.40.0. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.41.1. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
 - [On the display](#on-the-display)
 - [Inventory](#inventory)
-- [Overview](#overview)
+- [Statistics](#statistics)
 - [NFC tags](#nfc-tags)
 - [Scale](#scale)
 - [Storage locations](#storage-locations)
@@ -58,14 +58,14 @@ In the browser under **Inventory**.
 
 ![Labels in the browser: choose size and details, with a preview including the QR code.](img/w-labels.png)
 
-## Overview
+## Statistics
 
 Key figures and charts across all spools.
 
 - **Key figures:** Number of spools, total filament and its value, spools running low and spools that should be weighed or dried. You set the limit for “low” and the days for drying yourself.
 - **Charts:** Remaining filament, number of spools or printed amount by material, brand, color, location and more. Up to twelve, each with its own filter. Clicking a bar opens the matching list.
 
-![Overview with key figures and three bar charts.](img/w-overview.png)
+![Statistics with key figures and three bar charts.](img/w-overview.png)
 
 ## NFC tags
 
@@ -89,8 +89,10 @@ For NTAG213, 215 and 216.
 The reader sits next to the scale: scanning and weighing is one movement.
 
 - **Save automatically:** The weight of the spool you scanned or just took out is saved as soon as it is steady. Can be turned off.
-- **Empty weight of a full spool:** When you first weigh a new, full spool, Spulwart works out the empty weight itself and tells you.
+- **New or already opened?** When you weigh a spool for the first time and its empty weight is missing, Spulwart asks: for a new, full spool it works out the empty weight, for an opened one it takes that of your other spools of the same brand. The weight is already saved by then, and you can answer later. _(not yet tested on the device)_
 - **Empty weight of an empty spool:** **Empty** on the display saves the weight on the scale as the empty weight and marks the spool as used up.
+- **Empty weight for the whole brand:** Once you have weighed an empty spool of a brand, Spulwart enters its empty weight, if you want, for all other spools of this brand and size that still lack it. _(not yet tested on the device)_
+- **Estimating with a ruler:** Measure three diameters, and Spulwart estimates how much filament is on an opened spool. An estimated value is marked with “≈” until a weighed one replaces it. _(not yet tested on the device)_
 - **Your own spool types:** Enter name and empty weight once, then just pick them in the spool dialog.
 - **Asking when the weight does not fit:** If a spool is heavier than it can be after the last weighing and the prints since, Spulwart does not save but asks: in a bag, a different spool, or save anyway. The same if the spool is evidently not placed properly. You set from how many grams it asks. _(not yet tested on the device)_
 - **Undo:** After weighing, the display shows what is left, what was left before and the difference. One tap brings the old weight back; what has been printed since stays deducted. _(not yet tested on the device)_
@@ -119,7 +121,8 @@ In the browser under **Storage**.
 
 Tested with the Bambu Lab H2C.
 
-- **Status:** State, progress, layer, remaining time and expected end, all AMS units with temperature and humidity.
+- **Status:** State, progress, layer, remaining time and expected end, plus the temperatures of nozzles, bed and chamber as far as the printer reports them.
+- **Spools at a glance:** In the browser a ring around every spool in the AMS shows how full it is; it turns yellow when the spool is running low. Below it are material, number, weight and color name.
 - **Loading without tapping:** Scan the spool, put it in: Spulwart notices the newly filled slot and assigns the spool to it.
 - **Assigning a spool by hand:** On the display or in the browser. Matching material and similar colors are at the top, the spool last used here comes first.
 - **Taking out:** The spool's card appears by itself, with weighing and putting away. If you put the spool straight back in, everything stays as it was.
@@ -158,12 +161,12 @@ For Shelly plugs that power the printer and the AMS HT.
 - **Switching off:** Asks for confirmation, and only works when nothing is printing, the nozzle is below 50 °C, no AMS is drying and no firmware is being installed.
 - **Switching off after the print:** Can be chosen for each print. Waits until everything has cooled down. A new print cancels it. _(not yet tested on the device)_
 - **While it is off:** Spulwart does not try to reach the printer. It connects again as soon as the plug is on.
-- **AMS HT:** A plug of its own for each AMS HT, switched on the "Status" page. It stays on while the AMS HT is drying; automatic drying switches it by itself when needed. When Spulwart switches the printer off, by hand or after the print, the plugs of its AMS HT go off with it. _(not yet tested on the device)_
+- **AMS HT:** A plug of its own for each AMS HT, switched on the **Status** page. It stays on while the AMS HT is drying; automatic drying switches it by itself when needed. When Spulwart switches the printer off, by hand or after the print, the plugs of its AMS HT go off with it. _(not yet tested on the device)_
 - **Supported devices:** Shelly generation 1, and generation 2 and later, with or without a password. The power in watts is shown if the Shelly measures it.
 
 ## Integration
 
-For home automation and your own programs.
+For home automation and your own programs, under **Settings → APIs**. The rack light is set up there too.
 
 - **Home Assistant:** Print state, progress, active slot, remaining weight per slot, scale and inventory over MQTT. Home Assistant sets everything up by itself. Reports only, no commands. _(not yet tested on the device)_
 - **Access keys:** Up to eight, each with a name and the right to “read” or “read and change”, deleted one by one. They never give access to settings, updates or control of a print. _(not yet tested on the device)_
@@ -178,7 +181,7 @@ For home automation and your own programs.
 - **Secrets:** Passwords, access code and keys can only be entered and replaced, never shown again.
 - **Wi-Fi:** Connects to the strongest access point. It only switches when reception has been weak for a while and a clearly stronger one is available.
 - **Wi-Fi over USB:** After the first installation in the browser you enter your Wi-Fi right there, without the detour over the phone. _(not yet tested on the device)_
-- **Time zone:** By region and city, with daylight saving time.
+- **Language and time zone:** German or English, time zone by region and city with daylight saving time. Both under **Settings → General → Language**, together with the currency.
 - **Theme:** Dark, light or like the system, for each browser.
 - **Events:** What has happened since the last start: prints, assignments, connections, errors.
 - **Log:** The device's own messages since the last start under **Settings → Log**: follow them live, filter by importance, download. Readable for everyone who may open the web app, so without signing in only with “Web access without password”. Never with an access key. _(not yet tested on the device)_
@@ -191,5 +194,5 @@ Under **Settings → Backup** and **Update**.
 - **Export and import:** Settings as a file with a password of your choice, the inventory as JSON Lines, either added or as a replacement.
 - **Files on the SD card:** View and download them in the browser, read-only.
 - **Update from the browser:** Upload a file; every open browser shows the progress and reloads afterwards. If the new version does not start, the device returns to the old one.
-- **Two versions on the device:** The **Status** page and the settings on the display show both places for the firmware, their versions and which one is running.
+- **Two versions on the device:** The **Status** page (under “Technical details”) and the settings on the display show both places for the firmware, their versions and which one is running.
 - **Update over the network:** Fetches signed firmware from the project's releases on GitHub, or from an address and with a key of your own. Once a day the device looks for a new version and announces it in the browser and on the display; you can turn that off. It installs only when you tell it to, and never during a print.

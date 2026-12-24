@@ -557,6 +557,7 @@ bool set_plan(int printer, const cn::Plan &plan)
     Ctx *g = ensure(printer);
     if (g == nullptr || !plan.valid()) return false;
     settings::set_str(settings::printer_key(settings::kDryPlan, printer).c_str(), plan.text());
+    ESP_LOGI(TAG, "Printer %d: schedule changed: %s", printer + 1, plan.text().c_str());
     {
         std::lock_guard<std::mutex> lock(g->mu);
         g->plan = plan;

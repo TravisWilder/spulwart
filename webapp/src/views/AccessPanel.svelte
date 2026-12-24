@@ -1,7 +1,7 @@
 <script>
-  // Access: keys for other programs, and HTTPS (web_access.cpp).
+  // API: keys for other programs (web_access.cpp).
   import { onMount } from 'svelte';
-  import { api, session } from '../lib/api.svelte.js';
+  import { api } from '../lib/api.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
 
   let keys = $state(null);
@@ -12,9 +12,8 @@
   let password = $state('');
   let fresh = $state(null);      // { name, key }: the new key, visible only now
   let copied = $state(false);
-  let tls = $state(null);
   let busy = $state(false);
-  let msg = $state({ at: '', text: '', ok: true });
+  let error = $state('');
 
   const day = (s) => new Date(s * 1000).toISOString().slice(0, 10);
 
@@ -24,8 +23,6 @@
   async function load() {
     const k = await api('/api/keys');
     if (k.ok) ({ keys, max, need_password: needPassword } = k.data);
-    const h = await api('/api/https');
-    if (h.ok) tls = h.data;
   }
 
   async function create(e) {
@@ -41,9 +38,9 @@
       fresh = { name: body.name, key: r.data.key };
       name = '';
       write = false;
-      msg = { at: '', text: '', ok: true };
+      error = '';
     } else {
-      msg = { at: 'keys', text: t(r.data.error || 'failed'), ok: false };
+      error = t(r.data.error || 'failed');
     }
     await load();
   }
@@ -51,7 +48,7 @@
   async function remove(k) {
     if (!confirm(t('key_delete_confirm', { name: k.name }))) return;
     const r = await api('/api/keys/delete', { id: k.id });
-    if (!r.ok) msg = { at: 'keys', text: t(r.data.error || 'failed'), ok: false };
+    error = r.ok ? '' : t(r.data.error || 'failed');
     if (fresh?.name === k.name) fresh = null;
     await load();
   }
@@ -67,19 +64,11 @@
     }
   }
 
-  async function https(body) {
-    if (body.enabled && !confirm(t('https_confirm'))) return;
-    busy = true;
-    const r = await api('/api/https', body);
-    busy = false;
-    msg = r.ok ? { at: 'https', text: t('saved_restart'), ok: true } : { at: 'https', text: t(r.data.error || 'failed'), ok: false };
-  }
-
   onMount(load);
 </script>
 
 <section>
-  <h2>{t('set_access')}</h2>
+  <h2>{t('part_keys')}</h2>
   <div class="group first">
     <div class="group-head">
       <h3>{t('keys')}</h3>
@@ -125,31 +114,7 @@
           <button type="submit" disabled={busy || !name.trim() || (needPassword && !password)}>{t('key_create')}</button>
         </form>
       {/if}
-      {#if msg.at === 'keys'}<div class="msg err wide" role="alert">{msg.text}</div>{/if}
-    </div>
-  </div>
-
-  <div class="group">
-    <div class="group-head">
-      <h3>HTTPS</h3>
-      <p class="hint">{t('https_desc')}</p>
-    </div>
-    <div class="fields">
-      {#if tls}
-        <div class="wide">{t(tls.active ? 'https_on' : tls.enabled ? 'https_failed' : 'https_off')}</div>
-        {#if tls.fingerprint}
-          <div class="wide"><span class="hint">{t('https_fp', { date: day(tls.until) })}</span><br><code class="fp">{tls.fingerprint}</code></div>
-        {/if}
-        <div class="wide actions-row">
-          {#if tls.enabled}
-            <button type="button" class="sec" disabled={busy} onclick={() => https({ enabled: false })}>{t('https_disable')}</button>
-            <button type="button" class="sec" disabled={busy} onclick={() => https({ renew: true })}>{t('https_renew')}</button>
-          {:else}
-            <button type="button" disabled={busy || !session.password_set} onclick={() => https({ enabled: true })}>{t('https_enable')}</button>
-          {/if}
-        </div>
-      {/if}
-      {#if msg.at === 'https'}<div class={['msg', 'wide', msg.ok ? 'ok' : 'err']}>{msg.text}</div>{/if}
+      {#if error}<div class="msg err wide" role="alert">{error}</div>{/if}
     </div>
   </div>
 </section>
@@ -164,5 +129,4 @@
   .new { display: flex; flex-wrap: wrap; align-items: end; gap: 10px 14px; }
   .new > div { flex: 1 1 180px; }
   .new .check { flex: 1 1 100%; }
-  .fp { font-size: 12px; overflow-wrap: anywhere; }
 </style>

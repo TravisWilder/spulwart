@@ -20,6 +20,6 @@ test('add, replace, remove', () => {
 test('from own spools', () => {
   const s = (brand, label_g, empty_g, gross_g = -1) => ({ brand, label_g, empty_g, gross_g });
   const rows = typesFromSpools([s('B', 1000, 200), s('A', 1000, 163), s('a ', 1000, 163, 163), s('A', 250, 64), s('A', 1000, -1), s('', 1000, 180)], 'a');
-  assert.deepEqual(rows, [{ brand: 'A', label: 250, g: 64, n: 1, measured: false }, { brand: 'A', label: 1000, g: 163, n: 2, measured: true },
-    { brand: 'B', label: 1000, g: 200, n: 1, measured: false }]);
+  assert.deepEqual(rows, [{ brand: 'A', label: 250, g: 64, n: 1, measured: false, estimated: false }, { brand: 'A', label: 1000, g: 163, n: 2, measured: true, estimated: false },
+    { brand: 'B', label: 1000, g: 200, n: 1, measured: false, estimated: false }]);
 });

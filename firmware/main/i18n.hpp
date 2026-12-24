@@ -395,6 +395,21 @@ enum Key : uint16_t {
     kFinishTitle,
     kFinishHint,
     kFinishCode,
+    kPlugAsking,
+    kFirstAsk,
+    kFirstTake,
+    kFirstIfNew,
+    kFirstUsual,
+    kFirstUsualEst,
+    kFirstHint,
+    kFirstFull,
+    kFirstOpened,
+    kEmptyMissing,
+    kFillOther,
+    kFillOthers,
+    kFillHint,
+    kFillDone,
+    kFillWide,
     kKeyCount
 };
 

@@ -156,11 +156,6 @@
 {/if}
 
 <style>
-  .tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
-  .tabs a { padding: 7px 14px; border: 1px solid transparent; border-radius: 8px; color: var(--dim); text-decoration: none; white-space: nowrap; font-size: 14px; }
-  .tabs a:hover { color: var(--fg); }
-  .tabs a:focus-visible { outline-offset: -2px; }
-  .tabs a.active { color: var(--fg); border-color: var(--line); background: var(--card); }
   .pin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
   .pin .k { color: var(--dim); }
   .pin code { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 7px; }

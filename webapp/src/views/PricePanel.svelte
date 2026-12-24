@@ -14,16 +14,14 @@
   onMount(loadViews);
 </script>
 
-<section>
-  <div class="group first">
-    <div class="group-head">
-      <h3>{t('price_title')}</h3>
-      <p class="hint">{t('price_desc')}</p>
-    </div>
-    <div class="fields">
-      <div><label for="currency">{t('currency')}</label><input id="currency" maxlength="5" autocomplete="off" disabled={!views.loaded} value={views.currency} onchange={save}></div>
-      <p class="hint wide">{t('currency_hint')}</p>
-      {#if msg.text}<p class={['msg wide', msg.ok ? 'ok' : 'err']} role="status">{msg.text}</p>{/if}
-    </div>
+<div class="group">
+  <div class="group-head">
+    <h3>{t('price_title')}</h3>
+    <p class="hint">{t('price_desc')}</p>
   </div>
-</section>
+  <div class="fields">
+    <div><label for="currency">{t('currency')}</label><input id="currency" maxlength="5" autocomplete="off" disabled={!views.loaded} value={views.currency} onchange={save}></div>
+    <p class="hint wide">{t('currency_hint')}</p>
+    {#if msg.text}<p class={['msg wide', msg.ok ? 'ok' : 'err']} role="status">{msg.text}</p>{/if}
+  </div>
+</div>

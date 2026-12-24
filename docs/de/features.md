@@ -2,13 +2,13 @@
 
 # Alle Funktionen
 
-Stand Version 0.40.0. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.41.1. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
 - [Am Display](#am-display)
 - [Inventar](#inventar)
-- [Übersicht](#übersicht)
+- [Statistik](#statistik)
 - [NFC-Tags](#nfc-tags)
 - [Waage](#waage)
 - [Lagerorte](#lagerorte)
@@ -58,14 +58,14 @@ Im Browser unter **Inventar**.
 
 ![Etiketten im Browser: Größe und Angaben wählen, daneben die Vorschau mit QR-Code.](img/w-labels.png)
 
-## Übersicht
+## Statistik
 
 Kennzahlen und Diagramme über alle Spulen.
 
 - **Kennzahlen:** Zahl der Spulen, Filament insgesamt und sein Wert, Spulen mit wenig Rest und Spulen, die gewogen oder getrocknet werden sollten. Die Grenze für „wenig“ und die Fristen fürs Trocknen stellst du selbst ein.
 - **Diagramme:** Rest, Anzahl oder gedruckte Menge nach Material, Marke, Farbe, Ort und mehr. Bis zu zwölf, jedes mit eigenem Filter. Ein Klick auf einen Balken öffnet die Liste dazu.
 
-![Übersicht mit Kennzahlen und drei Balkendiagrammen.](img/w-overview.png)
+![Statistik mit Kennzahlen und drei Balkendiagrammen.](img/w-overview.png)
 
 ## NFC-Tags
 
@@ -89,8 +89,10 @@ Für NTAG213, 215 und 216.
 Der Leser sitzt neben der Waage: scannen und auflegen ist eine Bewegung.
 
 - **Automatisch übernehmen:** Das Gewicht der gescannten oder eben entnommenen Spule wird gespeichert, sobald es ruhig steht. Abschaltbar.
-- **Leergewicht einer vollen Spule:** Beim ersten Wiegen einer neuen, vollen Spule rechnet Spulwart das Leergewicht selbst aus und sagt es dazu.
+- **Neu oder angebrochen?** Wiegst du eine Spule zum ersten Mal und ihr Leergewicht fehlt, fragt Spulwart nach: Bei einer neuen, vollen Spule rechnet es das Leergewicht aus, bei einer angebrochenen nimmt es das deiner anderen Spulen derselben Marke. Das Gewicht ist vorher schon gespeichert, antworten kannst du auch später. _(am Gerät noch nicht geprüft)_
 - **Leergewicht einer leeren Spule:** **Leer** am Display speichert das Gewicht auf der Waage als Leergewicht und markiert die Spule als aufgebraucht.
+- **Leergewicht für die ganze Marke:** Sobald du von einer Marke eine leere Spule gewogen hast, trägt Spulwart ihr Leergewicht auf Wunsch bei allen anderen Spulen dieser Marke und Größe nach, denen es noch fehlt. _(am Gerät noch nicht geprüft)_
+- **Mit dem Lineal schätzen:** Drei Durchmesser messen, und Spulwart schätzt, wie viel Filament auf einer angebrochenen Spule ist. Ein geschätzter Wert ist mit „≈“ gekennzeichnet, bis ein gewogener ihn ersetzt. _(am Gerät noch nicht geprüft)_
 - **Eigene Spulenarten:** Name und Leergewicht einmal eintragen, danach im Dialog der Spule nur noch auswählen.
 - **Nachfragen, wenn das Gewicht nicht passt:** Ist eine Spule schwerer, als sie nach dem letzten Wiegen und den Drucken seitdem sein kann, speichert Spulwart nicht, sondern fragt: mit Beutel, andere Spule oder trotzdem speichern. Auch, wenn die Spule offenbar nicht richtig aufliegt. Ab wie viel Gramm gefragt wird, stellst du ein. _(am Gerät noch nicht geprüft)_
 - **Rückgängig:** Nach dem Wiegen zeigt das Display Rest, Rest vorher und Unterschied. Ein Tipp stellt das alte Gewicht wieder her; was inzwischen gedruckt wurde, bleibt abgezogen. _(am Gerät noch nicht geprüft)_
@@ -119,7 +121,8 @@ Im Browser unter **Lager**.
 
 Erprobt mit dem Bambu Lab H2C.
 
-- **Status:** Zustand, Fortschritt, Schicht, Restzeit und voraussichtliches Ende, alle AMS mit Temperatur und Feuchte.
+- **Status:** Zustand, Fortschritt, Schicht, Restzeit und voraussichtliches Ende, dazu die Temperaturen von Düsen, Bett und Kammer, soweit der Drucker sie meldet.
+- **Spulen auf einen Blick:** Im Browser zeigt ein Ring um jede Spule im AMS, wie voll sie ist; er wird gelb, wenn sie zur Neige geht. Darunter stehen Material, Nummer, Gewicht und Farbname.
 - **Einlegen ohne Tippen:** Spule scannen, einstecken: Spulwart erkennt das neu belegte Fach und ordnet sie zu.
 - **Spule von Hand zuordnen:** Am Display oder im Browser. Passendes Material und ähnliche Farbe stehen oben, die zuletzt hier benutzte Spule zuerst.
 - **Entnehmen:** Die Karte der Spule erscheint von selbst, mit Wiegen und Einlagern. Steckst du sie gleich wieder ein, bleibt alles, wie es war.
@@ -158,12 +161,12 @@ Für Shelly-Zwischenstecker, an denen der Drucker und das AMS HT hängen.
 - **Ausschalten:** Mit Rückfrage und nur, wenn nichts druckt, die Düse unter 50 °C ist, kein AMS trocknet und keine Firmware eingespielt wird.
 - **Nach dem Druck ausschalten:** Je Druck wählbar. Wartet, bis alles abgekühlt ist. Ein neuer Druck hebt es auf. _(am Gerät noch nicht geprüft)_
 - **Solange sie aus ist:** Spulwart versucht nicht, den Drucker zu erreichen. Es verbindet sich wieder, sobald die Steckdose an ist.
-- **AMS HT:** Eine eigene Steckdose je AMS HT, auf der Seite „Status“ schaltbar. Solange es trocknet, bleibt sie an; das automatische Trocknen schaltet sie bei Bedarf selbst. Schaltet Spulwart den Drucker aus, von Hand oder nach dem Druck, gehen die Steckdosen seiner AMS HT mit aus. _(am Gerät noch nicht geprüft)_
+- **AMS HT:** Eine eigene Steckdose je AMS HT, auf der Seite **Status** schaltbar. Solange es trocknet, bleibt sie an; das automatische Trocknen schaltet sie bei Bedarf selbst. Schaltet Spulwart den Drucker aus, von Hand oder nach dem Druck, gehen die Steckdosen seiner AMS HT mit aus. _(am Gerät noch nicht geprüft)_
 - **Unterstützte Geräte:** Shelly der ersten Generation und ab der zweiten, mit und ohne Passwort. Der Verbrauch in Watt wird angezeigt, wenn der Shelly ihn misst.
 
 ## Anbindung
 
-Für Hausautomation und eigene Programme.
+Für Hausautomation und eigene Programme, unter **Einstellungen → APIs**. Dort richtest du auch das Regallicht ein.
 
 - **Home Assistant:** Druckzustand, Fortschritt, aktives Fach, Restgewicht je Fach, Waage und Inventar über MQTT. Home Assistant legt alles selbst an. Nur Meldungen, keine Befehle. _(am Gerät noch nicht geprüft)_
 - **Zugriffsschlüssel:** Bis zu acht, jeder mit Namen und dem Recht „lesen“ oder „lesen und ändern“, einzeln löschbar. Einstellungen, Update und das Steuern eines Drucks sind damit nie möglich. _(am Gerät noch nicht geprüft)_
@@ -178,7 +181,7 @@ Für Hausautomation und eigene Programme.
 - **Geheimnisse:** Passwörter, Zugangscode und Schlüssel lassen sich nur eintragen und ersetzen, nie wieder anzeigen.
 - **WLAN:** Verbindet sich mit dem stärksten Access Point. Gewechselt wird erst, wenn der Empfang länger schwach ist und ein deutlich stärkerer da ist.
 - **WLAN über USB:** Nach der ersten Installation im Browser trägst du das WLAN gleich dort ein, ohne Umweg über das Telefon. _(am Gerät noch nicht geprüft)_
-- **Zeitzone:** Nach Region und Ort, mit Sommer- und Winterzeit.
+- **Sprache und Zeitzone:** Deutsch oder Englisch, Zeitzone nach Region und Ort mit Sommer- und Winterzeit. Beides unter **Einstellungen → Allgemein → Sprache**, dort steht auch die Währung.
 - **Design:** Dunkel, hell oder wie das System, für jeden Browser einzeln.
 - **Ereignisse:** Was seit dem letzten Start geschah: Drucke, Zuordnungen, Verbindungen, Fehler.
 - **Log:** Die eigenen Meldungen des Geräts seit dem letzten Start unter **Einstellungen → Log**: laufend mitlesen, nach Wichtigkeit filtern, herunterladen. Lesbar für jeden, der die Web-App öffnen darf, also ohne Anmeldung nur bei „Web-Zugang ohne Passwort“. Nie mit einem Zugriffsschlüssel. _(am Gerät noch nicht geprüft)_
@@ -191,5 +194,5 @@ Unter **Einstellungen → Sicherung** und **Update**.
 - **Exportieren und importieren:** Einstellungen als Datei mit eigenem Passwort, das Inventar als JSON-Zeilen, wahlweise angehängt oder als Ersatz.
 - **Dateien auf der SD-Karte:** Ansehen und herunterladen im Browser, nur lesend.
 - **Update über den Browser:** Datei hochladen; jeder offene Browser zeigt den Fortschritt und lädt danach neu. Startet die neue Version nicht, kehrt das Gerät zur alten zurück.
-- **Zwei Versionen auf dem Gerät:** Die Seite **Status** und die Einstellungen am Display zeigen beide Plätze für die Firmware, ihre Version und welcher gerade läuft.
+- **Zwei Versionen auf dem Gerät:** Die Seite **Status** (unter „Technische Details“) und die Einstellungen am Display zeigen beide Plätze für die Firmware, ihre Version und welcher gerade läuft.
 - **Update über das Netz:** Holt signierte Firmware von den Releases des Projekts bei GitHub oder von einer eigenen Adresse mit eigenem Schlüssel. Einmal am Tag sieht das Gerät nach einer neuen Version und meldet sie im Browser und auf dem Display; das lässt sich abschalten. Installiert wird nur, wenn du es anstößt, und nie während eines Drucks.

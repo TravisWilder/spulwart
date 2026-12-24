@@ -143,9 +143,11 @@ Until the password is set, the display shows a QR code and a code of eight chara
 
 From now on you reach Spulwart in your own network at `http://spulwart.local`. You can change the name under **Settings → Network**. If the device cannot find your Wi-Fi for 60 seconds, the setup appears again by itself.
 
-Language, brightness and the time until the display turns off are set on the device with the gear icon, or in the browser under **Settings → General**. If the device is mounted upside down, **Rotate** turns the picture by 180 degrees.
+Language, brightness and the time until the display turns off are set on the device with the gear icon, or in the browser under **Settings → General** in the tabs **Display** and **Language**. If the device is mounted upside down, **Rotate** turns the picture by 180 degrees.
 
 When the display is dark, the first tap only wakes it up and does nothing else.
+
+A card that appears by itself, for example after scanning, also closes by itself: the card of a spool 30 seconds after you took it off the reader. Every touch extends the time. As long as you are choosing something, the card stays open.
 
 ![Settings on the display: language, display, scale and reader, network, firmware, web access.](img/d-settings.png)
 
@@ -199,7 +201,7 @@ If you stick an NFC tag on the shelf and enter it for the location, you can put 
 1. Stick an NFC tag on the spool and hold it to the reader.
 2. Tap **New spool**.
 3. If the spool is already in the AMS, tap its slot: material and color come from there. Otherwise just choose the material and fill in the rest in the browser.
-4. Put the spool on the scale. If it is full and new, Spulwart works out its empty weight right away.
+4. Put the spool on the scale. If its empty weight is missing, Spulwart asks whether the spool is new or [already opened](#opened-spools). For a new, full one it works out the empty weight.
 5. **Write tag** stores the address and details on the tag. After that, your phone also opens the spool's page with it.
 
 ![Adding a new spool on the display: take the details from an AMS slot or just choose the material.](img/d-new-spool.png)
@@ -231,6 +233,18 @@ It also works the other way round: tap the slot first, then scan the spool. With
 
 ![Spool 2 stored: shelf, place 4.](img/d-stored.png)
 
+### Opened spools
+
+_(not yet tested on the device)_
+
+Spulwart only knows how much is left on an opened spool once it knows the empty weight. Put the spool on the scale and scan it: the weight is saved, then Spulwart asks **new or already opened**.
+
+- **You have already weighed an empty spool of this brand:** Spulwart suggests its empty weight, one tap is enough.
+- **You do not have an empty one yet:** Choose **Later**. As soon as the first spool of the brand is empty and you weigh it with **Empty**, Spulwart offers to enter the empty weight for all the others. In the browser the offer is shown above the inventory.
+- **You want to know right away:** Open the spool in the browser and choose **Estimate with a ruler**. Measure the diameter of rim, filament and core; Spulwart also tells you how far off it may be. It is most accurate with an almost empty spool.
+
+Estimated values carry the sign “≈”. A weighed empty weight replaces them.
+
 ### The weight does not fit
 
 If the spool is heavier than expected, Spulwart does not save but asks:
@@ -255,7 +269,7 @@ The QR code contains the spool's address in your network. If you change the name
 
 ### The spool is empty
 
-Put the empty spool on the scale and tap **Empty**. It then counts as used up, and its weight is remembered as the empty weight. That helps with the next spool of the same brand.
+Put the empty spool on the scale and tap **Empty**. It then counts as used up, and its weight is remembered as the empty weight. That helps with all spools of the same brand: if others still lack it, Spulwart enters it there if you want.
 
 ### Opening a spool without a tag
 
@@ -318,7 +332,7 @@ _(not yet tested on the device)_
 
 Once an AMS has heated for at least half as long as manual drying suggests, Spulwart enters **Last dried** for all spools inside. It also counts if you started the drying at the printer or in Bambu Studio. If you dry elsewhere, open the spool in the browser and tap **Dried today**.
 
-The **Overview** page names the spools whose turn it is again: yellow means soon, red means due. These are the days by default; you can change them there under **Limits in days**:
+The **Statistics** page names the spools whose turn it is again: yellow means soon, red means due. These are the days by default; you can change them there under **Limits in days**:
 
 | Material | yellow | red |
 |---|---|---|
@@ -358,11 +372,11 @@ If you do not use the external spool holders, **Hide external spools** hides the
 
 ### Home Assistant
 
-Enter the address of your MQTT broker under **Settings → Home Assistant**. The “Spulwart” device then appears by itself.
+Enter the address of your MQTT broker under **Settings → APIs → Home Assistant**. The “Spulwart” device then appears by itself.
 
 ### Access for your own programs, HTTPS
 
-Both are under **Settings → Access**. An access key is only shown once. With HTTPS the browser warns you on the first visit, because the device makes its own certificate.
+You create access keys under **Settings → APIs → API**. Each one is only shown once. HTTPS is switched on under **Settings → General → Web**. Then the browser warns you on the first visit, because the device makes its own certificate.
 
 ## 11 Backup and updates
 

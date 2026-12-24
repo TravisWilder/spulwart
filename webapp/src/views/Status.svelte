@@ -1,17 +1,9 @@
 <script>
   import Events from './Events.svelte';
   import { api, poll } from '../lib/api.svelte.js';
-  import { fmt, ui, t, tLink, tJob } from '../lib/i18n.svelte.js';
-  import { leftText } from '../lib/dry.js';
-  import { finishText } from '../lib/jobctl.js';
+  import { ui, t } from '../lib/i18n.svelte.js';
   import { at, printers, setList } from '../lib/printers.svelte.js';
-  import AutoDry from './AutoDry.svelte';
-  import DryDialog from './DryDialog.svelte';
-  import JobControl from './JobControl.svelte';
-  import PlugControl from './PlugControl.svelte';
-  import PrinterSwitch from './PrinterSwitch.svelte';
-  import SlotDialog from './SlotDialog.svelte';
-  import { textColor } from '../lib/slots.js';
+  import PrinterPanel from './PrinterPanel.svelte';
   import UsagePanel from './UsagePanel.svelte';
 
   let s = $state(null);
@@ -31,7 +23,6 @@
   // Signal strength in four steps (dBm).
   const bars = (rssi) => (!rssi ? 0 : rssi >= -58 ? 4 : rssi >= -67 ? 3 : rssi >= -75 ? 2 : 1);
   const signal = $derived(bars(s?.net.rssi));
-  const unitName = (id) => (id >= 128 ? `AMS HT ${id - 127}` : `AMS ${id + 1}`);
 
   async function load() {
     const r = await api(at('/api/status'), undefined, { timeout: 5000 });
@@ -52,45 +43,8 @@
     setTimeout(() => (rejoining = false), 12000);
   }
 
-  // Tap a slot: view, assign or change the spool.
-  let slot = $state(null);
-  let slotMsg = $state({ kind: '', text: '' });
-  function openSlot(tr) {
-    slotMsg = { kind: '', text: '' };
-    slot = { id: tr.slot, name: tr.name };
-  }
-  function slotDone(msg) {
-    slotMsg = msg.text ? { ...msg, text: `${slot.name}: ${msg.text}` } : msg;
-    load();
-  }
-
-  let dryUnit = $state(null);   // identifier of the AMS whose drying dialog is open
-
   $effect(() => { void printers.id; return poll(load, 2000); });   // re-read right away when switching
-
-  const finish = $derived(s ? finishText(s.printer.finish, s.net.time, ui.lang) : '');
-  const active = $derived(s ? ['RUNNING', 'PAUSE', 'PREPARE'].includes(s.printer.job_state) : false);
-  // Messages only while the printer is connected (otherwise outdated); most severe first.
-  const rank = { fatal: 0, serious: 1, common: 2, unknown: 3, info: 4 };
-  const hms = $derived(s && s.printer.link === 'online' ? [...(s.printer.hms || [])].sort((a, b) => rank[a.level] - rank[b.level]) : []);
-  const hmsErr = $derived(s && s.printer.link === 'online' ? s.printer.print_error : '');
-  // Colors as on the printer: red only for errors, orange for warnings.
-  const hmsClass = (l) => (l === 'fatal' ? 'bad' : l === 'serious' ? 'warn' : '');
 </script>
-
-{#snippet trayBox(tr)}
-  {const active = $derived(tr.slot === s.printer.active_slot)}
-  {const nozzles = $derived(['left', 'right'].filter((n) => s.printer.loaded?.[n] === tr.slot))}
-  <button type="button" class={['tray', !tr.loaded && 'empty', active && 'active']} title={active ? t('ams_active') : t('slot_open')}
-    style={tr.loaded ? `background:${tr.color};color:${textColor(tr.color)}` : ''} onclick={() => openSlot(tr)}>
-    <span class="sr">{tr.name}: </span>
-    <span>{tr.loaded ? tr.material : t(tr.present ? 'ams_unset' : 'empty')}</span>
-    {#if tr.spool_id}<b>#{tr.spool_id}</b>{/if}
-    {#if tr.spool_g !== undefined}<span class="g">{tr.spool_g} g</span>
-    {:else if tr.remain_pct !== undefined}<span class="g">{tr.remain_pct} %</span>{/if}
-    {#if nozzles.length}<span class="nozzles">{#each nozzles as n (n)}<i title={t('nozzle_side', { side: t('nozzle_' + n) })}>{t(n === 'right' ? 'nozzle_r' : 'nozzle_l')}</i>{/each}</span>{/if}
-  </button>
-{/snippet}
 
 {#snippet card(icon, name, value, sub, cls = '', priv = '', action = null)}
   <div class="dev">
@@ -127,7 +81,7 @@
 {#if s}
   <section>
     <div class="dhead">
-      <h2>{t('device')}</h2>
+      <h2>{t('st_device')}</h2>
       <span class="badge">{t('version')} {s.device.version}</span>
       <span class="hint when">{t('up_since', { d: fmtUptime(s.device.uptime_s) })} · {fmtTime(s.net.time)}</span>
     </div>
@@ -155,18 +109,6 @@
       <div class="callout warn finding" role="status"><b>{t('diag_' + s.finding)}</b><br>{t(`diag_${s.finding}_fix`)}
         {#if s.finding !== 'reader'}<a href="#settings/scale">{t('set_scale')}</a>{/if}</div>
     {/if}
-    {#if s.device.slots?.length}
-      <h3 class="fw">{t('fw_slots')}</h3>
-      <ul class="slots">
-        {#each s.device.slots as x (x.label)}
-          <li class={{ on: x.state === 'active' }}>
-            <span class="mono">{x.label}</span><b>{x.version || '–'}</b>
-            <span class={['badge', { active: 'acc', failed: 'bad', broken: 'warn' }[x.state]]}>{t('fw_state_' + x.state)}</span>
-          </li>
-        {/each}
-      </ul>
-      <p class="hint fix">{t('fw_slots_hint')}</p>
-    {/if}
     {#if rejoining}<p class="hint" role="status">{t('wifi_rejoining')}</p>{/if}
     {#if rejoinError}<p class="msg err" role="alert">{t('wifi_rejoin')}: {rejoinError}</p>{/if}
     {#if s.inventory?.weigh}
@@ -182,97 +124,22 @@
         <dt>{t('hostname')}</dt><dd data-private>{s.net.hostname}.local</dd>
         <dt>{t('ssid')}</dt><dd data-private>{s.net.ssid}</dd>
       </dl>
+      {#if s.device.slots?.length}
+        <h3 class="fw">{t('fw_slots')}</h3>
+        <ul class="slots">
+          {#each s.device.slots as x (x.label)}
+            <li class={{ on: x.state === 'active' }}>
+              <span class="mono">{x.label}</span><b>{x.version || '–'}</b>
+              <span class={['badge', { active: 'acc', failed: 'bad', broken: 'warn' }[x.state]]}>{t('fw_state_' + x.state)}</span>
+            </li>
+          {/each}
+        </ul>
+        <p class="hint fix">{t('fw_slots_hint')}</p>
+      {/if}
     </details>
   </section>
 
-  <section>
-    <PrinterSwitch />
-    <div class="ptitle">
-      <h2>{s.printer.name || t('printer')}</h2>
-      <span class={['badge', s.printer.link === 'online' ? 'acc' : 'warn']}>{tLink(s.printer.link)}</span>
-    </div>
-    {#if hms.length || hmsErr}
-      <div class={['callout', 'hms', hms.length ? hmsClass(hms[0].level) : 'warn']} role="status">
-        <b>{t('hms_title')}</b> <span class="hint">· {t('hms_describe_hint')}</span>
-        <ul>
-          {#each hms as h (h.code)}
-            <li>
-              <span class={['badge', hmsClass(h.level)]}>{t('hms_' + h.level)}</span>
-              <span class="what">
-                <a class="mono" href={h.url} target="_blank" rel="noopener noreferrer" title={t('hms_describe_title')}>{h.code} ↗</a>
-                {#if h.where}<span class="hint">{h.where}</span>{/if}
-              </span>
-            </li>
-          {/each}
-          {#if hmsErr}<li class="err">{t('print_error')} <span class="mono">{hmsErr}</span></li>{/if}
-        </ul>
-      </div>
-    {/if}
-    {#if s.printer.short?.length}
-      <div class={['callout', 'hms', s.printer.short.some((x) => !x.refill) && 'warn']} role="status">
-        <b>{t('short_title')}</b>
-        {#each s.printer.short as x (x.spool)}
-          <div>{t(x.refill ? 'short_refill' : 'short_line', { id: x.spool, w: x.where, g: x.missing_g, r: x.reserve_g })}
-            {#if !x.refill}{#if x.reserve_g > 0}{t('short_reserve', { r: x.reserve_g })}{' '}{/if}{t('short_hint')}{/if}</div>
-        {/each}
-      </div>
-    {/if}
-    {#if s.printer.plug}{#key s.printer.id}<PlugControl printer={s.printer} reload={load} />{/key}{/if}
-    {#each s.printer.ht_plugs ?? [] as ht (`${s.printer.id} ${ht.unit}`)}<PlugControl printer={s.printer} {ht} name={unitName(ht.unit)} reload={load} />{/each}
-    {#if s.printer.job_state}
-      <div class="job">
-        <div class="job-line">
-          <b>{tJob(s.printer.job_state)}</b>
-          <span class="job-name" data-private>{s.printer.job_name}</span>
-          {#if active && s.printer.percent >= 0}<span class="job-pct">{s.printer.percent} %</span>{/if}
-        </div>
-        {#if active && s.printer.percent >= 0}
-          <span class="meter"><span style="width:{Math.min(100, s.printer.percent)}%"></span></span>
-        {/if}
-        <div class="hint job-meta">
-          {#if active && s.printer.layer >= 0 && s.printer.total_layers > 0}{t('layer')} {s.printer.layer} / {s.printer.total_layers}{/if}
-          {#if active && s.printer.remaining_min >= 0} · {t('remaining')} {fmtDur(s.printer.remaining_min * 60)}{/if}
-          {#if active && finish} · {t('finish_at', { t: finish })}{/if}
-        </div>
-        {#key s.printer.id}<JobControl printer={s.printer} reload={load} />{/key}
-      </div>
-    {/if}
-    {#key s.printer.id}<AutoDry printer={s.printer} {unitName} reload={load} />{/key}
-    <div class="units">
-      {#each s.printer.units as u (u.id)}
-        <div class="unit">
-          <div class="unit-head">
-            <b>{unitName(u.id)}</b>
-            <span class="hint">
-              {[u.temp_c !== undefined ? fmt(u.temp_c, 1) + ' °C' : '', u.humidity_pct !== undefined ? u.humidity_pct + ' %' : (u.humidity_level !== undefined ? 'H' + u.humidity_level : '')].filter(Boolean).join(' · ')}
-            </span>
-            {#if u.dry && s.printer.link === 'online'}
-              <button type="button" class={['sec', 'small', 'dry', u.dry.left_min && 'on']} title={t('dry_open', { u: unitName(u.id) })} onclick={() => (dryUnit = u.id)}>
-                <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5c2.4 3 4.4 5.5 4.4 8.1a4.4 4.4 0 0 1-8.8 0C3.6 7 5.6 4.5 8 1.5z"/></svg>
-                {u.dry.left_min ? t('dry_left', { t: leftText(u.dry.left_min) }) : t('dry')}
-              </button>
-            {/if}
-          </div>
-          <div class="trays">{#each u.trays as tr (tr.id)}{@render trayBox(tr)}{/each}</div>
-        </div>
-      {/each}
-      {#if s.printer.external.length}
-        <div class="unit">
-          <div class="unit-head"><b>{t('external')}</b></div>
-          <div class="trays">{#each s.printer.external as tr (tr.id)}{@render trayBox(tr)}{/each}</div>
-        </div>
-      {/if}
-    </div>
-    {#if s.printer.units.length || s.printer.external.length}<p class="hint tap">{t('slot_tap')}</p>{/if}
-    {#if slotMsg.text}<p class={['msg', slotMsg.kind]} role="status">{slotMsg.text}</p>{/if}
-    <p class="hint conn">
-      {t('reports')}: {s.printer.reports} · {t('link_stats')}: {s.printer.connects} / {s.printer.disconnects} / {s.printer.heartbeat_acks}{#if s.printer.last_error}{' · '}<span data-private>{s.printer.last_error}</span>{/if}
-    </p>
-  </section>
-  {#if slot}{#key slot.id}<SlotDialog slot={slot.id} name={slot.name} ondone={slotDone} onclose={() => (slot = null)} />{/key}{/if}
-  {#if dryUnit !== null}
-    {#key dryUnit}<DryDialog printer={s.printer} unit={s.printer.units.find((u) => u.id === dryUnit)} name={unitName(dryUnit)} reload={load} onclose={() => (dryUnit = null)} />{/key}
-  {/if}
+  <PrinterPanel {s} reload={load} />
   <UsagePanel />
   <Events />
 {:else}
@@ -280,24 +147,6 @@
 {/if}
 
 <style>
-  .ptitle { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-  .ptitle h2 { margin: 0; }
-  .job { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 12px; background: var(--tint); }
-  .job-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-  .job-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .job-pct { font-variant-numeric: tabular-nums; font-weight: 600; }
-  .job .meter { height: 6px; margin: 6px 0 4px; }
-  .job-meta { font-variant-numeric: tabular-nums; }
-  .units { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); margin-top: 0; gap: 10px; }
-  .unit { padding: 8px 10px; }
-  .unit-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; margin-bottom: 6px; }
-  .dry { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .dry svg { width: 12px; height: 12px; color: var(--acc); }
-  .dry.on, .dry.on svg { color: var(--warn); }
-  .conn { margin: 10px 0 0; }
-  .tap { margin: 8px 0 0; }
-  .nozzles { position: absolute; top: -6px; right: -5px; display: flex; gap: 2px; }
-  .nozzles i { font: 700 11px/16px system-ui, sans-serif; width: 16px; height: 16px; border-radius: 50%; background: var(--fg); color: var(--bg); }
   .finding { margin-top: 10px; }
   .fix { margin: 6px 0 0; }
   h3.fw { margin: 14px 0 6px; font-size: 14px; }
@@ -305,17 +154,6 @@
   .slots li { display: flex; align-items: center; gap: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; color: var(--dim); font-size: 14px; }
   .slots li.on { border-color: var(--acc); color: var(--fg); }
   .slots b { font-variant-numeric: tabular-nums; }
-  .unit .tray { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 66px; padding: 4px 2px; line-height: 1.35; min-width: 0; }
-  .tray.empty { background: transparent; }
-  .tray .g { font-variant-numeric: tabular-nums; white-space: nowrap; }
-  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .hms { margin-bottom: 12px; }
-  .hms ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; }
-  .hms li { display: contents; }
-  .hms li.err { display: block; grid-column: 1 / -1; }
-  .hms .badge { justify-self: start; }
-  .hms .what { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-  .hms a { white-space: nowrap; text-underline-offset: 3px; }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
   .dhead { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; margin-bottom: 12px; }
   .dhead h2 { margin: 0; }

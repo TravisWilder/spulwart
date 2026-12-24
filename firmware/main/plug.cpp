@@ -18,6 +18,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "json_alloc.hpp"
+#include "net.hpp"
 #include "printer.hpp"
 #include "settings.hpp"
 
@@ -28,6 +29,7 @@ const char *TAG = "plug";
 namespace cp = core::plug;
 
 constexpr int kTimeoutMs = 3000;
+constexpr int kNetWaitS = 60;            // after the start: that long for the Wi-Fi before the first question
 constexpr size_t kMaxAnswer = 8192;      // Gen1 /status about 1.5 KB
 constexpr int64_t kPollUs = 10'000'000;
 constexpr int64_t kRetryUs = 30'000'000; // not reachable
@@ -247,6 +249,9 @@ void serve(int i, Want want, const char *by)
 // Stack in PSRAM: no NVS and no flash here.
 void task(void *)
 {
+    // Without a network every plug would count as not reachable although nobody has asked it yet, and the next try
+    // would only follow half a minute later.
+    for (int i = 0; i < kNetWaitS * 10 && !net::connected(); i++) vTaskDelay(pdMS_TO_TICKS(100));
     for (;;) {
         int64_t next = esp_timer_get_time() + 60'000'000;
         for (int i = 0; i < kPlugs; i++) {

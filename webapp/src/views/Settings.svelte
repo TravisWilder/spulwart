@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import { api, session, refreshSession } from '../lib/api.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
-  import { settingsTabs } from '../lib/route.js';
+  import { settingsHash, settingsPart, settingsParts, settingsTabs } from '../lib/route.js';
   import { showCurrent } from '../lib/tabs.js';
   import { browserZone } from '../lib/timezone.js';
   import TimezoneField from './TimezoneField.svelte';
@@ -16,15 +16,20 @@
   import HaPanel from './HaPanel.svelte';
   import LightPanel from './LightPanel.svelte';
   import AccessPanel from './AccessPanel.svelte';
+  import HttpsPanel from './HttpsPanel.svelte';
+  import LangSelect from './LangSelect.svelte';
   import Backup from './Backup.svelte';
   import Update from './Update.svelte';
   import Log from './Log.svelte';
 
   let { firstSetup, sub = 'general', part = '' } = $props();
+  const shown = $derived(settingsPart(sub, part));   // tab inside the sub-tab
 
   // Fields per form. secret: write-only, the stored value is never returned.
   const forms = {
-    general: { plain: ['web_open', 'screen_off', 'brightness', 'rotated', 'ask_second', 'ask_place', 'timezone', 'timezone_name'], secret: ['web_password'] },
+    web: { plain: ['web_open'], secret: ['web_password'] },
+    display: { plain: ['screen_off', 'brightness', 'rotated', 'ask_second', 'ask_place'], secret: [] },
+    language: { plain: ['timezone', 'timezone_name'], secret: [] },
     network: { plain: ['wifi_ssid', 'hostname'], secret: ['wifi_pass'] },
     printer: { plain: ['printer_name', 'printer_host', 'printer_serial'], secret: ['printer_code'] },
   };
@@ -42,7 +47,9 @@
   let msg = $state({ form: '', text: '', ok: true });
   let busy = $state(false);
 
+  // Unsaved input in a form, or in one of the tabs inside a sub-tab.
   const dirty = (name) => {
+    if (settingsParts[name]) return settingsParts[name].some(dirty);
     const form = forms[name];
     return !!form && [...form.plain, ...form.secret].some((k) => f[k] !== orig[k]);
   };
@@ -75,7 +82,7 @@
     const names = firstSetup ? Object.keys(forms) : [form];
     const body = {};
     for (const k of names.flatMap((n) => forms[n].plain)) {
-      if (firstSetup && ['web_open', 'screen_off', 'brightness', 'rotated', 'ask_second', 'ask_place'].includes(k)) continue;   // only configurable once the password is set
+      if (firstSetup && (k === 'web_open' || forms.display.plain.includes(k))) continue;   // only configurable once the password is set
       body[k] = typeof f[k] === 'string' ? f[k].trim() : f[k];
     }
     const secrets = names.flatMap((n) => forms[n].secret);
@@ -91,14 +98,16 @@
     }
     msg = { form, text: t(r.data.restart ? 'saved_restart' : 'saved'), ok: true };
     for (const k of Object.keys(body)) if (!secrets.includes(k)) f[k] = orig[k] = body[k];
-    if (r.data.logged_out || firstSetup || (form === 'general' && session.open !== f.web_open)) await refreshSession();
+    if (r.data.logged_out || firstSetup || (form === 'web' && session.open !== f.web_open)) await refreshSession();
     else if (!r.data.restart) load(names);
   }
 
   onMount(() => { load(); });
 
   let bar = $state();
+  let bar2 = $state();
   $effect(() => { void sub; showCurrent(bar); });
+  $effect(() => { void shown; showCurrent(bar2); });
 </script>
 
 {#snippet access()}
@@ -204,7 +213,7 @@
     {#if msg.text && msg.form === form && !dirty(form)}<span class={['msg', msg.ok ? 'ok' : 'err']}>{msg.text}</span>
     {:else if msg.text && msg.form === form && !msg.ok}<span class="msg err">{msg.text}</span>
     {:else if !firstSetup && dirty(form)}<span class="hint">{t('unsaved')}</span>
-    {:else}<span class="hint">{t('secret_keep_hint')}</span>{/if}
+    {:else if firstSetup || forms[form].secret.length}<span class="hint">{t('secret_keep_hint')}</span>{/if}
   </div>
 {/snippet}
 
@@ -212,12 +221,12 @@
   <section>
     <h2>{t('settings')}</h2>
     <div class="callout first-hint">{t('first_hint')}</div>
-    <form onsubmit={(e) => save(e, 'general')}>
+    <form onsubmit={(e) => save(e, 'web')}>
       {@render access()}
       {@render wifi()}
       {@render clock()}
       {@render printer()}
-      {@render savebar('general')}
+      {@render savebar('web')}
     </form>
   </section>
 {:else}
@@ -229,17 +238,58 @@
     {/each}
   </nav>
 
-  {#if sub === 'general'}
+  {#if settingsParts[sub]}
+    <nav class="tabs" bind:this={bar2} aria-label={t('set_' + sub)}>
+      {#each settingsParts[sub] as name (name)}
+        <a href={settingsHash(sub, name)} class={{ active: shown === name }} aria-current={shown === name ? 'page' : undefined}>
+          {t('part_' + name)}{#if dirty(name)}<span class="dot" title={t('unsaved')}></span>{/if}
+        </a>
+      {/each}
+    </nav>
+  {/if}
+
+  {#if shown === 'web'}
     <section>
-      <h2>{t('set_general')}</h2>
-      <form onsubmit={(e) => save(e, 'general')}>
+      <h2>{t('part_web')}</h2>
+      <form onsubmit={(e) => save(e, 'web')}>
         {@render access()}
-        {@render display()}
-        {@render clock()}
-        {@render savebar('general')}
+        <HttpsPanel />
+        {@render savebar('web')}
       </form>
     </section>
-    <PricePanel />
+  {:else if shown === 'display'}
+    <section>
+      <h2>{t('part_display')}</h2>
+      <form onsubmit={(e) => save(e, 'display')}>
+        {@render display()}
+        {@render savebar('display')}
+      </form>
+    </section>
+  {:else if shown === 'language'}
+    <section>
+      <h2>{t('part_language')}</h2>
+      <div class="group first">
+        <div class="group-head">
+          <h3>{t('part_language')}</h3>
+          <p class="hint">{t('lang_desc')}</p>
+        </div>
+        <div class="fields">
+          <div><label for="lang">{t('lang_label')}</label><LangSelect id="lang" /></div>
+        </div>
+      </div>
+      <PricePanel />
+      <form onsubmit={(e) => save(e, 'language')}>
+        <div class="line"></div>
+        {@render clock()}
+        {@render savebar('language')}
+      </form>
+    </section>
+  {:else if shown === 'keys'}
+    <AccessPanel />
+  {:else if shown === 'ha'}
+    <HaPanel />
+  {:else if shown === 'light'}
+    <LightPanel />
   {:else if sub === 'network'}
     <section>
       <h2>{t('set_network')}</h2>
@@ -253,12 +303,6 @@
   {:else if sub === 'scale'}
     <ScalePanel />
     <SpoolTypesPanel />
-  {:else if sub === 'light'}
-    <LightPanel />
-  {:else if sub === 'ha'}
-    <HaPanel />
-  {:else if sub === 'access'}
-    <AccessPanel />
   {:else if sub === 'backup'}
     <Backup firstSetup={false} />
   {:else if sub === 'update'}
@@ -276,5 +320,6 @@
   .subtabs a.active { color: var(--fg); border-bottom-color: var(--acc); }
   .fields label:not(.check) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   h4 { margin: 6px 0 0; font-size: 14px; font-weight: 600; }
+  .line { border-top: 1px solid var(--line); }
   .first-hint { margin-bottom: 12px; }
 </style>

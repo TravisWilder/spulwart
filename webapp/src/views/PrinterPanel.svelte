@@ -1,0 +1,180 @@
+<script>
+  // The printer on the status page: header with plugs, messages, the running print, AMS with their spools.
+  import { t, tJob, fmt, ui } from '../lib/i18n.svelte.js';
+  import { leftText } from '../lib/dry.js';
+  import { actionsFor, finishText } from '../lib/jobctl.js';
+  import { dryDone, unitName } from '../lib/tile.js';
+  import { loadViews } from '../lib/views.svelte.js';
+  import { onMount } from 'svelte';
+  import AutoDry from './AutoDry.svelte';
+  import DryDialog from './DryDialog.svelte';
+  import JobControl from './JobControl.svelte';
+  import PrinterHead from './PrinterHead.svelte';
+  import PrinterSwitch from './PrinterSwitch.svelte';
+  import SlotButton from './SlotButton.svelte';
+  import SlotDialog from './SlotDialog.svelte';
+
+  let { s, reload } = $props();   // s: the whole answer of /api/status
+
+  const printer = $derived(s.printer);
+  const online = $derived(printer.link === 'online');
+  const printing = $derived(actionsFor(printer.job_state).length > 0);
+  const finish = $derived(finishText(printer.finish, s.net.time, ui.lang));
+  const fmtDur = (min) => (min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`);
+  const meta = $derived([
+    printer.layer >= 0 && printer.total_layers > 0 && `${t('layer')} ${printer.layer} / ${printer.total_layers}`,
+    printer.remaining_min >= 0 && `${t('remaining')} ${fmtDur(printer.remaining_min)}`,
+    finish && t('finish_at', { t: finish }),
+  ].filter(Boolean).join(' · '));
+
+  // Tap a slot: view, assign or change the spool.
+  let slot = $state(null);
+  let slotMsg = $state({ kind: '', text: '' });
+  function openSlot(tr) {
+    slotMsg = { kind: '', text: '' };
+    slot = { id: tr.slot, name: tr.name };
+  }
+  function slotDone(msg) {
+    slotMsg = msg.text ? { ...msg, text: `${slot.name}: ${msg.text}` } : msg;
+    reload();
+  }
+
+  let dryUnit = $state(null);   // identifier of the AMS whose drying dialog is open
+
+  // Messages only while the printer is connected (otherwise outdated); most severe first.
+  const rank = { fatal: 0, serious: 1, common: 2, unknown: 3, info: 4 };
+  const hms = $derived(online ? [...(printer.hms || [])].sort((a, b) => rank[a.level] - rank[b.level]) : []);
+  const hmsErr = $derived(online ? printer.print_error : '');
+  // Colors as on the printer: red only for errors, orange for warnings.
+  const hmsClass = (l) => (l === 'fatal' ? 'bad' : l === 'serious' ? 'warn' : '');
+
+  const climate = (u) => [u.temp_c !== undefined ? fmt(u.temp_c, 1) + ' °C' : '',
+    u.humidity_pct !== undefined ? u.humidity_pct + ' %' : u.humidity_level !== undefined ? 'H' + u.humidity_level : ''].filter(Boolean).join(' · ');
+
+  onMount(loadViews);   // limit for spools that are running out
+</script>
+
+{#snippet slots(list)}
+  <div class="trays">
+    {#each list as tr (tr.id)}
+      <SlotButton tray={tr} active={tr.slot === printer.active_slot} nozzles={['left', 'right'].filter((n) => printer.loaded?.[n] === tr.slot)} onclick={() => openSlot(tr)} />
+    {/each}
+  </div>
+{/snippet}
+
+<section>
+  <PrinterSwitch />
+  {#key printer.id}<PrinterHead {printer} {reload} />{/key}
+  {#if hms.length || hmsErr}
+    <div class={['callout', 'hms', hms.length ? hmsClass(hms[0].level) : 'warn']} role="status">
+      <b>{t('hms_title')}</b> <span class="hint">· {t('hms_describe_hint')}</span>
+      <ul>
+        {#each hms as h (h.code)}
+          <li>
+            <span class={['badge', hmsClass(h.level)]}>{t('hms_' + h.level)}</span>
+            <span class="what">
+              <a class="mono" href={h.url} target="_blank" rel="noopener noreferrer" title={t('hms_describe_title')}>{h.code} ↗</a>
+              {#if h.where}<span class="hint">{h.where}</span>{/if}
+            </span>
+          </li>
+        {/each}
+        {#if hmsErr}<li class="err">{t('print_error')} <span class="mono">{hmsErr}</span></li>{/if}
+      </ul>
+    </div>
+  {/if}
+  {#if printer.short?.length}
+    <div class={['callout', 'hms', printer.short.some((x) => !x.refill) && 'warn']} role="status">
+      <b>{t('short_title')}</b>
+      {#each printer.short as x (x.spool)}
+        <div>{t(x.refill ? 'short_refill' : 'short_line', { id: x.spool, w: x.where, g: x.missing_g, r: x.reserve_g })}
+          {#if !x.refill}{#if x.reserve_g > 0}{t('short_reserve', { r: x.reserve_g })}{' '}{/if}{t('short_hint')}{/if}</div>
+      {/each}
+    </div>
+  {/if}
+  {#if printing}
+    <div class="job">
+      <div class="job-line">
+        <span class="job-name" data-private>{printer.job_name || tJob(printer.job_state)}</span>
+        {#if printer.percent >= 0}<span class="job-pct">{printer.percent} %</span>{/if}
+      </div>
+      {#if printer.percent >= 0}<span class="meter"><span style="width:{Math.min(100, printer.percent)}%"></span></span>{/if}
+      <div class="job-foot">
+        <span class="hint job-meta">{meta}</span>
+        {#key printer.id}<JobControl {printer} {reload} />{/key}
+      </div>
+    </div>
+  {/if}
+  {#key printer.id}<AutoDry {printer} {unitName} {reload} />{/key}
+  <div class="units">
+    {#each printer.units as u (u.id)}
+      {const done = $derived(dryDone(u.dry))}
+      <div class="unit">
+        <div class="unit-head">
+          <b>{unitName(u.id)}</b>
+          <span class="hint">{climate(u)}</span>
+          {#if u.dry && online}
+            <button type="button" class={['sec', 'small', 'dry', u.dry.left_min && 'on']} title={t('dry_open', { u: unitName(u.id) })} onclick={() => (dryUnit = u.id)}>
+              <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5c2.4 3 4.4 5.5 4.4 8.1a4.4 4.4 0 0 1-8.8 0C3.6 7 5.6 4.5 8 1.5z"/></svg>
+              {u.dry.left_min ? t('dry_left', { t: leftText(u.dry.left_min) }) : t('dry')}
+            </button>
+          {/if}
+        </div>
+        {#if done !== null}<span class="meter low dry-bar" title={t('dry_running', { c: u.dry.set_temp, h: u.dry.set_hours })}><span style="width:{done}%"></span></span>{/if}
+        {@render slots(u.trays)}
+      </div>
+    {/each}
+    {#if printer.external.length}
+      <div class="unit">
+        <div class="unit-head"><b>{t('external')}</b></div>
+        {@render slots(printer.external)}
+      </div>
+    {/if}
+  </div>
+  {#if slotMsg.text}<p class={['msg', slotMsg.kind]} role="status">{slotMsg.text}</p>{/if}
+  <details>
+    <summary>{t('tech_details')}</summary>
+    <dl>
+      <dt>{t('reports')}</dt><dd>{printer.reports}</dd>
+      <dt>{t('link_stats')}</dt><dd>{printer.connects} / {printer.disconnects} / {printer.heartbeat_acks}</dd>
+      {#if printer.last_error}<dt>{t('last_error')}</dt><dd data-private>{printer.last_error}</dd>{/if}
+    </dl>
+  </details>
+</section>
+{#if slot}{#key slot.id}<SlotDialog slot={slot.id} name={slot.name} ondone={slotDone} onclose={() => (slot = null)} />{/key}{/if}
+{#if dryUnit !== null}
+  {#key dryUnit}<DryDialog {printer} unit={printer.units.find((u) => u.id === dryUnit)} name={unitName(dryUnit)} {reload} onclose={() => (dryUnit = null)} />{/key}
+{/if}
+
+<style>
+  .hms { margin-top: 12px; }
+  .hms ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; }
+  .hms li { display: contents; }
+  .hms li.err { display: block; grid-column: 1 / -1; }
+  .hms .badge { justify-self: start; }
+  .hms .what { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .hms a { white-space: nowrap; text-underline-offset: 3px; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+  .job { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 12px; background: var(--tint); }
+  .job-line { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .job-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+  .job-pct { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .job .meter { height: 6px; margin: 6px 0 4px; }
+  .job-foot { display: flex; gap: 6px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .job-meta { font-variant-numeric: tabular-nums; }
+  .units { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; gap: 10px; }
+  .unit { padding: 10px; border-radius: 8px; min-width: 0; }
+  .unit-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; min-height: 30px; }
+  .dry { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .dry svg { width: 12px; height: 12px; color: var(--acc); }
+  .dry.on, .dry.on svg { color: var(--warn); }
+  .dry-bar { margin: 6px 0 2px; }
+  .trays { gap: 4px; margin-top: 8px; }
+  details { margin-top: 12px; font-size: 13px; }
+  summary { color: var(--dim); cursor: pointer; width: fit-content; }
+  summary:hover { color: var(--fg); }
+  summary:focus-visible { outline: 2px solid var(--acc); outline-offset: 2px; border-radius: 3px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 20px; margin: 8px 0 0; }
+  dt { color: var(--dim); }
+  dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  @media (max-width: 820px) { .units { grid-template-columns: minmax(0, 1fr); } }
+</style>

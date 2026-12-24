@@ -67,7 +67,7 @@
         {#if printer.control === 'ok'}
           {#if a.due.length}<button type="button" class="small" disabled={busy} onclick={() => send({ go: true })}>{t('auto_go')}</button>{/if}
           {#if a.active}<button type="button" class="small danger" disabled={busy} onclick={() => send({ go: false })}>{t('auto_stop')}</button>{/if}
-        {:else if printer.control === 'locked'}<span class="hint">{t('ctl_locked')} <a href="#settings/general">{t('ctl_unlock')}</a></span>
+        {:else if printer.control === 'locked'}<span class="hint">{t('ctl_locked')} <a href="#settings/general/web">{t('ctl_unlock')}</a></span>
         {:else}<span class="hint">{t('ctl_no_signing')} <a href="#settings/printer/all">{t('ctl_setup')}</a></span>{/if}
       </div>
     {/if}

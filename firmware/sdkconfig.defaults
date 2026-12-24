@@ -55,6 +55,8 @@ CONFIG_LV_FONT_MONTSERRAT_28=y
 CONFIG_LV_FONT_MONTSERRAT_48=n
 CONFIG_LV_USE_SYSMON=n
 CONFIG_LV_USE_LOG=n
+# Up to 50 pictures per second while something moves, and the finger is read as often (default: 30)
+CONFIG_LV_DEF_REFR_PERIOD=20
 
 # --- Same sources, same image: no timestamp in the binary
 CONFIG_APP_REPRODUCIBLE_BUILD=y

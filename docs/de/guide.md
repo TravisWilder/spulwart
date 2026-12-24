@@ -143,9 +143,11 @@ Bis das Passwort festgelegt ist, zeigt das Display einen QR-Code und einen Code 
 
 Ab jetzt erreichst du Spulwart im eigenen Netz unter `http://spulwart.local`. Den Namen kannst du unter **Einstellungen → Netzwerk** ändern. Findet das Gerät dein WLAN 60 Sekunden lang nicht, erscheint die Einrichtung von selbst wieder.
 
-Sprache, Helligkeit und die Zeit, nach der das Display ausgeht, stellst du am Gerät über das Zahnrad ein oder im Browser unter **Einstellungen → Allgemein**. Hängt das Gerät über Kopf, dreht **Drehen** das Bild um 180 Grad.
+Sprache, Helligkeit und die Zeit, nach der das Display ausgeht, stellst du am Gerät über das Zahnrad ein oder im Browser unter **Einstellungen → Allgemein** in den Tabs **Display** und **Sprache**. Hängt das Gerät über Kopf, dreht **Drehen** das Bild um 180 Grad.
 
 Ist das Display dunkel, schaltet der erste Tipp es nur ein und löst nichts aus.
+
+Eine Karte, die von selbst erscheint, etwa nach dem Scannen, schließt sich auch von selbst: die Karte einer Spule 30 Sekunden, nachdem du sie vom Leser genommen hast. Jede Berührung verlängert die Zeit. Solange du etwas auswählst, bleibt die Karte offen.
 
 ![Einstellungen am Display: Sprache, Display, Waage und Leser, Netzwerk, Firmware, Web-Zugang.](img/d-settings.png)
 
@@ -199,7 +201,7 @@ Klebst du einen NFC-Tag an das Regal und trägst ihn beim Ort ein, räumst du vi
 1. Klebe einen NFC-Tag auf die Spule und halte ihn an den Leser.
 2. Tippe auf **Neue Spule**.
 3. Steckt die Spule schon im AMS, tippe auf ihr Fach: Material und Farbe kommen von dort. Sonst wähle nur das Material und ergänze den Rest im Browser.
-4. Lege die Spule auf die Waage. Ist sie voll und neu, rechnet Spulwart ihr Leergewicht gleich mit aus.
+4. Lege die Spule auf die Waage. Fehlt ihr Leergewicht, fragt Spulwart, ob sie neu oder [schon angebrochen](#angebrochene-spulen) ist. Bei einer neuen, vollen rechnet es das Leergewicht aus.
 5. **Tag beschreiben** speichert Adresse und Angaben auf dem Tag. Danach öffnet auch das Telefon damit die Seite der Spule.
 
 ![Neue Spule am Display anlegen: Angaben aus einem AMS-Fach übernehmen oder nur das Material wählen.](img/d-new-spool.png)
@@ -231,6 +233,18 @@ Andersherum geht es auch: erst das Fach antippen, dann die Spule scannen. Ohne T
 
 ![Spule 2 eingelagert: Regal, Platz 4.](img/d-stored.png)
 
+### Angebrochene Spulen
+
+_(am Gerät noch nicht geprüft)_
+
+Was auf einer angebrochenen Spule noch drauf ist, weiß Spulwart erst, wenn es ihr Leergewicht kennt. Lege sie auf die Waage und scanne sie: Das Gewicht wird gespeichert, danach fragt Spulwart **neu oder angebrochen**.
+
+- **Du hast schon eine leere Spule dieser Marke gewogen:** Spulwart schlägt deren Leergewicht vor, ein Tipp genügt.
+- **Du hast noch keine leere:** Wähle **Später**. Sobald die erste Spule der Marke leer ist und du sie mit **Leer** wiegst, bietet Spulwart an, das Leergewicht bei allen anderen nachzutragen. Im Browser steht das Angebot über dem Inventar.
+- **Du willst es gleich wissen:** Öffne die Spule im Browser und wähle **Mit dem Lineal schätzen**. Miss den Durchmesser von Rand, Filament und Kern; Spulwart sagt dir auch, wie weit es danebenliegen kann. Am genauesten wird es mit einer fast leeren Spule.
+
+Geschätzte Werte tragen das Zeichen „≈“. Ein gewogenes Leergewicht ersetzt sie.
+
 ### Das Gewicht passt nicht
 
 Ist die Spule schwerer als erwartet, speichert Spulwart nicht, sondern fragt nach:
@@ -255,7 +269,7 @@ Der QR-Code enthält die Adresse der Spule in deinem Netz. Änderst du den Namen
 
 ### Spule ist leer
 
-Lege die leere Spule auf die Waage und tippe auf **Leer**. Sie gilt dann als aufgebraucht, und ihr Gewicht wird als Leergewicht gemerkt. Das hilft bei der nächsten Spule derselben Marke.
+Lege die leere Spule auf die Waage und tippe auf **Leer**. Sie gilt dann als aufgebraucht, und ihr Gewicht wird als Leergewicht gemerkt. Das hilft bei allen Spulen derselben Marke: Fehlt es bei anderen noch, trägt Spulwart es dort auf Wunsch nach.
 
 ### Spule ohne Tag öffnen
 
@@ -318,7 +332,7 @@ _(am Gerät noch nicht geprüft)_
 
 Hat ein AMS mindestens halb so lange geheizt, wie es beim Trocknen von Hand vorgeschlagen wird, trägt Spulwart bei allen Spulen darin **Zuletzt getrocknet** ein. Es zählt auch, wenn du das Trocknen am Drucker oder in Bambu Studio gestartet hast. Trocknest du außerhalb, öffne die Spule im Browser und tippe auf **Heute getrocknet**.
 
-Die Seite **Übersicht** nennt die Spulen, die wieder an der Reihe sind: gelb heißt bald, rot heißt fällig. Ab Werk gelten diese Tage, ändern kannst du sie dort unter **Fristen in Tagen**:
+Die Seite **Statistik** nennt die Spulen, die wieder an der Reihe sind: gelb heißt bald, rot heißt fällig. Ab Werk gelten diese Tage, ändern kannst du sie dort unter **Fristen in Tagen**:
 
 | Material | gelb | rot |
 |---|---|---|
@@ -358,11 +372,11 @@ Benutzt du die externen Spulenhalter nicht, blendet **Externe Spulen ausblenden*
 
 ### Home Assistant
 
-Unter **Einstellungen → Home Assistant** die Adresse deines MQTT-Brokers eintragen. Das Gerät „Spulwart“ erscheint dann von selbst.
+Unter **Einstellungen → APIs → Home Assistant** die Adresse deines MQTT-Brokers eintragen. Das Gerät „Spulwart“ erscheint dann von selbst.
 
 ### Zugriff für eigene Programme, HTTPS
 
-Beides steht unter **Einstellungen → Zugang**. Ein Zugriffsschlüssel wird nur einmal angezeigt. Bei HTTPS warnt der Browser beim ersten Besuch, weil das Gerät sein Zertifikat selbst erzeugt.
+Zugriffsschlüssel legst du unter **Einstellungen → APIs → API** an. Jeder wird nur einmal angezeigt. HTTPS schaltest du unter **Einstellungen → Allgemein → Web** ein. Dann warnt der Browser beim ersten Besuch, weil das Gerät sein Zertifikat selbst erzeugt.
 
 ## 11 Sichern und aktualisieren
 

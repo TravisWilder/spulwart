@@ -58,6 +58,7 @@ struct Book {
     int32_t grams = 0;        // saved
     int32_t measured_g = 0;   // on the scale, including a bag
     int32_t empty_g = 0;      // empty weight determined along the way, 0 = none
+    core::empty::Options first;   // new or opened? Not asked any more: nothing in it
     int32_t rest_g = core::kUnknown;
     core::weigh::Before before;
     bool can_undo = false, undone = false, bag = false;
@@ -82,6 +83,9 @@ void publish_book()
         s.scale.last_bag = g_book.bag;
         s.scale.can_undo = g_book.can_undo;
         s.scale.undone = g_book.undone;
+        s.scale.first_full = std::max<int32_t>(g_book.first.full_g, 0);
+        s.scale.first_usual = std::max<int32_t>(g_book.first.usual_g, 0);
+        s.scale.first_est = g_book.first.estimated;
         s.scale.ask = g_book.ask_spool != 0 ? static_cast<uint8_t>(g_book.ask.doubt) : 0;
         s.scale.ask_seq = g_book.ask_seq;
         s.scale.ask_spool = g_book.ask_spool;
@@ -128,13 +132,13 @@ void load()
     nvs_close(h);
 }
 
-bool find(uint32_t id, core::Spool &out, int32_t &usual_g)
+bool find(uint32_t id, core::Spool &out, core::empty::Usual &usual)
 {
     bool found = false;
     inv::read([&](const core::Inventory &inv) {
         if (const core::Spool *p = inv.find(id)) {
             out = *p;
-            usual_g = core::empty::usual(inv, out);
+            usual = core::empty::usual(inv, out);
             found = true;
         }
     });
@@ -142,13 +146,19 @@ bool find(uint32_t id, core::Spool &out, int32_t &usual_g)
 }
 
 // Enter a gross weight: resets the consumption since the last weighing. s = the spool as it was
-// before. A new, full spool also gets its empty weight. Caller holds g_book_mu.
-bool enter(core::Spool &s, int32_t usual_g, int32_t grams, int32_t measured_g, bool bag)
+// before. If its empty weight is unknown, it is taken where there is no doubt about it, otherwise
+// the question comes up. Caller holds g_book_mu.
+bool enter(core::Spool &s, const core::empty::Usual &usual, int32_t grams, int32_t measured_g, bool bag)
 {
     if (grams <= 0 || grams > core::kMaxWeightG) return false;
     const core::weigh::Before before = core::weigh::before(s);
-    const int32_t e = core::empty::from_full(s, grams, usual_g);
-    if (e != core::kUnknown) s.empty_g = e;
+    core::empty::Options o = core::empty::options(s, grams, usual);
+    const int32_t e = o.sure ? o.full_g : 0;
+    if (o.sure) {
+        s.empty_g = e;
+        s.empty_est = false;
+        o = {};
+    }
     s.gross_g = grams;
     s.used_dg = 0;
     s.weigh_needed = false;
@@ -157,7 +167,8 @@ bool enter(core::Spool &s, int32_t usual_g, int32_t grams, int32_t measured_g, b
     g_book.spool = s.id;
     g_book.grams = grams;
     g_book.measured_g = measured_g;
-    g_book.empty_g = e != core::kUnknown ? e : 0;
+    g_book.empty_g = e;
+    g_book.first = o;
     g_book.rest_g = s.remaining_g();
     g_book.before = before;
     g_book.can_undo = true;
@@ -177,9 +188,9 @@ bool enter(core::Spool &s, int32_t usual_g, int32_t grams, int32_t measured_g, b
 void weighed(uint32_t id, int32_t grams)
 {
     core::Spool s;
-    int32_t usual_g = core::kUnknown;
+    core::empty::Usual usual;
     std::lock_guard<std::mutex> lock(g_book_mu);
-    if (!find(id, s, usual_g)) return;
+    if (!find(id, s, usual)) return;
     // Scanned again while it is still on the scale: already saved, and undo keeps leading to the weight before.
     if (g_book.can_undo && g_book.spool == id && s.gross_g == g_book.grams && s.used_dg == 0 &&
         std::abs(grams - g_book.measured_g) <= 3) {
@@ -190,9 +201,9 @@ void weighed(uint32_t id, int32_t grams)
         publish_book();
         return;
     }
-    const core::weigh::Check c = core::weigh::check(s, grams, usual_g, g_margin_g);
+    const core::weigh::Check c = core::weigh::check(s, grams, usual.g, g_margin_g);
     if (c.doubt == core::weigh::Doubt::None) {
-        enter(s, usual_g, grams, grams, false);
+        enter(s, usual, grams, grams, false);
         return;
     }
     g_book.ask = c;
@@ -468,24 +479,52 @@ bool answer(Answer a)
     }
     const int32_t bag = a == Answer::Bag ? g_bag_g.load() : 0;
     core::Spool s;
-    int32_t usual_g = core::kUnknown;
-    if ((a == Answer::Bag && bag <= 0) || !find(id, s, usual_g)) return false;
-    return enter(s, usual_g, g_book.ask_g - bag, g_book.ask_g, bag > 0);
+    core::empty::Usual usual;
+    if ((a == Answer::Bag && bag <= 0) || !find(id, s, usual)) return false;
+    return enter(s, usual, g_book.ask_g - bag, g_book.ask_g, bag > 0);
+}
+
+bool first(First a)
+{
+    std::lock_guard<std::mutex> lock(g_book_mu);
+    const core::empty::Options o = g_book.first;
+    const int32_t g = a == First::Full ? o.full_g : o.usual_g;
+    if (!o.any() || (a != First::Later && g == core::kUnknown)) return false;
+    core::Spool s;
+    core::empty::Usual usual;
+    bool ok = true;
+    if (a != First::Later) {
+        // Changed in the browser meanwhile: its value stays.
+        ok = find(g_book.spool, s, usual) && s.empty_g == core::kUnknown && s.gross_g == g_book.grams;
+        if (ok) {
+            s.empty_g = g;
+            s.empty_est = a == First::Usual && o.estimated;
+            if (inv::update(s) != core::Result::Ok) return false;   // the question stays
+            g_book.empty_g = g;
+            g_book.rest_g = s.remaining_g();
+            ESP_LOGI(TAG, "Spool %u: %s, empty weight %ld g", static_cast<unsigned>(s.id), a == First::Full ? "new" : "opened",
+                     static_cast<long>(g));
+        }
+    }
+    g_book.first = {};
+    publish_book();
+    return ok;
 }
 
 bool undo()
 {
     std::lock_guard<std::mutex> lock(g_book_mu);
     core::Spool s;
-    int32_t usual_g = core::kUnknown;
+    core::empty::Usual usual;
     if (!g_book.can_undo) return false;
-    const bool ok = find(g_book.spool, s, usual_g) && core::weigh::undo(s, g_book.before, g_book.grams) &&
+    const bool ok = find(g_book.spool, s, usual) && core::weigh::undo(s, g_book.before, g_book.grams) &&
                     inv::update(s, true) == core::Result::Ok;
     if (ok) {
         g_book.undone = true;
         ESP_LOGI(TAG, "Spool %u: weight taken back", static_cast<unsigned>(g_book.spool));
         events::add(events::Kind::WeighUndone, {.spool = g_book.spool});
     }
+    g_book.first = {};
     g_book.can_undo = false;   // also if it was changed elsewhere: there is nothing left to take back
     publish_book();
     return ok;
@@ -496,12 +535,12 @@ bool in_bag()
     std::lock_guard<std::mutex> lock(g_book_mu);
     const int32_t bag = g_bag_g;
     core::Spool s;
-    int32_t usual_g = core::kUnknown;
-    if (!g_book.can_undo || g_book.bag || bag <= 0 || !find(g_book.spool, s, usual_g) ||
+    core::empty::Usual usual;
+    if (!g_book.can_undo || g_book.bag || bag <= 0 || !find(g_book.spool, s, usual) ||
         !core::weigh::undo(s, g_book.before, g_book.grams)) {
         return false;
     }
-    return enter(s, usual_g, g_book.measured_g - bag, g_book.measured_g, true);
+    return enter(s, usual, g_book.measured_g - bag, g_book.measured_g, true);
 }
 
 bool set_options(int32_t bag_g, int32_t margin_g)

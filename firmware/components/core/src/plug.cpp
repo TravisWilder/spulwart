@@ -136,11 +136,16 @@ const char *state_name(AutoOff::State s)
     return "off";
 }
 
-int nozzle_from_packed(int64_t raw)
+int temp_from_packed(int64_t raw)
 {
     if (raw < 0) return kUnknownC;
     const int c = static_cast<int>(raw & 0xFFFF);
     return c > 600 ? kUnknownC : c;
+}
+
+int temp_from_plain(float c)
+{
+    return c >= 0 && c < 1e9f ? temp_from_packed(static_cast<int64_t>(c)) : kUnknownC;
 }
 
 bool updating(const char *s)

@@ -13,6 +13,8 @@ if c := d.get("crash"):   # resolve addresses: docker/run.sh addr <ELF> <address
 if i := d.get("idle"):   # the task watchdog triggers after 5000 ms
     print("Idle: longest gap per core", i["longest_ms"], "ms; from 300 ms:",
           " ".join(f"{g['t']}:{g['ms']}ms/C{g['core']}" for g in i["gaps"]) or "none")
+if s := d.get("scrolling"):
+    print(f"Scrolling on the display: {s['pictures']} pictures, {s['avg_us'] / 1000:.1f} ms each, longest {s['max_us'] / 1000:.1f} ms")
 load = d.get("load") or {}
 if load.get("tasks"):
     print(f"CPU time over {load['window_ms']} ms (percent of one core), smallest free stack:")

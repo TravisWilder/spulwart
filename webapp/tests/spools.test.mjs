@@ -1,7 +1,7 @@
 // Tests for color, empty weight suggestion and CSV. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { allTags, swatch, suggestEmpty, fullSpoolEmpty, couldBeEmpty, csvField, parsePrice, toCsv, validCurrency, worthOf, CSV_COLUMNS, spoolFromTag, materialFits, choicesForSlot } from '../src/lib/spools.js';
+import { allTags, swatch, suggestEmpty, fillGroups, fullSpoolEmpty, surelyFull, couldBeEmpty, csvField, parsePrice, toCsv, validCurrency, worthOf, CSV_COLUMNS, spoolFromTag, materialFits, choicesForSlot } from '../src/lib/spools.js';
 
 test('color swatch: opaque or translucent', () => {
   assert.equal(swatch({ colors: ['#ff0000'] }, 0), '#ff0000');
@@ -16,13 +16,25 @@ test('all tags', () => {
 test('empty weight from own spools', () => {
   const s = (id, brand, label_g, empty_g) => ({ id, brand, label_g, empty_g });
   const list = [s(1, 'Marke A', 1000, 250), s(2, 'marke a ', 1000, 245), s(3, 'Marke A', 1000, 250), s(4, 'Marke A', 750, 180), s(5, 'B', 1000, 200), s(6, 'Marke A', 1000, -1)];
-  assert.deepEqual(suggestEmpty(list, 'Marke A', '1000'), { grams: 250, count: 3, measured: false });
-  assert.deepEqual(suggestEmpty(list, 'Marke A', 1000, 1), { grams: 250, count: 2, measured: false });   // tie: the middle one
+  assert.deepEqual(suggestEmpty(list, 'Marke A', '1000'), { grams: 250, count: 3, measured: false, estimated: false, id: 1 });
+  assert.deepEqual(suggestEmpty(list, 'Marke A', 1000, 1), { grams: 250, count: 2, measured: false, estimated: false, id: 3 });   // tie: the middle one
   assert.equal(suggestEmpty(list, 'C', 1000), null);
   assert.equal(suggestEmpty(list, '', 1000), null);
   assert.equal(suggestEmpty(list, 'Marke A', ''), null);
   // A spool weighed empty counts more than entered values.
-  assert.deepEqual(suggestEmpty([...list, { ...s(7, 'Marke A', 1000, 163), gross_g: 163 }], 'Marke A', 1000), { grams: 163, count: 1, measured: true });
+  assert.deepEqual(suggestEmpty([...list, { ...s(7, 'Marke A', 1000, 163), gross_g: 163 }], 'Marke A', 1000), { grams: 163, count: 1, measured: true, estimated: false, id: 7 });
+  // An estimate only if there is nothing else.
+  const guess = { ...s(8, 'D', 1000, 190), empty_est: true };
+  assert.deepEqual(suggestEmpty([guess], 'D', 1000), { grams: 190, count: 1, measured: false, estimated: true, id: 8 });
+  assert.equal(suggestEmpty([guess, s(9, 'D', 1000, 171)], 'D', 1000).grams, 171);
+});
+
+test('empty weight for the rest of the brand', () => {
+  const s = (id, gross_g, empty_g, more = {}) => ({ id, brand: 'Marke C', label_g: 1000, gross_g, empty_g, ...more });
+  const open = [s(1, 612, -1), s(2, 700, 190, { empty_est: true }), s(3, -1, -1), s(4, 612, -1, { label_g: 750 }), s(5, 612, -1, { archived: true }), s(6, 160, -1)];
+  assert.deepEqual(fillGroups([s(1, 612, -1)]), []);
+  assert.deepEqual(fillGroups(open), [{ key: 'marke c|1000|190', brand: 'Marke C', label: 1000, ids: [1], grams: 190, estimated: true, from: 2 }]);
+  assert.deepEqual(fillGroups([...open, s(7, 1171, 171)]), [{ key: 'marke c|1000|171', brand: 'Marke C', label: 1000, ids: [1, 2], grams: 171, estimated: false, from: 7 }]);
 });
 
 test('empty weight of a new full spool', () => {
@@ -30,6 +42,9 @@ test('empty weight of a new full spool', () => {
   assert.equal(fullSpoolEmpty(1172, 1000, { grams: 163 }), 172);
   assert.equal(fullSpoolEmpty(1172, 1000, { grams: 250 }), null);   // does not match the user's own spools
   for (const [g, l] of [[1060, 1000], [700, 1000], [1451, 1000], [NaN, 1000], [1172, NaN], [1172, 0]]) assert.equal(fullSpoolEmpty(g, l, null), null);
+  assert.equal(fullSpoolEmpty(1172, 1000, { grams: 250, estimated: true }), 172);   // an estimate proves nothing
+  assert.ok(surelyFull(172, { grams: 163 }) && !surelyFull(174, { grams: 163 }) && !surelyFull(172, null) && !surelyFull(null, { grams: 163 }));
+  assert.ok(!surelyFull(172, { grams: 172, estimated: true }));
   assert.equal(fullSpoolEmpty(314, 250, null), 64);
   assert.ok(couldBeEmpty(163, 1000) && !couldBeEmpty(12, 1000) && !couldBeEmpty(640, 1000) && couldBeEmpty(163, NaN));
 });

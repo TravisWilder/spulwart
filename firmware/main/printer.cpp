@@ -62,6 +62,7 @@ constexpr int kMaxBackoffS = 60;
 constexpr int kAuthBackoffS = 300;
 constexpr int kHurryS = 5;                 // interval between attempts after the printer got power
 constexpr int64_t kHurryUs = 240'000'000;
+constexpr int kCertSettleMs = 2000;        // between the certificate and the first command that needs it
 constexpr int kAskPlugS = 6;               // after the start: how long to wait for the plug's first answer
 constexpr size_t kMaxMessage = 64 * 1024;
 // The H2C does not answer MQTT PINGREQ (observed on the device: esp-mqtt disconnected every
@@ -88,6 +89,7 @@ struct Slicer {
 std::mutex g_slicer_mutex;
 Slicer g_slicer;
 std::atomic<bool> g_have_key{false};   // certificate and key are stored
+std::atomic<bool> g_have_crl{false};   // … and the CRL: the certificate can be installed on the printer
 
 // --- Trust on first use -----------------------------------------------------
 // The printers present a certificate issued for their serial number.
@@ -126,6 +128,8 @@ struct Conn {
     size_t buf_cap = 0;
     size_t buf_len = 0;
     core::signing::Tracker sign; // does the printer accept commands without a signature?
+    std::mutex repeat_mutex;
+    core::signing::Repeat repeat;   // the last commands, in case the printer does not know the certificate yet
     std::string hms_raw;         // original error list (numbers only), with g_hms_raw_mu
     // Drying per AMS, only from this printer's MQTT task
     struct {
@@ -365,6 +369,10 @@ JsonDocument make_filter()
     JsonObject ei = ex["info"][0].to<JsonObject>();
     for (const char *k : {"id", "snow", "info", "temp"}) ei[k] = true;
     p["nozzle_temper"] = true;
+    p["bed_temper"] = true;        // older printers; the H2 packs both like the nozzles
+    p["chamber_temper"] = true;
+    p["device"]["bed"]["info"]["temp"] = true;
+    p["device"]["ctc"]["info"]["temp"] = true;
     p["upgrade_state"]["status"] = true;
     return f;
 }
@@ -538,7 +546,7 @@ void apply_active(int printer, JsonObjectConst p, state::Printer &pr)
             }
             if (!e["snow"].isNull()) pr.ext[k].snow = e["snow"].as<uint32_t>();
             if (!e["info"].isNull()) pr.ext[k].info = e["info"].as<uint32_t>();
-            if (!e["temp"].isNull()) pr.ext_temp[k] = static_cast<int16_t>(core::plug::nozzle_from_packed(e["temp"].as<int64_t>()));
+            if (!e["temp"].isNull()) pr.ext_temp[k] = static_cast<int16_t>(core::plug::temp_from_packed(e["temp"].as<int64_t>()));
         }
     }
     pr.active_slot = slot_of_extruder(printer, core::extruder::active(pr.ext_state, pr.ext, pr.ext_count, pr.tray_now), pr);
@@ -550,6 +558,9 @@ void apply_active(int printer, JsonObjectConst p, state::Printer &pr)
     }
 }
 
+bool publish(Conn &cn, const std::string &json);
+bool queue_repeat(int printer);
+
 // The printer has told us whether it accepts commands without a signature (or has rejected one).
 void apply_sign_need(Conn &cn)
 {
@@ -559,6 +570,27 @@ void apply_sign_need(Conn &cn)
         p.sign_need = need;
         p.can_write = printer::can_write(cn.index);
     });
+}
+
+// The printer does not know the certificate (it was still starting when it was sent): have the certificate and the
+// command sent again. true = the reply does not count, another one follows.
+bool send_again(Conn &cn, const char *command, JsonObjectConst p)
+{
+    const int err = to_int(p["errno"], 0);
+    const char *reason = p["reason"] | "";
+    if (!core::signing::cert_refused(err, reason) || !g_have_key || !g_have_crl) return false;
+    const int seq = to_int(p["sequence_id"]);
+    {
+        std::lock_guard<std::mutex> lock(cn.repeat_mutex);
+        if (!cn.repeat.refused(seq, esp_timer_get_time() / 1'000'000)) return false;
+    }
+    if (!queue_repeat(cn.index)) {
+        std::lock_guard<std::mutex> lock(cn.repeat_mutex);
+        cn.repeat.clear();
+        return false;
+    }
+    ESP_LOGW(TAG, "Printer %d does not know the certificate (%s, errno %d): sending it and %s again", cn.index + 1, reason, err, command);
+    return true;
 }
 
 // Reports are often only changes: missing fields keep their value.
@@ -582,6 +614,7 @@ void apply_report(Conn &cn, const char *data, size_t len)
         return;
     }
     const char *command = p["command"] | "";
+    if ((is_write_reply(command) || strcmp(command, "extrusion_cali_get") == 0) && send_again(cn, command, p)) return;
     if (is_write_reply(command)) {
         if (to_int(p["errno"], 0) == core::signing::kUnsignedRejected && cn.sign.rejected()) apply_sign_need(cn);
         capture_cmd_reply(printer, command, p);
@@ -619,8 +652,19 @@ void apply_report(Conn &cn, const char *data, size_t len)
             pr.job_fresh = true;
         }
         if (!p["nozzle_temper"].isNull()) {
-            const float c = to_float(p["nozzle_temper"]);
-            pr.nozzle_c = static_cast<int16_t>(core::plug::nozzle_from_packed(c >= 0 && c < 1e9f ? static_cast<int64_t>(c) : -1));
+            pr.nozzle_c = static_cast<int16_t>(core::plug::temp_from_plain(to_float(p["nozzle_temper"])));
+        }
+        // Source of the field names: ha-bambulab (H2), OpenBambuAPI (older printers).
+        if (JsonVariantConst v = p["device"]["bed"]["info"]["temp"]; !v.isNull()) {
+            pr.bed_c = static_cast<int16_t>(core::plug::temp_from_packed(v.as<int64_t>()));
+        } else if (!p["bed_temper"].isNull()) {
+            pr.bed_c = static_cast<int16_t>(core::plug::temp_from_plain(to_float(p["bed_temper"])));
+        }
+        if (JsonVariantConst v = p["device"]["ctc"]["info"]["temp"]; !v.isNull()) {
+            pr.chamber_c = static_cast<int16_t>(core::plug::temp_from_packed(v.as<int64_t>()));
+        } else if (!p["chamber_temper"].isNull()) {
+            const int c = core::plug::temp_from_plain(to_float(p["chamber_temper"]));
+            pr.chamber_c = static_cast<int16_t>(c == 5 ? core::plug::kUnknownC : c);   // constant 5: a printer without this sensor
         }
         if (p["upgrade_state"]["status"].is<const char *>()) {
             pr.updating = core::plug::updating(p["upgrade_state"]["status"].as<const char *>());
@@ -814,7 +858,7 @@ void on_mqtt(void *arg, esp_event_base_t, int32_t id, void *data)
             p.online_since_us = esp_timer_get_time();
             // Switching off the smart plug depends on these being correct: only valid again after a report.
             p.job_fresh = p.updating = false;
-            p.nozzle_c = -1;
+            p.nozzle_c = p.bed_c = p.chamber_c = -1;
             for (int16_t &t : p.ext_temp) t = -1;
         });
         xTaskNotify(cn.task, kNotifyConnected, eSetBits);
@@ -890,6 +934,7 @@ void load_slicer()
     g_slicer.key = settings::get_str(settings::kSlicerKey);
     g_slicer.crl = settings::get_str(settings::kSlicerCrl);
     g_have_key = !g_slicer.cert.empty() && !g_slicer.key.empty();
+    g_have_crl = !g_slicer.crl.empty();
 }
 
 // Waits up to `seconds` seconds. true if a reload was requested in the meantime.
@@ -931,7 +976,7 @@ bool wait_for_power(Conn &cn)
 // Bambu Studio having to run. Sent unsigned (it only bootstraps the trust),
 // idempotent, and sent again on every connect. Protocol derived from
 // public documentation (OBN §10.2/§8.4.7); the keys are never logged.
-void install_app_cert(Conn &cn, esp_mqtt_client_handle_t client)
+bool install_app_cert(Conn &cn)
 {
     std::string cert, crl;
     {
@@ -939,7 +984,7 @@ void install_app_cert(Conn &cn, esp_mqtt_client_handle_t client)
         cert = g_slicer.cert;
         crl = g_slicer.crl;
     }
-    if (cert.empty() || crl.empty()) return;   // no installation without a CRL
+    if (cert.empty() || crl.empty()) return false;   // no installation without a CRL
     JsonDocument doc(json_alloc());
     JsonObject s = doc["security"].to<JsonObject>();
     s["command"] = "app_cert_install";
@@ -950,9 +995,9 @@ void install_app_cert(Conn &cn, esp_mqtt_client_handle_t client)
     s["c_capability"] = 1;
     std::string out;
     serializeJson(doc, out);
-    esp_mqtt_client_publish(client, cn.request_topic.c_str(), out.c_str(),
-                            static_cast<int>(out.size()), 0, 0);
+    if (!publish(cn, out)) return false;
     ESP_LOGI(TAG, "app_cert_install sent (%u bytes)", static_cast<unsigned>(out.size()));
+    return true;
 }
 
 void run_connection(Conn &cn, const Config &c)
@@ -1037,7 +1082,7 @@ void run_connection(Conn &cn, const Config &c)
         }
         if (bits & kNotifyConnected) {
             backoff = kMinBackoffS;
-            install_app_cert(cn, client);   // fill the trust store after a (re)connect
+            install_app_cert(cn);   // fill the trust store after a (re)connect
         }
         if (!(bits & kNotifyDisconnected)) continue;
 
@@ -1168,7 +1213,7 @@ struct DryWrite {
 };
 // A job for write_task: set a slot, control the print, dry filament.
 struct Write {
-    enum class Kind : uint8_t { Tray, Job, CaliGet, CaliSel, Dry } kind;
+    enum class Kind : uint8_t { Tray, Job, CaliGet, CaliSel, Dry, Repeat } kind;
     int printer = 0;
     TrayWrite tray = {};
     core::jobctl::Action action = {};
@@ -1351,12 +1396,8 @@ namespace {
 // Sends a finished print command (only in write_task). If the printer requires no signature
 // (Developer Mode), it is sent as is, otherwise signed. The print value is serialized exactly
 // once: the same bytes are signed and go over the wire (the printer checks byte for byte).
-bool send_print(int printer, JsonObjectConst p)
+bool send_text(Conn *cn, const std::string &print_text)
 {
-    Conn *cn = conn(printer);
-    if (cn == nullptr) return false;
-    std::string print_text;
-    serializeJson(p, print_text);
     if (cn->sign.need() == core::signing::Need::Open) {
         ESP_LOGI(TAG, "Command without a signature (Developer Mode)");
         return publish(*cn, "{\"print\":" + print_text + "}");
@@ -1369,6 +1410,46 @@ bool send_print(int printer, JsonObjectConst p)
     return publish(*cn, env);
 }
 
+// group: core::signing::Repeat::Group. Remembered before sending: the reply can be faster than this task.
+bool send_print(int printer, JsonObjectConst p, int group)
+{
+    Conn *cn = conn(printer);
+    if (cn == nullptr) return false;
+    std::string text;
+    serializeJson(p, text);
+    {
+        std::lock_guard<std::mutex> lock(cn->repeat_mutex);
+        cn->repeat.sent(to_int(p["sequence_id"]), group, text, esp_timer_get_time() / 1'000'000);
+    }
+    return send_text(cn, text);
+}
+
+// Sends the certificate and then what the printer refused because of it (send_again).
+void repeat_refused(Conn &cn)
+{
+    if (install_app_cert(cn)) vTaskDelay(pdMS_TO_TICKS(kCertSettleMs));
+    for (;;) {
+        core::signing::Repeat::Item item;
+        {
+            std::lock_guard<std::mutex> lock(cn.repeat_mutex);
+            if (!cn.repeat.take(item)) return;
+        }
+        JsonDocument doc(json_alloc());
+        if (deserializeJson(doc, item.text)) continue;
+        const std::string command = doc["command"] | "";
+        const int seq = static_cast<int>(g_seq.fetch_add(1));
+        doc["sequence_id"] = std::to_string(seq);   // a new number, so that it is not taken for a duplicate
+        item.text.clear();
+        serializeJson(doc, item.text);
+        const std::string text = item.text;
+        {
+            std::lock_guard<std::mutex> lock(cn.repeat_mutex);
+            cn.repeat.again(seq, std::move(item));
+        }
+        if (!send_text(&cn, text) && is_write_reply(command.c_str())) set_cmd_result(cn.index, command.c_str(), "not_sent");
+    }
+}
+
 bool send_job(int printer, core::jobctl::Action a)
 {
     JsonDocument doc(json_alloc());
@@ -1379,7 +1460,7 @@ bool send_job(int printer, core::jobctl::Action a)
     ESP_LOGI(TAG, "Print: %s", core::jobctl::name(a));
     // QoS 0 like all commands: if the printer does not acknowledge QoS 1 (it does not answer
     // PINGREQ either), the client would repeat "resume" or "pause".
-    return send_print(printer, p);
+    return send_print(printer, p, core::signing::Repeat::kJob);
 }
 
 // Request the table of K values (read only, but sent like a write command). Empty
@@ -1396,7 +1477,7 @@ bool send_cali_get(int printer, const CaliQuery &q)
     p["nozzle_diameter"] = q.diameter;
     if (q.extruder >= 0) p["extruder_id"] = q.extruder;
     if (q.nozzle[0] != '\0') p["nozzle_id"] = q.nozzle;
-    return send_print(printer, p);
+    return send_print(printer, p, core::signing::Repeat::kNone);
 }
 
 // Select the K profile of a slot. Structure based on public bug reports from the community
@@ -1421,7 +1502,7 @@ bool send_cali_sel(const CaliSelect &s)
     p["filament_id"] = s.filament;
     p["nozzle_diameter"] = s.diameter;
     ESP_LOGI(TAG, "Slot %04x <- K profile %d", s.slot, s.idx);
-    return send_print(core::slot::printer_of(s.slot), p);
+    return send_print(core::slot::printer_of(s.slot), p, core::signing::Repeat::kProfile + s.slot);
 }
 
 bool send_tray(const TrayWrite &w)
@@ -1452,7 +1533,7 @@ bool send_tray(const TrayWrite &w)
     p["nozzle_temp_max"] = w.temp_max;
     p["tray_type"] = w.type;
     ESP_LOGI(TAG, "AMS %d-%d <- %s", ams_id, tray_id, w.type);
-    return send_print(core::slot::printer_of(slot), p);
+    return send_print(core::slot::printer_of(slot), p, core::signing::Repeat::kTray + slot);
 }
 
 // Start or stop drying. Structure based on public reports from the community (ha-bambulab
@@ -1475,7 +1556,7 @@ bool send_dry(int printer, const DryWrite &w)
     p["rotate_tray"] = false;          // rotate only with retracted filament: not tested
     p["close_power_conflict"] = false;
     ESP_LOGI(TAG, "AMS %d: drying at %d degrees, %d h", w.unit, w.temp, w.hours);
-    return send_print(printer, p);
+    return send_print(printer, p, core::signing::Repeat::kDry);
 }
 
 void write_task(void *)
@@ -1484,7 +1565,9 @@ void write_task(void *)
     for (;;) {
         if (xQueueReceive(g_writes, &w, portMAX_DELAY) != pdTRUE) continue;
         // If it was not sent, there is no response from the printer: report it ourselves.
-        if (w.kind == Write::Kind::CaliGet) {
+        if (w.kind == Write::Kind::Repeat) {
+            if (Conn *cn = conn(w.printer); cn != nullptr) repeat_refused(*cn);
+        } else if (w.kind == Write::Kind::CaliGet) {
             if (!send_cali_get(w.printer, w.cali)) ESP_LOGW(TAG, "K values: query not sent");
         } else if (w.kind == Write::Kind::CaliSel) {
             if (!send_cali_sel(w.select)) set_cmd_result(w.printer, "extrusion_cali_sel", "not_sent");
@@ -1503,6 +1586,12 @@ bool enqueue(const Write &w)
     const Conn *cn = conn(w.printer);
     if (g_writes == nullptr || cn == nullptr || !cn->connected || !can_write(w.printer)) return false;
     return xQueueSend(g_writes, &w, 0) == pdTRUE;
+}
+bool queue_repeat(int printer)
+{
+    static Write w = {.kind = Write::Kind::Repeat};   // under the lock of apply_report; too large for the MQTT task's stack
+    w.printer = printer;
+    return enqueue(w);
 }
 }  // namespace
 

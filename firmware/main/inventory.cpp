@@ -2,6 +2,7 @@
 // (joltwallet/esp_littlefs, README).
 #include "inventory.hpp"
 #include "core/bambu.hpp"
+#include "core/empty_weight.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -26,6 +27,7 @@ constexpr const char *kSnapshotTmp = "/data/spools.tmp";
 constexpr const char *kLog = "/data/spools.log";
 constexpr size_t kCompactAfter = 200;     // log lines
 constexpr size_t kMaxLine = 2048;
+constexpr int kFillMax = 20;              // changes at a time, well below the length of the queue
 
 struct Item {
     char *line;     // nullptr = compact only
@@ -321,12 +323,34 @@ core::Result mark_empty(uint32_t spool, int32_t empty_g)
     s.out = false;
     if (empty_g > 0) {
         s.empty_g = empty_g;
+        s.empty_est = false;
         s.gross_g = empty_g;
         s.used_dg = 0;
     }
     const core::Result r = g_inv->update(s, now_s());
     if (r == core::Result::Ok) enqueue(core::put_line(s));
     return r;
+}
+
+int fill_empty(uint32_t spool)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    const core::Spool *cur = g_inv->find(spool);
+    if (cur == nullptr) return 0;
+    const int32_t empty_g = cur->empty_g;
+    const bool estimated = cur->empty_est;
+    int n = 0;
+    for (uint32_t id : core::empty::lacking(*g_inv, *cur)) {
+        if (n == kFillMax) break;
+        core::Spool s = *g_inv->find(id);
+        s.empty_g = empty_g;
+        s.empty_est = estimated;
+        if (g_inv->update(s, now_s()) != core::Result::Ok) continue;
+        enqueue(core::put_line(s));
+        n++;
+    }
+    if (n > 0) ESP_LOGI(TAG, "Empty weight of spool %u entered for %d more", static_cast<unsigned>(spool), n);
+    return n;
 }
 
 core::Result split(uint32_t id, const char *tag, core::Spool &out)

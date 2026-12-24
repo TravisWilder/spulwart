@@ -204,8 +204,11 @@ int main()
     tag_gone();
     scan("04aa0003");                                              // new, full spool in a bag
     put_on(1238);
-    CHECK(spool(fresh).gross_g == 1238 && spool(fresh).empty_g == 238 && sc().last_empty == 238);
+    // The user's other spools weigh 200 g: 38 g more could be an opened spool on a heavier core, so ask
+    CHECK(spool(fresh).gross_g == 1238 && spool(fresh).empty_g == core::kUnknown && sc().last_empty == 0);
+    CHECK(sc().first_full == 238 && sc().first_usual == 200 && !sc().first_est && sc().ask == 0);
     CHECK(scale::in_bag() && spool(fresh).gross_g == 1200 && spool(fresh).empty_g == 200 && sc().last_empty == 200);
+    CHECK(sc().first_full == 0 && sc().first_usual == 0 && !scale::first(scale::First::Full));   // both say the same: not asked
     CHECK(scale::undo() && spool(fresh).gross_g == core::kUnknown && spool(fresh).empty_g == core::kUnknown);
     take_off();
     tag_gone();
@@ -257,7 +260,66 @@ int main()
     scan("04aa0002");
     put_on(1000);
     CHECK(sc().ask == 0 && spool(b).gross_g == 700);
+    take_off();
+    tag_gone();
     scale::set_auto_capture(true);
+
+    // 8. Weighed without an empty weight: the weight is saved at once, the question waits for an answer
+    using scale::First;
+    const auto weigh = [&](const char *tag, double g) { scan(tag); put_on(g); };
+    const auto done = [&] { take_off(); tag_gone(); };
+    add("04aa0011", core::kUnknown, core::kUnknown);
+    const uint32_t opened = fake::inv.all().back().id;
+    weigh("04aa0011", 640);
+    CHECK(spool(opened).gross_g == 640 && spool(opened).remaining_g() == core::kUnknown && sc().last_rest == core::kUnknown);
+    CHECK(sc().first_full == 0 && sc().first_usual == 200);        // certainly opened: only the usual value
+    CHECK(!scale::first(First::Full) && sc().first_usual == 200);
+    done();
+    CHECK(sc().first_usual == 200);                                // stays after taking it off
+    const uint32_t seq = sc().capture_seq;
+    CHECK(scale::first(First::Usual) && spool(opened).empty_g == 200 && spool(opened).gross_g == 640 && sc().last_rest == 440);
+    CHECK(sc().last_empty == 200 && sc().first_usual == 0 && sc().capture_seq == seq && !scale::first(First::Later));
+    CHECK(scale::undo() && spool(opened).gross_g == core::kUnknown && spool(opened).empty_g == core::kUnknown);   // takes back both
+    weigh("04aa0011", 640);
+    CHECK(scale::undo() && sc().first_usual == 0 && !scale::first(First::Usual));   // no weight, no question
+    done();
+    weigh("04aa0011", 640);
+    CHECK(scale::first(First::Later) && spool(opened).empty_g == core::kUnknown && spool(opened).gross_g == 640 && sc().can_undo);
+    done();
+    weigh("04aa0011", 630);                                        // the next weighing asks again
+    CHECK(sc().first_usual == 200 && spool(opened).gross_g == 630);
+    core::Spool web = spool(opened);
+    web.empty_g = 171;                                             // entered in the browser meanwhile: stays
+    CHECK(fake::inv.update(web, 1) == core::Result::Ok && !scale::first(First::Usual) && spool(opened).empty_g == 171 && sc().first_usual == 0);
+    done();
+    // A brand without a known empty weight; the answer "new" beats the estimate of another spool
+    const auto brand = [&](uint32_t id, const char *name) {
+        core::Spool s = spool(id);
+        strcpy(s.brand, name);
+        CHECK(fake::inv.update(s, 1) == core::Result::Ok);
+    };
+    add("04aa0012", core::kUnknown, core::kUnknown);
+    const uint32_t first = fake::inv.all().back().id;
+    brand(first, "Neuland");
+    weigh("04aa0012", 612);
+    CHECK(sc().first_full == 0 && sc().first_usual == 0 && spool(first).gross_g == 612);   // nothing to choose from
+    done();
+    core::Spool guess = spool(first);
+    guess.empty_g = 190;
+    guess.empty_est = true;
+    CHECK(fake::inv.update(guess, 1) == core::Result::Ok);
+    add("04aa0013", core::kUnknown, core::kUnknown);
+    const uint32_t second = fake::inv.all().back().id;
+    brand(second, "Neuland");
+    weigh("04aa0013", 1185);
+    CHECK(sc().first_full == 185 && sc().first_usual == 190 && sc().first_est);
+    CHECK(scale::first(First::Usual) && spool(second).empty_g == 190 && spool(second).empty_est);
+    CHECK(scale::undo() && !spool(second).empty_est);
+    done();
+    weigh("04aa0013", 1185);
+    CHECK(scale::first(First::Full) && spool(second).empty_g == 185 && !spool(second).empty_est && sc().last_rest == 1000);
+    done();
+    put_on(0);
     take_off();
     tag_gone();
 

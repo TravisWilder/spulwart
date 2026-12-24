@@ -32,7 +32,7 @@
 </script>
 
 <section>
-  <h2>{t('set_light')}</h2>
+  <h2>{t('part_light')}</h2>
   <form onsubmit={save}>
     <div class="group">
       <div class="group-head">

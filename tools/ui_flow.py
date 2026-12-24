@@ -92,10 +92,12 @@ class Device:
         online = time.time() >= self.online_at
         trays = [{"id": i, "slot": i, "name": f"AMS 1-{i + 1}", "loaded": True, "material": "PETG", "color": "#202020"} for i in range(4)]
         for a in (a for a in self.assigned if a["slot"] < 4):
-            trays[a["slot"]] |= {"spool_id": a["spool_id"], "spool_g": next(s["remaining_g"] for s in self.spools if s["id"] == a["spool_id"])}
+            sp = next(s for s in self.spools if s["id"] == a["spool_id"])
+            trays[a["slot"]] |= {"spool_id": sp["id"], "spool_g": sp["remaining_g"], "spool_full": sp["label_g"], "spool_color": sp["color_name"]}
         pr = {"link": "online" if online else "connecting", "name": "Drucker", "job_state": self.job, "job_name": "", "percent": -1, "control": self.control,
               "layer": -1, "total_layers": 0, "remaining_min": -1, "reports": 1, "connects": 1, "disconnects": 0, "heartbeat_acks": 1,
               "signing": (self.cfg["slicer_set"] or self.sign_need == "open") and online,
+              "temps": {"nozzle_left": 31, "nozzle_right": 30, "bed": 28, "chamber": 27},
               "sign_need": self.sign_need if online else "unknown", "hms": [], "external": [] if self.printers[0]["hide_external"] else self.external, "active_slot": 2,
               "units": [{"id": 0, "temp_c": 29.4, "humidity_pct": 44, "kind": "ams_2_pro" if self.dry else "ams", "trays": trays} | ({"dry": self.dry} if self.dry else {})] if online else []}
         pr["dry_auto"] = self.auto
@@ -256,6 +258,12 @@ class Device:
             stock["count"] -= 1
             self.spools.append({k: v for k, v in stock.items() if k != "count"} | {"id": 1 + max(s["id"] for s in self.spools)})
             return route.fulfill(json=self.spools[-1])
+        if path == "/api/spool/fill_empty":
+            like = next(s for s in self.spools if s["id"] == body["id"])
+            missing = [s for s in self.spools if s["brand"] == like["brand"] and s["gross_g"] >= 0 and s["empty_g"] < 0]
+            for s in missing:
+                s |= {"empty_g": like["empty_g"], "empty_est": like.get("empty_est", False)}
+            return route.fulfill(json={"count": len(missing)})
         if path == "/api/spool/save":
             in_slot = any(a["spool_id"] == body.get("id") for a in self.assigned)
             return route.fulfill(json={"id": 9} | body | ({"printer": self.set_result} if in_slot else {}))
@@ -272,6 +280,9 @@ class Device:
                 if what in ("save", "bag"):
                     g = ask["grams"] - (self.scale["bag_g"] if what == "bag" else 0)
                     self.scale["last"] = {"seq": 1, "spool": ask["spool"], "grams": g, "rest": g - 250, "before": 612, "undo": True, "bag": what == "bag"}
+            if path == "/api/scale/last" and what in ("full", "usual", "later"):
+                self.scale["last"].pop("first")
+                return route.fulfill(json={"ok": True})
             if path == "/api/scale/last" and what == "undo":
                 self.scale.pop("last")
             return route.fulfill(json={"ok": True})
@@ -464,18 +475,19 @@ def test_forms(browser):
     expect(page.get_by_text("Nicht gespeicherte Änderungen")).to_be_visible()
     page.screenshot(path=f"{OUT}/flow-unsaved.png")
     page.get_by_role("link", name="Allgemein").click()
+    page.get_by_role("link", name="Display", exact=True).click()
     page.get_by_label("Display aus nach").select_option(label="nie")
     expect(page.get_by_label("nach dem zweiten auf der anderen Seite")).to_be_checked()
     page.get_by_label("nach dem Lagerort fragen").uncheck()
     page.get_by_role("button", name="Speichern", exact=True).click()
     expect(page.get_by_text("Gespeichert.")).to_be_visible()
     assert dev.posts[-1][1]["ask_second"] is True and dev.posts[-1][1]["ask_place"] is False, dev.posts[-1]
-    assert dev.posts[-1][1]["screen_off"] == 0 and dev.posts[-1][1]["timezone"] == BERLIN, dev.posts[-1]
+    assert dev.posts[-1][1]["screen_off"] == 0 and "timezone" not in dev.posts[-1][1], dev.posts[-1]   # only its own fields
 
 
 def test_timezone(browser):
     dev = Device()
-    page = open_page(browser, dev, "#settings/general")   # browser is set to New York
+    page = open_page(browser, dev, "#settings/general/language")   # browser is set to New York
     region, city = page.get_by_label("Region"), page.get_by_label("Ort", exact=True)
     expect(region).to_have_value("Europe")   # rule without a city (before 0.18): Berlin
     expect(city).to_have_value("Europe/Berlin")
@@ -514,7 +526,7 @@ def test_routes(browser):
     expect(link).to_have_attribute("aria-current", "page")
     expect(link).to_be_in_viewport()   # visible in the scrollable bar
     page.get_by_role("button", name="Status").click()
-    page.get_by_text("Technische Details").click()
+    page.get_by_text("Technische Details").first.click()
     expect(page.get_by_text("-80 dBm · Kanal 6")).to_be_visible()
     page.get_by_role("button", name="WLAN neu verbinden").click()
     expect(page.get_by_text("sucht den stärksten Access Point")).to_be_visible()
@@ -653,6 +665,83 @@ def test_scale(browser):
     expect(page.get_by_text("dann 500 g zeigen")).to_have_count(0)
 
 
+# Opened spools: estimate the empty weight with a ruler, enter it for the whole brand.
+def test_opened_spool(browser):
+    dev = Device()
+    for s, g in zip(dev.spools, (840, 420, 1100)):
+        s |= {"gross_g": g, "remaining_g": -1}
+    page = open_page(browser, dev, "#inventory")
+    expect(page.get_by_text("fehlt ein gewogenes Leergewicht")).to_have_count(0)   # nothing is known yet
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    expect(page.get_by_text("deshalb ist der Rest unbekannt")).to_be_visible()
+    page.get_by_role("button", name="Mit dem Lineal schätzen").click()
+    expect(page.get_by_text("Genauer wird es mit Spule 2: Sie wiegt nur noch 420 g.")).to_be_visible()
+    page.get_by_role("button", name="Schließen", exact=True).click()
+    page.get_by_role("button", name="Bearbeiten").nth(1).click()
+    page.get_by_role("button", name="Mit dem Lineal schätzen").click()
+    expect(page.get_by_text("Genauer wird es")).to_have_count(0)
+    rim, winding, core = (page.locator(f"#ruler_{k}") for k in ("rim", "winding", "core"))
+    rim.fill("200")
+    winding.fill("80")
+    core.fill("110")
+    expect(page.get_by_text("Das passt nicht zusammen")).to_be_visible()
+    winding.fill("110")
+    core.fill("80")
+    core.press("Enter")                                     # does not save the spool
+    expect(page.get_by_text("Etwa 190 g Filament, die leere Spule wiegt also etwa 230 g.")).to_be_visible()
+    page.locator(".ruler").scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-ruler.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("(() => { const b = document.querySelector('.dlg-body'); return b.scrollWidth - b.clientWidth; })()") <= 0
+    page.locator(".ruler").scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-ruler-phone.png")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.get_by_role("button", name="230 g als geschätztes Leergewicht übernehmen").click()
+    expect(page.get_by_text("Dieses Leergewicht ist geschätzt.")).to_be_visible()
+    expect(page.locator(".dlg-head")).to_contain_text("≈ 190 g")
+    dev.spools[1] |= {"empty_g": 230, "empty_est": True, "remaining_g": 190}
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    settle(page, lambda: any(p == "/api/spool/save" for p, b in dev.posts))
+    body = [b for p, b in dev.posts if p == "/api/spool/save"][0]
+    assert body["empty_g"] == 230 and body["empty_est"] is True and body["gross_g"] == 420, body
+    # The others of the brand: one click
+    offer = page.locator(".fill")
+    expect(offer).to_contain_text("Beispiel (1000 g): Bei 2 Spulen fehlt ein gewogenes Leergewicht (#1, #3). Für diese Marke hast du 230 g geschätzt.")
+    page.screenshot(path=f"{OUT}/flow-fill-empty.png")
+    offer.get_by_role("button", name="230 g eintragen").click()
+    expect(page.get_by_text("Leergewicht bei 2 Spulen eingetragen.")).to_be_visible()
+    expect(page.locator("tbody")).to_contain_text("≈ 190 g")
+    expect(offer).to_have_count(0)
+    assert ("/api/spool/fill_empty", {"id": 2}) in dev.posts, dev.posts
+    # Weighed empty later: the real value is offered for the estimates; "Don't suggest" lasts beyond a reload
+    dev.spools[1] |= {"empty_g": 236, "gross_g": 236, "empty_est": False, "archived": True}
+    page.reload()
+    expect(offer).to_contain_text("Deine anderen dieser Marke wiegen leer 236 g.")
+    offer.get_by_role("button", name="Nicht vorschlagen").click()
+    expect(offer).to_have_count(0)
+    page.reload()
+    page.wait_for_timeout(600)
+    expect(offer).to_have_count(0)
+    # An own value in the field is no estimate any more
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    expect(page.get_by_text("Dieses Leergewicht ist geschätzt.")).to_be_visible()
+    page.get_by_label("Leergewicht", exact=True).fill("236")
+    expect(page.get_by_text("Dieses Leergewicht ist geschätzt.")).to_have_count(0)
+    # Weighed on the scale: the question can be answered here too
+    dev.scale = {"connected": True, "calibrated": True, "stable": True, "grams": 1238, "raw": 1, "auto": True, "cal_zero_set": False, "bag_g": 0, "margin_g": 15,
+                 "last": {"seq": 1, "spool": 3, "grams": 1238, "undo": True, "bag": False, "first": {"full": 238, "usual": 230, "estimated": True}}}
+    page.goto(f"{HOST}/#settings/scale")
+    page.reload()
+    ask = page.get_by_role("alert")
+    expect(ask).to_contain_text("Spule 3: 1238 g gespeichert, das Leergewicht ist unbekannt. Ist sie neu oder angebrochen?")
+    expect(ask.get_by_role("button")).to_have_text(["Neu und voll: leer 238 g", "Angebrochen: leer etwa 230 g (geschätzt)", "Später"])
+    page.screenshot(path=f"{OUT}/flow-scale-first.png", full_page=True)
+    ask.get_by_role("button", name="Neu und voll").click()
+    expect(page.get_by_text("Leergewicht gespeichert.")).to_be_visible(timeout=6000)
+    expect(ask).to_have_count(0)
+    assert ("/api/scale/last", {"do": "full"}) in dev.posts, dev.posts
+
+
 # New spool: color from the list, automatic empty weight, spool types.
 def test_new_spool(browser):
     dev = Device()
@@ -694,8 +783,30 @@ def test_new_spool(browser):
     expect(page.locator(".dlg-head")).to_contain_text("1000 g")
     gross.fill("1300")                      # does not match the user's own spools (170 g): suggestions only
     expect(empty).to_have_value("")
-    expect(page.get_by_role("button", name="Leergewicht = 300 g")).to_be_visible()
-    expect(page.get_by_role("button", name="Leergewicht 170 g übernehmen")).to_be_visible()
+    expect(page.get_by_text("Ist die Spule neu oder schon angebrochen?")).to_be_visible()
+    expect(page.get_by_role("button", name="Neu und voll: leer 300 g")).to_be_visible()
+    expect(page.get_by_role("button", name="Angebrochen: Leergewicht 170 g übernehmen")).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-new-or-opened.png")
+    gross.fill("1190")                      # 20 g more than the others: could also be an opened spool, so ask
+    expect(empty).to_have_value("")
+    page.get_by_role("button", name="Neu und voll: leer 190 g").click()
+    expect(empty).to_have_value("190")
+    expect(page.get_by_text("Ist die Spule neu oder schon angebrochen?")).to_have_count(0)
+    empty.fill("")
+    gross.fill("612")                       # certainly opened
+    expect(page.get_by_text("deshalb ist der Rest unbekannt")).to_be_visible()
+    expect(page.get_by_role("button", name="Neu und voll")).to_have_count(0)
+    page.get_by_role("button", name="Angebrochen: Leergewicht 170 g übernehmen").click()
+    expect(page.locator(".dlg-head")).to_contain_text("442 g")
+    page.get_by_role("button", name="Schließen", exact=True).click()   # start again with an untouched form
+    page.get_by_role("button", name="Neue Spule").click()
+    page.get_by_label("Material *").fill("PLA")
+    page.get_by_label("Marke").fill("Beispiel")
+    page.get_by_text("Farbe aus einer Liste wählen").click()
+    page.get_by_role("button", name="Blau", exact=True).first.click()
+    page.get_by_label("Farbname").fill("Waldgrün")
+    page.get_by_text("Farbe aus einer Liste wählen").click()
+    page.get_by_role("button", name="Gescannten Tag übernehmen").click()
     gross.fill("1165")
     expect(empty).to_have_value("165")
     # Spool type: saved ones and those from the inventory
@@ -788,6 +899,7 @@ def test_small_items(browser):
 
     page.get_by_role("button", name="Einstellungen").click()
     page.get_by_role("link", name="Allgemein").click()
+    page.get_by_role("link", name="Display", exact=True).click()
     page.get_by_label("Helligkeit: 80 %").fill("40")
     page.get_by_label("Anzeige um 180° drehen").check()
     page.screenshot(path=f"{OUT}/flow-general.png")
@@ -1047,7 +1159,8 @@ def test_control_signed_in(browser):
 
 def test_access(browser):
     dev = Device()
-    page = open_page(browser, dev, "#settings/access")
+    page = open_page(browser, dev, "#settings/access")   # address from before 0.41
+    expect(page.get_by_role("link", name="API", exact=True)).to_have_attribute("aria-current", "page")
     expect(page.locator(".keys li", has_text="Hausautomation")).to_be_visible()
     create = page.get_by_role("button", name="Schlüssel anlegen")
     expect(create).to_be_disabled()
@@ -1066,10 +1179,15 @@ def test_access(browser):
     page.locator(".keys li", has_text="Skript").get_by_role("button", name="Löschen").click()
     expect(page.locator(".keys li")).to_have_count(1)
     expect(page.get_by_label("Neuer Schlüssel")).to_have_count(0)
+    for name in ("Home Assistant", "Regallicht"):
+        page.get_by_role("link", name=name, exact=True).click()
+        expect(page.get_by_role("heading", name=name, exact=True)).to_be_visible()
+    page.get_by_role("link", name="Allgemein", exact=True).click()
+    page.screenshot(path=f"{OUT}/flow-general-web.png", full_page=True)
     page.get_by_role("button", name="HTTPS einschalten").click()
     expect(page.get_by_text("Gespeichert").first).to_be_visible()
     assert dev.posts[-1] == ("/api/https", {"enabled": True}), dev.posts[-1]
-    page = open_page(browser, dev, "#settings/access", {"width": 390, "height": 844})
+    page = open_page(browser, dev, "#settings/general/web", {"width": 390, "height": 844})
     expect(page.get_by_text("HTTPS ist an.")).to_be_visible()
     page.screenshot(path=f"{OUT}/flow-access-phone.png", full_page=True)
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
@@ -1565,6 +1683,7 @@ def test_light(browser):
     expect(page.get_by_role("button", name="Bearbeiten")).to_have_count(3)
     expect(page.get_by_role("button", name="Am Regal zeigen")).to_have_count(0)   # not set up
     page.get_by_role("button", name="Einstellungen").click()
+    page.get_by_role("link", name="APIs").click()
     page.get_by_role("link", name="Regallicht").click()
     page.get_by_label("Adresse von WLED").fill("wled.test")
     page.get_by_role("button", name="Speichern", exact=True).click()
@@ -1733,6 +1852,9 @@ def test_status(browser):
     dev = Device()
     page = open_page(browser, dev, "#status")
     # Both places of the firmware, and which one is running.
+    expect(page.get_by_role("heading", name="Spulwart-Gerät")).to_be_visible()
+    expect(page.get_by_text("Ein Update kommt immer in den Bereich")).to_be_hidden()   # only on demand
+    page.get_by_text("Technische Details").first.click()   # the second one is the printer's
     places = page.get_by_role("list").filter(has_text="ota_0").get_by_role("listitem")
     expect(places).to_have_text([re.compile(r"ota_0\s*0\.38\.0\s*bereit"), re.compile(r"ota_1\s*0\.39\.0\s*aktiv")])
     expect(page.get_by_text("Ein Update kommt immer in den Bereich")).to_be_visible()
@@ -1755,6 +1877,22 @@ def test_status(browser):
     expect(page.get_by_text("Der Drucker wechselt von selbst")).to_be_visible()
     expect(page.get_by_title("Düse rechts")).to_have_text("R")
     expect(page.get_by_title("Düse links")).to_have_text("L")
+    # Header of the printer: state and temperatures, without a box for a print that does not exist.
+    expect(page.locator(".facts")).to_contain_text(re.compile(r"Düse L 31°\s*Düse R 30°\s*Bett 28°\s*Kammer 27°"))
+    expect(page.locator(".head .state")).to_have_text("bereit")
+    expect(page.locator(".job")).to_have_count(0)
+    # Slots: how full, number and weight, name of the color; without a spool the way to assign one.
+    dev.assigned = [{"spool_id": 2, "slot": 1, "name": "AMS 1-2"}]
+    tray = page.locator(".unit .tray").nth(1)
+    expect(tray).to_contain_text(re.compile(r"#2 · 800 g\s*Blau"), timeout=6000)
+    expect(tray).to_have_attribute("title", re.compile("80 %"))
+    expect(page.locator(".unit .tray").first).to_contain_text("zuweisen")
+    dev.job, dev.printer_more = "RUNNING", dev.printer_more | {"job_name": "Halterung", "percent": 42, "layer": 12, "total_layers": 80, "remaining_min": 72}
+    expect(page.locator(".job")).to_contain_text("Schicht 12 / 80 · Rest 1 h 12 min", timeout=6000)
+    dev.job = "FINISH"
+    expect(page.locator(".head .state")).to_have_text("fertig: Halterung", timeout=6000)
+    dev.job = "RUNNING"
+    expect(page.locator(".job")).to_be_visible(timeout=6000)
     page.screenshot(path=f"{OUT}/flow-status.png", full_page=True)
 
 
@@ -1793,12 +1931,17 @@ def test_theme(browser):
 def test_price(browser):
     dev = Device()
     dev.spools[1]["price"] = 24.5
-    page = open_page(browser, dev, "#settings/general")
+    page = open_page(browser, dev, "#settings/general/language")
     page.get_by_label("Währung").fill("CHF")
     page.get_by_label("Währung").press("Enter")
     expect(page.get_by_text("Gespeichert.")).to_be_visible()
     assert dev.store["views"]["currency"] == "CHF", dev.store
-    page.get_by_role("button", name="Übersicht").click()
+    page.screenshot(path=f"{OUT}/flow-language.png", full_page=True)
+    page.get_by_label("Sprache", exact=True).select_option("en")   # applies at once, also for the display
+    expect(page.get_by_role("heading", name="Language", exact=True).first).to_be_visible()
+    settle(page, lambda: dev.posts[-1:] == [("/api/config", {"lang": "en"})])
+    page.get_by_label("Language", exact=True).select_option("de")
+    page.get_by_role("button", name="Statistik").click()
     expect(page.get_by_text("19,60 CHF")).to_be_visible()   # 800 of 1000 g
     expect(page.get_by_text("2 ohne Preis")).to_be_visible()
     page.get_by_role("button", name="Inventar").click()
@@ -1884,7 +2027,7 @@ def test_labels(browser):
     assert pdf_pages(page) == [(25, 40)], pdf_pages(page)
 
 
-TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_theme, test_price, test_labels)
+TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_theme, test_price, test_labels)
 
 
 def run(test):

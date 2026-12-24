@@ -16,17 +16,22 @@ placeholders (only on screen, nothing is saved), so that pages can be checked wi
 UI_TABS=Einstellungen,Lager limits the run to these tabs. UI_DEMO=1 adds Bambu spools to /api/ams, a Home Assistant
 section (/api/ha), and sample printer messages and a weigh list to /api/status.
 
+UI_WATCH=70 takes no pictures: it keeps the pages open for that many seconds and prints every change of the bar
+about an update and every reload, to see on the device what an open browser shows during an update.
+
 The images can still show the device's address and network name (e.g. the
 Status tab): do not pass them on.
 """
 import os
 import sys
+import time
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error, sync_playwright
 
-TABS = ["Inventar", "Lager", "Übersicht", "Status", "Einstellungen"]
-# Sub-tabs (links in the bar below the header); each one gets its own screenshot.
-SUBTABS = {"Einstellungen": ["Allgemein", "Netzwerk", "Drucker", "Waage", "Home Assistant", "Sicherung", "Update"]}
+TABS = ["Inventar", "Lager", "Statistik", "Status", "Einstellungen"]
+# Sub-tabs (links in the bars below the header, "A/B" = B inside A); each one gets its own screenshot.
+SUBTABS = {"Einstellungen": ["Allgemein/Web", "Allgemein/Display", "Allgemein/Sprache", "Netzwerk", "Drucker", "Waage", "APIs/API", "APIs/Home Assistant",
+                             "APIs/Regallicht", "Sicherung", "Update"]}
 # Dialogs that are opened in addition (and closed without saving).
 DIALOGS = {"Inventar": "Neue Spule", "Lager": "Neuer Ort"}
 
@@ -119,6 +124,38 @@ def demo_ha(route):
                                    "since_s": 120, "node": "spulwart_abc123", "base": "spulwart/abc123"}})
 
 
+def watch(browser, host, local_index, seconds):
+    """UI_WATCH: what does an open page show while an update is installed?"""
+    began, last, pages = time.monotonic(), {}, {}
+
+    def say(name, text):
+        print(f"{time.monotonic() - began:6.1f} s  {name:9} {text}", flush=True)
+
+    ctx = browser.new_context(viewport={"width": 1280, "height": 900}, locale="de-DE")
+    ctx.add_init_script(MASK_INIT)
+    html = open(local_index, "rb").read() if local_index else None
+    for name, place in (("inventory", "#inventory"), ("status", "#status"), ("update", "#settings/update")):
+        page = pages[name] = ctx.new_page()
+        if html:
+            page.route(f"http://{host}/", lambda route: route.fulfill(body=html, content_type="text/html; charset=utf-8"))
+        page.on("pageerror", lambda e, n=name: say(n, f"page error: {e}"))
+        page.on("load", lambda _, n=name: say(n, "page loaded"))
+        page.goto(f"http://{host}/{place}")
+    while time.monotonic() - began < seconds:
+        for name, page in pages.items():
+            try:
+                now = page.evaluate("""() => { const b = document.querySelector('header .bar'), l = document.querySelector('header .lamp');
+                    return (l ? l.className.replace(/svelte-\\S+/g, '').trim() : 'no header') + ' | ' + (b ? b.innerText.replace(/\\s+/g, ' ') : '-')
+                        + (document.querySelector('main input[type=password]') && !location.hash.startsWith('#settings') ? ' | sign-in' : ''); }""")
+            except Exception:   # is just being reloaded
+                continue
+            if now != last.get(name):
+                last[name] = now
+                say(name, now)
+        pages["status"].wait_for_timeout(400)
+    ctx.close()
+
+
 def main():
     host, out = sys.argv[1], sys.argv[2]
     local_index = sys.argv[3] if len(sys.argv) > 3 else None
@@ -128,6 +165,10 @@ def main():
     with sync_playwright() as p:
         # Otherwise the replaced page counts as "public" and may not query the device on the local network.
         browser = p.chromium.launch(args=["--disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessChecks,LocalNetworkAccessChecks"])
+        if os.environ.get("UI_WATCH"):
+            watch(browser, host, local_index, int(os.environ["UI_WATCH"]))
+            browser.close()
+            return
         for name, viewport in (("desktop", {"width": 1280, "height": 900}), ("phone", {"width": 390, "height": 844})):
             ctx = browser.new_context(viewport=viewport, locale="de-DE")
             ctx.add_init_script(MASK_INIT)
@@ -154,16 +195,23 @@ def main():
                 btn.first.click()
                 page.wait_for_timeout(300)
                 for sub in SUBTABS.get(tab, [""]):
-                    if sub:
-                        link = page.get_by_role("link", name=sub, exact=True)
-                        if link.count() == 0:
-                            problems.append(f"{name}: sub-tab {sub} not found")
-                            continue
-                        current["tab"] = f"{tab}/{sub}"
+                    missing = None
+                    for step in [x for x in sub.split("/") if x]:
+                        link = page.get_by_role("link", name=step, exact=True)
+                        try:
+                            link.first.wait_for(timeout=2000)   # the inner bar appears after the click on the outer one
+                        except Error:
+                            missing = step
+                            break
                         link.first.click()
+                    if missing:
+                        problems.append(f"{name}: sub-tab {missing} not found")
+                        continue
+                    if sub:
+                        current["tab"] = f"{tab}/{sub}"
                     page.wait_for_timeout(1500)
                     page.evaluate("window.__mask()")
-                    path = os.path.join(out, "-".join(x.lower().replace(" ", "-") for x in (name, tab, sub) if x) + ".png")
+                    path = os.path.join(out, "-".join(x.lower().replace(" ", "-").replace("/", "-") for x in (name, tab, sub) if x) + ".png")
                     page.screenshot(path=path, full_page=True)
                     os.chmod(path, 0o600)
                     if page.evaluate("window.__leak()"):

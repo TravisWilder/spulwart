@@ -6,6 +6,7 @@
 //   POST /api/scale/options     {"bag_g":n,"margin_g":n}   weight of the bag, ask from this much too heavy (0 = never)
 //   POST /api/scale/answer      {"do":"save"|"bag"|"drop"|"other"}   the question about a weight that does not fit
 //   POST /api/scale/last        {"do":"undo"|"bag"}   take the last weight back, subtract the bag
+//                               {"do":"full"|"usual"|"later"}   its spool has no empty weight yet: new, opened, not known
 #include <cstring>
 #include <string>
 
@@ -56,6 +57,12 @@ esp_err_t get_scale(httpd_req_t *req)
         if (s.last_before >= 0) last["before"] = s.last_before;
         last["undo"] = s.can_undo;
         last["bag"] = s.last_bag;
+        if (s.first_full > 0 || s.first_usual > 0) {   // new or opened?
+            JsonObject first = last["first"].to<JsonObject>();
+            if (s.first_full > 0) first["full"] = s.first_full;
+            if (s.first_usual > 0) first["usual"] = s.first_usual;
+            if (s.first_est) first["estimated"] = true;
+        }
     }
     return send_json(req, doc);
 }
@@ -149,9 +156,14 @@ esp_err_t post_last(httpd_req_t *req)
     JsonDocument doc(json_alloc());
     if (!read_small(req, doc)) return send_error(req, "400 Bad Request", "bad_request");
     const char *what = doc["do"] | "";
-    const bool undo = strcmp(what, "undo") == 0;
-    if (!undo && strcmp(what, "bag") != 0) return send_error(req, "400 Bad Request", "invalid_value");
-    return (undo ? scale::undo() : scale::in_bag()) ? send_ok(req) : send_error(req, "409 Conflict", "gone");
+    bool ok;
+    if (strcmp(what, "undo") == 0) ok = scale::undo();
+    else if (strcmp(what, "bag") == 0) ok = scale::in_bag();
+    else if (strcmp(what, "full") == 0) ok = scale::first(scale::First::Full);
+    else if (strcmp(what, "usual") == 0) ok = scale::first(scale::First::Usual);
+    else if (strcmp(what, "later") == 0) ok = scale::first(scale::First::Later);
+    else return send_error(req, "400 Bad Request", "invalid_value");
+    return ok ? send_ok(req) : send_error(req, "409 Conflict", "gone");
 }
 
 }  // namespace

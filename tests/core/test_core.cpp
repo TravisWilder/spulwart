@@ -1277,9 +1277,10 @@ static void test_plug()
     a.disarm();
     CHECK(a.state() == S::Off && !strcmp(state_name(S::WaitCool), "wait_cool") && !strcmp(block_name(Block::Hot), "hot"));
 
-    CHECK(nozzle_from_packed((int64_t{220} << 16) | 187) == 187 && nozzle_from_packed(28) == 28);
+    CHECK(temp_from_packed((int64_t{220} << 16) | 187) == 187 && temp_from_packed(28) == 28);
     CHECK(updating("FLASHING") && updating("DOWNLOADING") && !updating("IDLE") && !updating("") && !updating("UPGRADE_SUCCESS"));
-    CHECK(nozzle_from_packed(-1) == kUnknownC && nozzle_from_packed(0xFFFF) == kUnknownC);
+    CHECK(temp_from_packed(-1) == kUnknownC && temp_from_packed(0xFFFF) == kUnknownC);
+    CHECK(temp_from_plain(27.9f) == 27 && temp_from_plain(0) == 0 && temp_from_plain(-1) == kUnknownC && temp_from_plain(NAN) == kUnknownC);
 }
 
 static void test_light()
@@ -1541,6 +1542,13 @@ static void test_weigh()
     s.weigh_needed = false;
     core::Spool w = s;
     CHECK(undo(w, b, 600) && w.gross_g == 900 && w.used_dg == 640 && w.weigh_needed && w.remaining_g() == 636);
+    s.empty_est = true;                                    // an estimate comes back as one
+    const Before guessed = before(s);
+    w = s;
+    w.empty_g = 171;
+    w.empty_est = false;
+    CHECK(undo(w, guessed, 600) && w.empty_g == 200 && w.empty_est);
+    s.empty_est = false;
     w = s;
     w.add_usage(10.0f);                                    // printed since the weighing: stays booked
     CHECK(undo(w, b, 600) && w.used_dg == 740);
@@ -2525,18 +2533,18 @@ void test_empty_weight()
     core::Spool n;
     strcpy(n.brand, "MARKE A");
     n.label_g = 1000;
-    CHECK(em::usual(inv, n) == core::kUnknown);
+    CHECK(em::usual(inv, n).g == core::kUnknown);
     add("Marke A", 1000, 250);
     add("Marke A", 1000, 245);
     add("Marke A", 1000, 250, 900);
     add("Marke A", 750, 180);
     add("Marke B", 1000, 200);
     add("Marke A", 1000, core::kUnknown);
-    CHECK(em::usual(inv, n) == 250);
+    CHECK(em::usual(inv, n).g == 250);
     add("Marke A", 1000, 163, 163);   // weighed empty: counts more than entered values
-    CHECK(em::usual(inv, n) == 163);
+    CHECK(em::usual(inv, n).g == 163);
     n.brand[0] = '\0';
-    CHECK(em::usual(inv, n) == core::kUnknown);
+    CHECK(em::usual(inv, n).g == core::kUnknown);
 
     // Full spool weighed for the first time
     CHECK(em::from_full(n, 1172, core::kUnknown) == 172 && em::from_full(n, 1172, 163) == 172);
@@ -2556,6 +2564,79 @@ void test_empty_weight()
     core::Spool small = n;
     small.label_g = 250;
     CHECK(em::from_full(small, 314, core::kUnknown) == 64);
+
+    // New or opened: ask, unless both say the same
+    const auto opt = [&](const core::Spool &x, int32_t gross, int32_t usual, bool est = false) { return em::options(x, gross, {usual, est}); };
+    em::Options o = opt(n, 1172, core::kUnknown);
+    CHECK(o.full_g == 172 && o.usual_g == core::kUnknown && !o.sure && o.any());
+    o = opt(n, 1172, 163);
+    CHECK(o.full_g == 172 && o.usual_g == 163 && o.sure);
+    o = opt(n, 1174, 163);                                   // 11 g apart: could be opened
+    CHECK(o.full_g == 174 && o.usual_g == 163 && !o.sure);
+    o = opt(n, 1172, 163, true);                             // an estimate proves nothing
+    CHECK(o.full_g == 172 && o.usual_g == 163 && o.estimated && !o.sure);
+    CHECK(opt(n, 1172, 250, true).full_g == 172 && opt(n, 1172, 250).full_g == core::kUnknown);
+    o = opt(n, 612, 163);                                    // certainly opened
+    CHECK(o.full_g == core::kUnknown && o.usual_g == 163 && !o.sure);
+    CHECK(!opt(n, 612, core::kUnknown).any() && !opt(n, 150, 163).any() && opt(n, 163, 163).usual_g == 163);
+    core::Spool again = n;                                   // weighed before, still without an empty weight
+    again.gross_g = 700;
+    again.used_dg = 300;
+    CHECK(opt(again, 1172, 163).full_g == core::kUnknown && opt(again, 1172, 163).usual_g == 163);
+    again.empty_g = 200;
+    CHECK(!opt(again, 660, 163).any());
+    again = n;
+    again.archived = true;
+    CHECK(!opt(again, 660, 163).any());
+
+    // The others of this brand: weighed, but without an empty weight
+    core::Inventory many;
+    const auto put = [&](const char *brand, int32_t label, int32_t gross, int32_t empty, bool est = false, bool used_up = false) {
+        core::Spool x;
+        strcpy(x.material, "PLA");
+        strcpy(x.brand, brand);
+        x.label_g = label;
+        x.gross_g = gross;
+        x.empty_g = empty;
+        x.empty_est = est;
+        x.archived = used_up;
+        CHECK(many.add(x, 1) == core::Result::Ok);
+        return x.id;
+    };
+    using Ids = std::vector<uint32_t>;
+    const uint32_t open1 = put("Marke C", 1000, 612, core::kUnknown), guess = put("marke c", 1000, 700, 190, true);
+    put("Marke C", 1000, core::kUnknown, core::kUnknown);    // never weighed
+    put("Marke C", 750, 612, core::kUnknown);
+    put("Marke D", 1000, 612, core::kUnknown);
+    put("Marke C", 1000, 612, core::kUnknown, false, true);  // used up
+    put("Marke C", 1000, 160, core::kUnknown);               // lighter than an empty one
+    CHECK(em::usual(many, *many.find(open1)).g == 190 && em::usual(many, *many.find(open1)).estimated);
+    CHECK((em::lacking(many, *many.find(guess)) == Ids{open1}));
+    CHECK(em::lacking(many, *many.find(open1)).empty());
+    const uint32_t real = put("Marke C", 1000, 1171, 171);
+    CHECK((em::lacking(many, *many.find(real)) == Ids{open1, guess}));   // replaces the estimate as well
+    CHECK(em::usual(many, *many.find(open1)).g == 171 && !em::usual(many, *many.find(open1)).estimated);
+    core::Spool nameless = *many.find(real);
+    nameless.brand[0] = '\0';
+    CHECK(em::lacking(many, nameless).empty() && em::usual(many, nameless).g == core::kUnknown);
+
+    // Stored only while it is an estimate; a new value without the mark is a real one
+    core::Spool e = *many.find(guess);
+    JsonDocument d;
+    core::to_json(e, d.to<JsonObject>());
+    CHECK(d["empty_est"] == true);
+    core::Spool back;
+    CHECK(!core::from_json(d.as<JsonObjectConst>(), back, true) && back.empty_est && back.empty_g == 190);
+    CHECK(!parse(R"({"note":"x"})", e) && e.empty_est);
+    CHECK(!parse(R"({"empty_g":190})", e) && e.empty_est);
+    CHECK(!parse(R"({"empty_g":171})", e) && !e.empty_est && e.empty_g == 171);
+    CHECK(!parse(R"({"empty_g":180,"empty_est":true})", e) && e.empty_est);
+    CHECK(!parse(R"({"empty_g":-1})", e) && !e.empty_est);
+    CHECK(!parse(R"({"empty_est":true})", e) && !e.empty_est);
+    CHECK(strcmp(parse(R"({"empty_est":1})", e).field, "empty_est") == 0);
+    JsonDocument plain;
+    core::to_json(e, plain.to<JsonObject>());
+    CHECK(plain["empty_est"].isNull());
 
     // Empty spool on the scale
     CHECK(em::from_empty(1000, 163.4f) == 163 && em::from_empty(1000, 12) == core::kUnknown);
@@ -3408,6 +3489,60 @@ void test_signing()
     CHECK(t.feed("", &off) && t.need() == Need::Open);
     CHECK(!t.feed("", nullptr) && t.need() == Need::Open);
     CHECK(t.feed(nullptr, &on) && t.need() == Need::Signed);
+}
+
+// Switched on a moment ago, the printer does not know the certificate: which commands are sent once more?
+void test_repeat()
+{
+    using namespace core::signing;
+    CHECK(cert_refused(84033545, "") && cert_refused(0, "mqtt message verify failed") && cert_refused(84033545, nullptr));
+    CHECK(!cert_refused(0, "") && !cert_refused(0, nullptr) && !cert_refused(0, "success") && !cert_refused(kUnsignedRejected, "Not find"));
+
+    Repeat r;
+    Repeat::Item i;
+    CHECK(!r.refused(1, 100) && !r.refused(-1, 100) && !r.take(i));
+    r.sent(1, Repeat::kNone, "a", 100);
+    CHECK(!r.take(i));                                    // nothing was refused
+    CHECK(!r.refused(2, 101) && !r.refused(-1, 101));     // the reply to somebody else's command
+    CHECK(r.refused(1, 101) && r.take(i) && i.text == "a" && i.seq == 1 && !r.take(i));
+    r.again(2, i);
+    CHECK(!r.refused(1, 104) && r.refused(2, 104) && r.take(i));
+    r.again(3, i);
+    CHECK(!r.refused(3, 107) && !r.take(i));              // twice is enough: now the reply counts
+    CHECK(!r.refused(3, 107));
+
+    // Too late, or the clock went backwards.
+    r.sent(10, Repeat::kJob, "stop", 200);
+    CHECK(!r.refused(10, 200 + Repeat::kWithinS + 1) && !r.take(i));
+    r.sent(11, Repeat::kJob, "stop", 200);
+    CHECK(!r.refused(11, 199));
+    r.sent(12, Repeat::kJob, "stop", 200);
+    CHECK(r.refused(12, 200 + Repeat::kWithinS) && r.take(i));
+    r.again(13, i);
+    CHECK(!r.refused(13, 200 + Repeat::kWithinS + 1));    // counted from the first time
+
+    // An older command must not come after a newer one of its kind.
+    r.clear();
+    r.sent(20, Repeat::kJob, "resume", 300);
+    CHECK(r.refused(20, 301));
+    r.sent(21, Repeat::kJob, "pause", 301);
+    CHECK(!r.take(i) && !r.refused(20, 302) && r.refused(21, 302) && r.take(i) && i.text == "pause");
+    r.sent(22, Repeat::kJob, "stop", 303);
+    r.again(23, i);
+    CHECK(!r.refused(23, 304) && r.refused(22, 304));
+    // Different slots do not concern each other, and the order stays.
+    r.clear();
+    r.sent(30, Repeat::kTray + 0x0001, "slot 1", 400);
+    r.sent(31, Repeat::kTray + 0x0002, "slot 2", 400);
+    r.sent(32, Repeat::kProfile + 0x0001, "profile 1", 400);
+    r.sent(33, Repeat::kTray + 0x0001, "slot 1 new", 401);
+    CHECK(!r.refused(30, 402) && r.refused(33, 402) && r.refused(32, 402) && r.refused(31, 402));
+    CHECK(r.take(i) && i.text == "slot 2" && r.take(i) && i.text == "profile 1" && r.take(i) && i.text == "slot 1 new" && !r.take(i));
+    // More than there is room for: the oldest ones go.
+    r.clear();
+    for (int k = 0; k < 9; k++) r.sent(40 + k, Repeat::kNone, std::to_string(k), 500);
+    CHECK(!r.refused(40, 501) && !r.refused(42, 501) && r.refused(43, 501) && r.refused(48, 501));
+    CHECK(r.take(i) && i.text == "3" && r.take(i) && i.text == "8" && !r.take(i));
 }
 
 // Drying in the AMS: model, suggestion by material, limits, obstacles.
@@ -4668,6 +4803,7 @@ int main()
     test_autodry();
     test_night();
     test_signing();
+    test_repeat();
     test_json_copies_text();
     test_hms();
     test_bambu_field();

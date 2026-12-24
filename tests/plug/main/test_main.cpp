@@ -13,6 +13,7 @@
 #include "esp_event.h"
 #include "events.hpp"
 #include "freertos/idf_additions.h"
+#include "net.hpp"
 #include "plug.hpp"
 #include "printer.hpp"
 #include "settings.hpp"
@@ -22,6 +23,7 @@ std::map<std::string, std::string> g_nvs;
 std::mutex g_mu;
 std::vector<std::string> g_log;      // events and notifications to the printer
 int g_checks = 0, g_fail = 0;
+std::atomic<bool> g_online{false};     // Wi-Fi
 std::atomic<bool> g_dry_more{false};   // automatic drying is not done yet
 void note(const std::string &s)
 {
@@ -59,6 +61,7 @@ Info info(int)
     return i;
 }
 }
+namespace net { bool connected() { return g_online; } }
 namespace printer { void power_changed(int, bool on) { note(on ? "strom" : "stromlos"); } }
 
 #define CHECK(c) do { g_checks++; if (!(c)) { g_fail++; printf("FAILED line %d: %s\n", __LINE__, #c); } } while (0)
@@ -95,6 +98,13 @@ extern "C" void app_main()
     plug::start();
     CHECK(!plug::info(0).configured && plug::turn(0, true) == plug::Result::NotConfigured);
     CHECK(!plug::cut_off(0) && !plug::asking(0));   // without a plug the printer is always tried
+
+    // Right after the start there is no network yet: nobody was asked, so nothing is unreachable.
+    plug::configure(0, "127.0.0.1:8001", &none);
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    CHECK(!plug::info(0).known && plug::info(0).error[0] == '\0' && plug::asking(0) && !plug::cut_off(0));
+    g_online = true;
+    CHECK(until([] { return plug::info(0).known; }, 400) && !plug::asking(0));   // at once, not after the next pause
 
     // Both generations without and with password: read, off, on.
     const struct { const char *host; bool auth; int gen; } kinds[] = {

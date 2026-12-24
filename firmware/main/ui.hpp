@@ -35,6 +35,15 @@ bool set_ask_second(bool on);
 bool ask_place();
 bool set_ask_place(bool on);
 
+// How smoothly lists scroll (GET /api/diag): pictures drawn while something was scrolling since the
+// start, and the time one took from the first line to the last. From any task.
+struct Scrolling {
+    uint32_t pictures;
+    uint32_t avg_us;
+    uint32_t max_us;
+};
+Scrolling scrolling();
+
 // Firmware update: show a notice and stop the LVGL timers. Otherwise LVGL,
 // while drawing, waits for the display, whose interrupt is masked during the
 // many flash writes, and the watchdog of core 1 fires.

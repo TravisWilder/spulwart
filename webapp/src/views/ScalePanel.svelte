@@ -100,6 +100,17 @@
             </div>
           </div>
         {/if}
+        {#if sc.last?.first}
+          {const first = $derived(sc.last.first)}
+          <div class="callout wide" role="alert">
+            <p>{t(first.full ? 'scale_first_ask' : 'scale_first_take', { id: sc.last.spool, g: sc.last.grams })}</p>
+            <div class="actions-row">
+              {#if first.full}<button disabled={busy} onclick={() => last('full', 'scale_first_ok')}>{t('scale_first_full', { g: first.full })}</button>{/if}
+              {#if first.usual}<button class={{ sec: first.full }} disabled={busy} onclick={() => last('usual', 'scale_first_ok')}>{t(first.estimated ? 'scale_first_est' : 'scale_first_usual', { g: first.usual })}</button>{/if}
+              <button class="sec" disabled={busy} onclick={() => last('later', '')}>{t('scale_first_later')}</button>
+            </div>
+          </div>
+        {/if}
         {#if sc.last}
           <div class="wide actions-row last">
             <span>{t('scale_last', { id: sc.last.spool, g: sc.last.grams })}{#if sc.last.before !== undefined && sc.last.rest !== undefined && !sc.last.empty}<span class="hint">{' · ' + t('scale_last_rest', { b: sc.last.before, r: sc.last.rest })}</span>{/if}</span>

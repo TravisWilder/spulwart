@@ -40,6 +40,7 @@ struct Spool {
     int32_t price_ct = 0;          // what the full spool cost, in 1/100 of the currency, 0 = unknown
     int32_t label_g = kUnknown;    // nominal weight of the filament according to the label
     int32_t empty_g = kUnknown;    // empty weight of the spool
+    bool empty_est = false;        // ... only estimated (from the winding), until a weighed one replaces it
     int32_t gross_g = kUnknown;    // last weighed, including the spool
     int32_t used_dg = 0;           // used since the last weighing, in 0.1 g (from print jobs)
     int32_t printed_dg = 0;        // booked from print jobs since the spool was created, in 0.1 g

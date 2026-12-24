@@ -34,16 +34,21 @@ export const maxEmpty = (label) => 200 + Math.floor((label > 0 ? label : 1000) /
 export const couldBeEmpty = (g, label) => g >= 30 && g <= maxEmpty(label);
 
 // Full, unused spool: gross minus label weight. null = does not match a full spool.
-// usual: what the user's own spools of this brand weigh (suggestEmpty), or null.
+// usual: what the user's own spools of this brand weigh (suggestEmpty), or null. An estimate proves nothing.
 export function fullSpoolEmpty(gross, label, usual) {
   if (!(gross > 0) || !(label > 0)) return null;
   const g = gross - label;
   if (g < (label >= 700 ? 100 : 40) || g > maxEmpty(label)) return null;
-  return usual && Math.abs(g - usual.grams) > 40 ? null : g;
+  return usual && !usual.estimated && Math.abs(g - usual.grams) > 40 ? null : g;
 }
 
+// A spool that has already been opened can look like a new one. Only if both ways lead to the same
+// empty weight is there nothing to ask.
+export const surelyFull = (g, usual) => g !== null && !!usual && !usual.estimated && Math.abs(g - usual.grams) <= 10;
+
 // Empty weight from the user's own spools of the same brand and label weight: the most common
-// value, on a tie the middle one. Spools weighed empty take precedence. null = no matching spool.
+// value, on a tie the middle one. Spools weighed empty come first, estimates last. id: a spool that has it.
+// null = no matching spool.
 export function suggestEmpty(spools, brand, label, exceptId = 0) {
   const b = (brand ?? '').trim().toLowerCase();
   const l = Number(label);
@@ -51,13 +56,35 @@ export function suggestEmpty(spools, brand, label, exceptId = 0) {
   const same = spools
     .filter((s) => s.id !== exceptId && s.empty_g > 0 && s.label_g === l && (s.brand ?? '').trim().toLowerCase() === b);
   if (!same.length) return null;
-  const weighed = same.filter((s) => s.gross_g === s.empty_g);
-  const list = (weighed.length ? weighed : same).map((s) => s.empty_g).sort((x, y) => x - y);
+  const real = same.filter((s) => !s.empty_est);
+  const weighed = real.filter((s) => s.gross_g === s.empty_g);
+  const from = weighed.length ? weighed : real.length ? real : same;
+  const list = from.map((s) => s.empty_g).sort((x, y) => x - y);
   const count = new Map();
   for (const g of list) count.set(g, (count.get(g) || 0) + 1);
   const most = Math.max(...count.values());
   const best = [...count].filter(([, n]) => n === most).map(([g]) => g);
-  return { grams: best[Math.floor(best.length / 2)], count: list.length, measured: weighed.length > 0 };
+  const grams = best[Math.floor(best.length / 2)];
+  return { grams, count: list.length, measured: weighed.length > 0, estimated: !real.length, id: from.find((s) => s.empty_g === grams).id };
+}
+
+// Weighed spools whose rest is unknown although the user's other spools of the brand tell the empty
+// weight (as in core::empty::lacking). An estimated one gives way to a real one. One row per brand and
+// label weight: { brand, label, grams, estimated, from (id of a spool with it), ids }.
+export function fillGroups(spools) {
+  const groups = new Map();
+  for (const s of spools) {
+    if (s.archived || !(s.gross_g >= 0) || !(s.label_g > 0) || !(s.brand ?? '').trim() || (s.empty_g >= 0 && !s.empty_est)) continue;
+    const key = `${s.brand.trim().toLowerCase()}|${s.label_g}`;
+    if (!groups.has(key)) {
+      const usual = suggestEmpty(spools, s.brand, s.label_g);
+      groups.set(key, { key: `${key}|${usual?.grams}`, brand: s.brand.trim(), label: s.label_g, usual, ids: [] });
+    }
+    const { usual, ids } = groups.get(key);
+    if (usual && s.gross_g >= usual.grams && (!(s.empty_g >= 0) || !usual.estimated)) ids.push(s.id);
+  }
+  return [...groups.values()].filter((g) => g.ids.length)
+    .map(({ usual, ...g }) => ({ ...g, grams: usual.grams, estimated: usual.estimated, from: usual.id }));
 }
 
 // One field for the table: text that a spreadsheet would read as a formula gets a leading

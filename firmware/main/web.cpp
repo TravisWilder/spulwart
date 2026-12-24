@@ -450,11 +450,16 @@ void put_tray(JsonObject o, const state::Tray &t, uint16_t slot)
     const uint32_t spool = ams::spool_in(slot);
     if (spool != 0) {
         o["spool_id"] = spool;
-        int rest = -1;
         inv::read([&](const core::Inventory &inv) {
-            if (const core::Spool *s = inv.find(spool)) rest = s->remaining_g();
+            const core::Spool *s = inv.find(spool);
+            if (s == nullptr) return;
+            if (const int rest = s->remaining_g(); rest >= 0) {
+                o["spool_g"] = rest;
+                if (s->empty_est) o["spool_est"] = true;   // the empty weight is only estimated
+            }
+            if (s->label_g > 0) o["spool_full"] = s->label_g;
+            if (s->color_name[0] != '\0') o["spool_color"] = core::text(s->color_name);
         });
-        if (rest >= 0) o["spool_g"] = rest;
     }
     o["loaded"] = t.loaded;
     if (t.present >= 0) o["present"] = t.present == 1;   // inserted, even if the printer does not know the spool
@@ -582,7 +587,19 @@ esp_err_t get_status(httpd_req_t *req)
             o["control"] = may_control(req);
         }
     }
-    if (const int c = plug::view_of(s.printer).nozzle_c; c >= 0) pr["nozzle_c"] = c;
+    if (const int c = plug::view_of(s.printer).nozzle_c; c >= 0) pr["nozzle_c"] = c;   // the hottest one
+    JsonObject temps = pr["temps"].to<JsonObject>();
+    if (s.printer.ext_count > 1) {
+        for (int i = 0; i < s.printer.ext_count; i++) {
+            const uint8_t id = s.printer.ext[i].id;
+            if (s.printer.ext_temp[i] < 0 || id > core::extruder::kLeft) continue;
+            temps[id == core::extruder::kRight ? "nozzle_right" : "nozzle_left"] = s.printer.ext_temp[i];
+        }
+    } else if (const int c = plug::view_of(s.printer).nozzle_c; c >= 0) {
+        temps["nozzle"] = c;
+    }
+    if (s.printer.bed_c >= 0) temps["bed"] = s.printer.bed_c;
+    if (s.printer.chamber_c >= 0) temps["chamber"] = s.printer.chamber_c;
     pr["control"] = !s.printer.can_write ? "no_signing" : (may_control(req) ? "ok" : "locked");
     if (s.printer.cmd_seq > 0) {
         pr["cmd_seq"] = s.printer.cmd_seq;
@@ -1050,6 +1067,13 @@ esp_err_t get_diag(httpd_req_t *req)
             x["ms"] = g[i].ms;
             x["core"] = g[i].core;
         }
+    }
+    {
+        const ui::Scrolling s = ui::scrolling();
+        JsonObject o = doc["scrolling"].to<JsonObject>();
+        o["pictures"] = s.pictures;
+        o["avg_us"] = s.avg_us;
+        o["max_us"] = s.max_us;
     }
     {
         EXT_RAM_BSS_ATTR static diag::Load l[diag::kMaxTasks];

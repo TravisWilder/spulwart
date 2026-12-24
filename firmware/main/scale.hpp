@@ -3,8 +3,10 @@
 // A task reads 10 values per second, filters them (core::scale) and stores
 // weight and stability in the state. If a known spool was scanned shortly
 // before, its gross weight is captured as soon as the reading is stable (can be
-// switched off). This resets the consumption since the last weighing to 0. For a new,
-// full spool it also yields the empty weight (core/empty_weight.hpp).
+// switched off). This resets the consumption since the last weighing to 0. If the empty weight of
+// the spool is unknown, the weight is saved all the same, and the question is whether the spool is
+// new or opened (core/empty_weight.hpp): it waits in the state until it is answered or the next
+// weight is saved.
 //
 // A weight that does not fit the spool (core/weigh.hpp: far too light, or heavier than it can be)
 // is not saved: it waits as a question in the state until it is answered or the spool is taken off.
@@ -49,6 +51,13 @@ enum class Answer : uint8_t {
     Other,     // do not save; it is a different spool
 };
 bool answer(Answer a);
+// Answer to "new or opened?" for the last weight saved. false: no question, or the spool was changed meanwhile.
+enum class First : uint8_t {
+    Full,      // new and full: gross minus nominal weight is its empty weight
+    Usual,     // opened: take the empty weight of the user's other spools of this brand
+    Later,     // not known yet
+};
+bool first(First a);
 // Last weight saved: take it back, or subtract the bag it was weighed with. false: not possible (any more).
 bool undo();
 bool in_bag();

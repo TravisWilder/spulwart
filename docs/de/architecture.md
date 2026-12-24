@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.40.0; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.41.1; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -29,7 +29,7 @@ Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) 
 | Compiler | GCC 15.2, auf Geschwindigkeit optimiert (`-O2`) |
 | Touch-Oberfläche | LVGL 9 |
 | Weboberfläche | Svelte 5, eine einzige Datei in der Firmware |
-| Größe des Images | rund 2,6 MB, 43 Prozent der Partition sind noch frei |
+| Größe des Images | rund 2,6 MB, 42 Prozent der Partition sind noch frei |
 
 ## Das Firmware-Image
 
@@ -64,7 +64,7 @@ Die 16 MB Flash sind so aufgeteilt:
 | WLAN (von Espressif vorkompiliert) und WPA | 342 KB | 13 % |
 | Verschlüsselung und Zertifikate (Mbed TLS) | 208 KB | 8 % |
 | FreeRTOS, Treiber und Systemstart | 194 KB | 7 % |
-| Eingebettete Dateien: Web-App, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 201 KB | 8 % |
+| Eingebettete Dateien: Web-App, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 211 KB | 8 % |
 | Textkonstanten aller Teile, vom Linker zusammengelegt | 146 KB | 5 % |
 | Dateisysteme, Einstellungsspeicher, Flash und SD-Karte | 128 KB | 5 % |
 | TCP/IP und mDNS | 125 KB | 5 % |
@@ -272,7 +272,7 @@ Ins Internet führen nur die Uhrzeit und das Update: Einmal am Tag fragt das Ger
 - **Anfragen, die etwas ändern,** brauchen eine zusätzliche Kopfzeile. Eine fremde Webseite kann sie in deinem Browser nicht auslösen.
 - **Zugriffsschlüssel** dürfen nur die Pfade benutzen, die in `core/access.cpp` stehen. Alles andere ist gesperrt.
 - **Zertifikat des Druckers:** Beim ersten Verbinden gemerkt. Ändert es sich, verbindet sich Spulwart erst wieder, wenn du es bestätigst.
-- **Unterschriebene Befehle:** RSA mit SHA-256, mit dem Zertifikat und Schlüssel, die du selbst einträgst. Spulwart bringt keine mit.
+- **Unterschriebene Befehle:** RSA mit SHA-256, mit dem Zertifikat und Schlüssel, die du selbst einträgst. Spulwart bringt keine mit. Kennt der Drucker das Zertifikat nach dem Einschalten noch nicht, schickt Spulwart es noch einmal und wiederholt den Befehl.
 - **Sicherung:** AES-256-GCM. Auf der SD-Karte entsteht der Schlüssel aus Werten des Chips, beim Export aus deinem Passwort (PBKDF2, 100.000 Runden).
 - **Update über das Netz:** Das Gerät spielt nur ein, was unterschrieben (ECDSA P-256) und neuer als die laufende Version ist: Releases mit dem Schlüssel des Projekts, dessen öffentlicher Teil eingebaut ist, eine eigene Quelle mit deinem Schlüssel. Das Log unter Einstellungen kann Adressen im Netz nennen. Lesen darf es, wer die Web-App öffnen darf, nie ein Zugriffsschlüssel.
 
@@ -285,7 +285,7 @@ Ins Internet führen nur die Uhrzeit und das Update: Einmal am Tag fragt das Ger
 
 ## Web-App
 
-- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 498 KB. Gepackt belegt sie 159 KB im Image, und so liefert das Gerät sie auch aus.
+- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 533 KB. Gepackt belegt sie 170 KB im Image, und so liefert das Gerät sie auch aus.
 - **Nichts von außen:** keine Schriften, Skripte oder Bilder von anderen Servern.
 - **Aktuelle Werte:** Die Seite fragt sie regelmäßig ab, je nach Seite alle 1 bis 5 Sekunden, und pausiert, solange sie verdeckt ist. WebSockets gibt es nicht.
 - **Schnittstelle:** JSON unter `/api/`. Der Teil, der eigenen Programmen offensteht, ist als OpenAPI 3.1 beschrieben; herunterladen kannst du die Beschreibung vom Gerät unter `/api/openapi.json`.

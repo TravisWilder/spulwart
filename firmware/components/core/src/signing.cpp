@@ -1,6 +1,8 @@
 #include "core/signing.hpp"
 
+#include <algorithm>
 #include <cstring>
+#include <utility>
 
 namespace core::signing {
 namespace {
@@ -67,6 +69,69 @@ void Tracker::reset()
 {
     fun_ = Need::Unknown;
     need_ = Need::Unknown;
+}
+
+bool cert_refused(int err, const char *reason)
+{
+    return err == kCertUnknown || (reason != nullptr && strstr(reason, "verify failed") != nullptr);
+}
+
+void Repeat::put(Item item)
+{
+    for (Item &i : items_) {
+        if (i.seq >= 0 && item.group != kNone && i.group == item.group) i = {};
+    }
+    // Close the gaps; if all places are taken, the oldest one goes.
+    std::stable_partition(items_.begin(), items_.end(), [](const Item &i) { return i.seq >= 0; });
+    auto place = std::find_if(items_.begin(), items_.end(), [](const Item &i) { return i.seq < 0; });
+    if (place == items_.end()) {
+        std::move(items_.begin() + 1, items_.end(), items_.begin());
+        place = items_.end() - 1;
+    }
+    *place = std::move(item);
+}
+
+void Repeat::sent(int seq, int group, std::string text, int64_t now)
+{
+    put({.seq = seq, .group = group, .first = now, .text = std::move(text)});
+}
+
+bool Repeat::refused(int seq, int64_t now)
+{
+    if (seq < 0) return false;
+    for (Item &i : items_) {
+        if (i.seq != seq) continue;
+        if (i.rounds >= kRounds || now - i.first > kWithinS || now < i.first) {
+            i = {};
+            return false;
+        }
+        i.due = true;
+        return true;
+    }
+    return false;
+}
+
+bool Repeat::take(Item &out)
+{
+    for (Item &i : items_) {
+        if (i.seq < 0 || !i.due) continue;
+        out = std::move(i);
+        i = {};
+        return true;
+    }
+    return false;
+}
+
+void Repeat::again(int seq, Item item)
+{
+    // Meanwhile a newer one of the same group was sent: that one counts.
+    for (const Item &i : items_) {
+        if (i.seq >= 0 && item.group != kNone && i.group == item.group) return;
+    }
+    item.seq = seq;
+    item.rounds++;
+    item.due = false;
+    put(std::move(item));
 }
 
 }  // namespace core::signing

@@ -23,8 +23,8 @@ Check check(const Spool &s, int32_t gross_g, int32_t usual_empty_g, int32_t marg
 
 Before before(const Spool &s)
 {
-    return {.gross_g = s.gross_g, .used_dg = s.used_dg, .empty_g = s.empty_g, .weigh_needed = s.weigh_needed,
-            .rest_g = s.remaining_g()};
+    return {.gross_g = s.gross_g, .used_dg = s.used_dg, .empty_g = s.empty_g, .empty_est = s.empty_est,
+            .weigh_needed = s.weigh_needed, .rest_g = s.remaining_g()};
 }
 
 bool undo(Spool &s, const Before &b, int32_t saved_gross_g)
@@ -32,6 +32,7 @@ bool undo(Spool &s, const Before &b, int32_t saved_gross_g)
     if (s.gross_g != saved_gross_g) return false;
     s.gross_g = b.gross_g;
     s.empty_g = b.empty_g;
+    s.empty_est = b.empty_est;
     s.used_dg += b.used_dg;   // what was printed since the weighing counts on top
     s.weigh_needed = s.weigh_needed || b.weigh_needed;
     return true;

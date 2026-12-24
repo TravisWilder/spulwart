@@ -15,7 +15,7 @@
   import { COLUMNS, sortSpools } from '../lib/columns.js';
   import { filterOf } from '../lib/route.js';
   import { money, views, loadViews, saveViews, MAX_VIEWS } from '../lib/views.svelte.js';
-  import { allTags, isStock, toCsv, spoolFromTag, MAX_TAGS } from '../lib/spools.js';
+  import { allTags, fillGroups, isStock, toCsv, spoolFromTag, MAX_TAGS } from '../lib/spools.js';
 
   let spools = $state([]);
   let loaded = $state(false);
@@ -39,6 +39,23 @@
       const s = spools.find((x) => x.id === Number(m[1]));
       if (s) editing = s; else error = t('not_found');
     }
+  }
+
+  // Weighed spools without an empty weight that the user's other spools of the brand know by now.
+  // "Not now" is remembered in this browser, until the brand has a different value.
+  const NO = 'empty_no';
+  const refused = () => { try { return JSON.parse(localStorage.getItem(NO)) || []; } catch { return []; } };
+  let noFill = $state(refused());
+  const fillable = $derived(fillGroups(spools).filter((g) => !noFill.includes(g.key)));
+  let fillMsg = $state({ ok: true, text: '' });
+  async function fillEmpty(g) {
+    const r = await api('/api/spool/fill_empty', { id: g.from });
+    fillMsg = r.ok ? { ok: true, text: t(r.data.count === 1 ? 'fill_done_one' : 'fill_done', { n: r.data.count }) } : { ok: false, text: t(r.data.error || 'failed') };
+    await load();
+  }
+  function refuseFill(g) {
+    noFill = [...noFill, g.key].slice(-40);
+    try { localStorage.setItem(NO, JSON.stringify(noFill)); } catch { /* private window: until the page is closed */ }
   }
 
   // Shelf light: light up the spool's place.
@@ -146,6 +163,7 @@
   }
 
   const grams = (g) => (g >= 0 ? `${g} g` : '–');
+  const about = (s) => (s.empty_est && s.gross_g >= 0 && s.remaining_g >= 0 ? '≈ ' : '');   // the empty weight is an estimate
   // Remaining weight relative to the label weight, for the narrow bar; limit as in the overview.
   const fill = (s) => (s.label_g > 0 && s.remaining_g >= 0 ? Math.min(100, (s.remaining_g / s.label_g) * 100) : null);
 
@@ -265,6 +283,15 @@
     </div>
   {/if}
 
+  {#each fillable as g (g.key)}
+    <div class="callout row fill">
+      <span>{t(g.ids.length === 1 ? 'fill_one' : 'fill_n', { b: g.brand, l: g.label, n: g.ids.length, ids: g.ids.slice(0, 8).map((x) => '#' + x).join(', ') })}{' '}{t(g.estimated ? 'fill_like_est' : 'fill_like', { g: g.grams })}</span>
+      <button class="small" onclick={() => fillEmpty(g)}>{t('fill_do', { g: g.grams })}</button>
+      <button class="small sec" onclick={() => refuseFill(g)}>{t('fill_no')}</button>
+    </div>
+  {/each}
+  {#if fillMsg.text}<div class={['msg', fillMsg.ok ? 'ok' : 'err']} role="status">{fillMsg.text}</div>{/if}
+
   {#if loaded && spools.length === 0}
     <p class="hint">{t('no_spools')}</p>
   {:else if loaded}
@@ -297,7 +324,7 @@
                   <td class="num extra" data-label={t(c.title)}>{#if s.dried}<span class={['dry', dryState(s, views.care)]} title={dryText(s, t)}>{cell(c, s)}</span>{/if}</td>
                 {:else if k === 'remaining_g'}
                   <td class="num rest">
-                    {#if isStock(s)}<span class="hint">{t('stock_each')}</span>{' '}{/if}{grams(s.remaining_g)}{#if s.weigh_needed}<span class="badge warn gap" title={t('weigh_needed_hint')}>{t('weigh_badge')}</span>{/if}
+                    {#if isStock(s)}<span class="hint">{t('stock_each')}</span>{' '}{/if}{about(s)}{grams(s.remaining_g)}{#if s.weigh_needed}<span class="badge warn gap" title={t('weigh_needed_hint')}>{t('weigh_badge')}</span>{/if}
                     {#if fill(s) !== null}<span class={['meter', s.remaining_g < views.low && 'low']} title={`${Math.round(fill(s))} %`}><span style="width:{fill(s)}%"></span></span>{/if}
                   </td>
                 {:else if k === 'location'}

@@ -48,6 +48,9 @@ void unlink_tag(const char *uid);
 // Mark as used up (no longer to be weighed, place free). empty_g: weight of the empty spool
 // on the scale, becomes its empty weight; kUnknown = not weighed.
 core::Result mark_empty(uint32_t spool, int32_t empty_g = core::kUnknown);
+// Enter the empty weight of this spool for all others of its kind that lack one
+// (core::empty::lacking). Returns how many got it.
+int fill_empty(uint32_t spool);
 
 // Storage locations (logged like spools). old_name empty = new location.
 core::Result put_location(const core::Location &l, const char *old_name);

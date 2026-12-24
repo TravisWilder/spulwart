@@ -405,6 +405,21 @@ constexpr Entry kTexts[] = {
     {"Einrichtung abschließen", "Finish the setup"},
     {"Code scannen oder diese Adresse im Browser öffnen und das Passwort festlegen:", "Scan the code or open this address in the browser and set the password:"},
     {"Code: %s", "Code: %s"},
+    {"wird abgefragt …", "checking …"},
+    {"Neu oder angebrochen?", "New or opened?"},
+    {"Leergewicht übernehmen?", "Use this empty weight?"},
+    {"Leer, wenn neu", "Empty if new"},
+    {"Leer wie andere", "Empty like others"},
+    {"Leer, geschätzt", "Empty, estimated"},
+    {"Das Leergewicht dieser Spule ist noch unbekannt.", "The empty weight of this spool is not known yet."},
+    {"Neu und voll", "New and full"},
+    {"Angebrochen", "Opened"},
+    {"Ohne Leergewicht ist der Rest unbekannt. Wiege eine leere oder neue Spule dieser Marke, oder schätze es im Browser.", "Without the empty weight, what is left is unknown. Weigh an empty or new spool of this brand, or estimate it in the browser."},
+    {"Auch für eine andere", "For one other too"},
+    {"Auch für %d andere", "For %d others too"},
+    {"Weitere Spulen dieser Marke ohne Leergewicht: %d", "More spools of this brand without an empty weight: %d"},
+    {"Leergewicht bei %d Spulen eingetragen.", "Empty weight entered for %d spools."},
+    {"Leergewicht auch für %d andere", "Empty weight for %d others too"},
 };
 static_assert(sizeof(kTexts) / sizeof(kTexts[0]) == kKeyCount, "i18n: text table incomplete");
 

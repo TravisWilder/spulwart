@@ -44,7 +44,7 @@
         <button type="button" class={['small', a === 'stop' ? 'danger' : a === 'pause' ? 'sec' : '']} disabled={busy || reply === 'waiting'} onclick={() => send(a)}>{t(`ctl_${a}`)}</button>
       {/each}
     {:else if printer.control === 'locked'}
-      <span class="hint">{t('ctl_locked')} <a href="#settings/general">{t('ctl_unlock')}</a></span>
+      <span class="hint">{t('ctl_locked')} <a href="#settings/general/web">{t('ctl_unlock')}</a></span>
     {:else}
       <span class="hint">{t('ctl_no_signing')} <a href="#settings/printer/all">{t('ctl_setup')}</a></span>
     {/if}

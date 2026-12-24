@@ -2,7 +2,9 @@
 # Queries the device's API (GET only), e.g. for troubleshooting.
 #
 #   tools/api.sh /api/ams
-#   tools/api.sh restart     restart the device (the only exception to "GET only")
+#   tools/api.sh restart     restart the device (with the next one the only exception to "GET only")
+#   tools/api.sh printer-on | printer-off   switch the smart plug of the first printer; only when the owner
+#                            asks for it. The device refuses to switch off while printing, drying or hot
 #   tools/api.sh watch 50    for 50 s, show the header state (/api/live) every second
 #                            with its response time, using a single sign-in
 #   tools/api.sh drying 600  for 600 s, read drying state and printer replies every 3 s
@@ -25,7 +27,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 PATH_ARG=${1:?path missing, e.g. /api/ams}
-case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|load|export|open) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
+case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|load|export|open|printer-on|printer-off) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
 ENV_FILE=$ROOT/.env; [ -f "$ENV_FILE" ] || ENV_FILE=$(dirname "$ROOT")/.env   # in the project or one level above
 [ -f "$ENV_FILE" ] || { echo ".env is missing" >&2; exit 1; }
 
@@ -55,6 +57,12 @@ python3 -c 'import json, os; print(json.dumps({"password": os.environ["SPULWART_
 
 if [ "$PATH_ARG" = restart ]; then
   curl -sS -f --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' --data '{}' "$BASE/api/reboot"; echo
+  exit
+fi
+if [ "$PATH_ARG" = printer-on ] || [ "$PATH_ARG" = printer-off ]; then
+  on=true; [ "$PATH_ARG" = printer-on ] || on=false
+  curl -sS --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' --data "{\"printer\":0,\"on\":$on}" \
+       -w '\nHTTP %{http_code}\n' "$BASE/api/plug/switch"
   exit
 fi
 if [ "$PATH_ARG" = export ]; then

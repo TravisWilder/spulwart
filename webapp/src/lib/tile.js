@@ -1,0 +1,26 @@
+// Printer view (status page): what a slot, an AMS and the header show. Pure functions (tests/tile.test.mjs).
+
+export const unitName = (id) => (id >= 128 ? `AMS HT ${id - 127}` : `AMS ${id + 1}`);
+
+const percent = (v) => Math.min(100, Math.max(0, Math.round(v)));
+
+// How full the spool in a slot is, in percent: by its weight, otherwise what the printer reports; null = unknown.
+export function levelOf(tr) {
+  if (tr.spool_g !== undefined && tr.spool_full > 0) return percent((tr.spool_g * 100) / tr.spool_full);
+  return tr.remain_pct === undefined ? null : percent(tr.remain_pct);
+}
+
+// "612 g", "≈ 190 g" (empty weight estimated), "40 %" or ''.
+export function amountOf(tr) {
+  if (tr.spool_g !== undefined) return `${tr.spool_est ? '≈ ' : ''}${tr.spool_g} g`;
+  return tr.remain_pct === undefined ? '' : `${tr.remain_pct} %`;
+}
+
+// Running out: below the user's limit (grams), without a weight below a tenth.
+export const isLow = (tr, limit) => (tr.spool_g !== undefined ? tr.spool_g < limit : tr.remain_pct !== undefined && tr.remain_pct < 10);
+
+// How much of the drying is done, in percent; null = not drying or unknown.
+export const dryDone = (dry) => (dry?.left_min && dry.set_hours ? percent(100 - (dry.left_min * 100) / (dry.set_hours * 60)) : null);
+
+// Temperatures in display order: [key of the text, degrees].
+export const tempsOf = (temps) => ['nozzle_left', 'nozzle_right', 'nozzle', 'bed', 'chamber'].filter((k) => temps?.[k] >= 0).map((k) => [k, temps[k]]);

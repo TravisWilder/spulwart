@@ -35,6 +35,7 @@ struct Before {
     int32_t gross_g = kUnknown;
     int32_t used_dg = 0;
     int32_t empty_g = kUnknown;
+    bool empty_est = false;
     bool weigh_needed = false;
     int32_t rest_g = kUnknown;   // remaining filament, for showing the difference
 };

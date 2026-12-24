@@ -295,7 +295,7 @@ void on_reply(int printer, JsonObjectConst print)
     core::cali::Table *t = table(printer);
     if (t == nullptr) return;
     if (!t->apply(print)) {
-        ESP_LOGW(TAG, "Table rejected: %s", print["reason"] | "?");
+        ESP_LOGW(TAG, "Table rejected: %s, errno %d", print["reason"] | "?", print["errno"] | 0);
         return;
     }
     g_per[printer].table_us = esp_timer_get_time();

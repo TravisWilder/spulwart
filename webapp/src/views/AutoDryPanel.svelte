@@ -49,7 +49,7 @@
       <p class="hint">{t('auto_desc')}</p>
     </div>
     <div class="fields">
-      {#if locked}<p class="hint wide">{t('ctl_locked')} <a href="#settings/general">{t('ctl_unlock')}</a></p>{/if}
+      {#if locked}<p class="hint wide">{t('ctl_locked')} <a href="#settings/general/web">{t('ctl_unlock')}</a></p>{/if}
       <div class="wide actions-row"><label class="check"><input type="checkbox" disabled={locked} checked={p.on} onchange={(e) => save('on', { on: e.target.checked })}> {t('auto_on')}</label>{@render message('on')}</div>
       {#each p.units as u (u.id)}
         <div>

@@ -119,6 +119,8 @@ struct Printer {
     core::extruder::Info ext[4];
     int16_t ext_temp[4] = {-1, -1, -1, -1};   // nozzle per extruder in degrees (same order), -1 = unknown
     int16_t nozzle_c = -1;         // nozzle_temper (the nozzle in use)
+    int16_t bed_c = -1;            // heatbed and chamber in degrees, -1 = unknown or not measured
+    int16_t chamber_c = -1;
     bool updating = false;         // printer firmware update in progress (upgrade_state)
     core::cali::Nozzle nozzle[kMaxExtruders];   // installed nozzles (device.nozzle)
 };
@@ -156,6 +158,10 @@ struct Scale {
     bool last_bag = false;      // the bag has already been subtracted
     bool can_undo = false;
     bool undone = false;        // the last weight was taken back
+    // The last spool has no empty weight yet (core::empty::Options): new or opened? Both 0 = no question.
+    int32_t first_full = 0;     // empty weight if it is new and full
+    int32_t first_usual = 0;    // empty weight like the user's other spools of this brand
+    bool first_est = false;     // the latter is an estimate
     // A weight that does not fit waits for an answer (core::weigh::Doubt, 0 = no question).
     uint8_t ask = 0;
     uint32_t ask_seq = 0;       // increases with every question

@@ -315,6 +315,7 @@ void to_json(const Spool &s, JsonObject o)
     o["nozzle_max_c"] = s.nozzle_max_c;
     o["label_g"] = s.label_g;
     o["empty_g"] = s.empty_g;
+    if (s.empty_est) o["empty_est"] = true;
     o["gross_g"] = s.gross_g;
     o["used_g"] = s.used_dg / 10.0;
     if (s.printed_dg > 0) o["printed_g"] = s.printed_dg / 10.0;
@@ -438,6 +439,14 @@ ParseError from_json(JsonObjectConst in, Spool &s, bool with_meta)
     }
     if ((e = set_int(in, "label_g", t.label_g, 0, kMaxWeightG, true))) return e;
     if ((e = set_int(in, "empty_g", t.empty_g, 0, kMaxWeightG, true))) return e;
+    JsonVariantConst est = in["empty_est"];
+    if (!est.isNull()) {
+        if (!est.is<bool>()) return {"empty_est", "invalid"};
+        t.empty_est = est.as<bool>();
+    } else if (t.empty_g != s.empty_g) {
+        t.empty_est = false;   // a new value counts as weighed or known unless it says otherwise
+    }
+    if (t.empty_g == kUnknown) t.empty_est = false;
     if ((e = set_int(in, "gross_g", t.gross_g, 0, kMaxWeightG, true))) return e;
     if ((e = set_int(in, "place", t.place, 0, 999, false))) return e;
 
