@@ -69,7 +69,8 @@ struct Ota {
     uint32_t verify_ms;  // esp_ota_end (reads and verifies the image)
     uint32_t total_ms;
     char result[16];     // "ok" or error code
-    char version[32];
+    char version[28];
+    uint32_t stack_free; // smallest reserve of the writing task; 0 = written by a firmware before 0.41.5
 };
 
 void set_ota(const Ota &o);

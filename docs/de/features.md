@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.41.1. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.41.7. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -126,12 +126,12 @@ Erprobt mit dem Bambu Lab H2C.
 - **Einlegen ohne Tippen:** Spule scannen, einstecken: Spulwart erkennt das neu belegte Fach und ordnet sie zu.
 - **Spule von Hand zuordnen:** Am Display oder im Browser. Passendes Material und ähnliche Farbe stehen oben, die zuletzt hier benutzte Spule zuerst.
 - **Entnehmen:** Die Karte der Spule erscheint von selbst, mit Wiegen und Einlagern. Steckst du sie gleich wieder ein, bleibt alles, wie es war.
-- **Fach am Drucker einstellen:** Material, Farbe, Temperaturen und Profil gehen beim Zuordnen an den Drucker, ebenso wenn du eine eingelegte Spule änderst. Druckt das Fach gerade, geschieht es danach. Braucht [Schreibzugriff](guide.md#schreibzugriff-wenn-du-ihn-möchtest).
+- **Fach am Drucker einstellen:** Material, Farbe, Temperaturen und Profil gehen beim Zuordnen an den Drucker, ebenso wenn du eine eingelegte Spule änderst. Steht im Fach schon dasselbe Material, bleibt sein genaueres Profil, die Bezeichnung richtet sich nach der Spule. Druckt das Fach gerade, geschieht es danach. Braucht [Schreibzugriff](guide.md#schreibzugriff-wenn-du-ihn-möchtest).
 - **Schreibzugriff:** Im Entwicklermodus des Druckers ohne weiteres Zutun, Spulwart erkennt ihn selbst. _(am Gerät noch nicht geprüft)_ Sonst mit dem Zertifikat aus deinem eigenen Bambu Studio.
 - **Slicer-Profil:** Je Spule ein allgemeines, ein am Drucker gesehenes oder ein eigenes Profil aus Bambu Studio.
 - **K-Wert:** Je Spule, Düse und Extruder aus der Tabelle des Druckers gewählt. _(am Gerät noch nicht geprüft)_
 - **Bambu-Spulen im AMS:** Das AMS liest ihren Tag, Spulwart ordnet sie zu oder bietet an, sie anzulegen. _(am Gerät noch nicht geprüft)_
-- **Pause, Fortsetzen, Stopp:** Am Display und im Browser, Stopp mit Rückfrage. Braucht Schreibzugriff. _(am Gerät noch nicht geprüft)_
+- **Pause, Fortsetzen, Stopp:** Am Display und im Browser, Stopp mit Rückfrage. Braucht Schreibzugriff.
 - **Filament trocknen:** Im AMS 2 Pro und AMS HT: Temperatur und Dauer wählen, starten, beenden, Restzeit sehen. Der Vorschlag richtet sich nach dem empfindlichsten Material im AMS. Braucht Schreibzugriff.
 - **Automatisch trocknen:** Beobachtet die Luftfeuchte je AMS und schlägt vor, was zu feucht ist. Nach deiner Freigabe trocknet Spulwart in Etappen von meist 6 Stunden, misst nach jeder und hört auf, sobald das Ziel erreicht ist. Mehrere AMS gleichzeitig, wenn der Strom reicht; während eines Drucks nur AMS, die er nicht braucht. Mit Verlauf der letzten sieben Tage; ab Werk aus. _(am Gerät noch nicht geprüft)_
 - **Nach Zeitplan trocknen:** In einem festen Zeitfenster, zum Beispiel nachts: von allein an gewählten Wochentagen, wenn ein AMS deutlich zu feucht ist, oder nach deiner Freigabe. Schaltet Drucker und AMS HT dafür über ihre Steckdosen ein und danach wieder aus. _(am Gerät noch nicht geprüft)_
@@ -148,8 +148,8 @@ Woher die Zahlen kommen, steht in der [Anleitung](guide.md#9-verbrauch-zählen).
 
 - **Aus der Druckdatei:** Gramm je Filament und Fach, am Ende des Drucks von jeder Spule abgezogen. Gelesen wird direkt vom Speicher des Druckers.
 - **Während des Drucks:** Anzeige, wie viel jede Spule bisher verloren hat und wie viel es laut Datei wird.
-- **Bei Abbruch:** Gezählt wird bis zur erreichten Schicht, berechnet aus dem G-Code. _(am Gerät noch nicht geprüft)_
-- **Automatischer Nachschub:** Läuft eine Spule leer und der Drucker macht mit einer anderen Spule desselben Filaments weiter, bekommt diese eine eigene Zeile „Nachschub ab Schicht n“, und jede Spule wird mit ihrem Teil belastet. Die leer gelaufene Spule wird auf 0 g gesetzt, wenn der Drucker sie leer gemeldet hat; sonst wird ihr Teil berechnet, und sie kommt auf die Liste „bitte wiegen“, wenn die Schichten nicht bekannt sind. _(am Gerät noch nicht geprüft)_
+- **Bei Abbruch:** Gezählt wird bis zur erreichten Schicht, berechnet aus dem G-Code.
+- **Automatischer Nachschub:** Läuft eine Spule leer und der Drucker macht mit einer anderen Spule desselben Filaments weiter, bekommt diese eine eigene Zeile „Nachschub ab Schicht n“, und jede Spule wird mit ihrem Teil belastet. Die leer gelaufene Spule wird auf 0 g gesetzt, wenn der Drucker sie leer gemeldet hat; sonst wird ihr Teil berechnet, und sie kommt auf die Liste „bitte wiegen“, wenn die Schichten nicht bekannt sind.
 - **Ohne Druckdatei:** Die beteiligten Spulen kommen auf die Liste „bitte wiegen“.
 - **Verlauf:** Die letzten Drucke mit abgezogener Menge je Spule und, wenn ein Preis eingetragen ist, den Kosten. Dazu zählt jede Spule, wie viel insgesamt mit ihr gedruckt wurde.
 
@@ -185,6 +185,7 @@ Für Hausautomation und eigene Programme, unter **Einstellungen → APIs**. Dort
 - **Design:** Dunkel, hell oder wie das System, für jeden Browser einzeln.
 - **Ereignisse:** Was seit dem letzten Start geschah: Drucke, Zuordnungen, Verbindungen, Fehler.
 - **Log:** Die eigenen Meldungen des Geräts seit dem letzten Start unter **Einstellungen → Log**: laufend mitlesen, nach Wichtigkeit filtern, herunterladen. Lesbar für jeden, der die Web-App öffnen darf, also ohne Anmeldung nur bei „Web-Zugang ohne Passwort“. Nie mit einem Zugriffsschlüssel. _(am Gerät noch nicht geprüft)_
+- **Info:** Version, Links zu Projektseite, Anleitung und veröffentlichten Versionen auf GitHub sowie alle Lizenzen unter **Einstellungen → Info**.
 
 ## Sicherung und Update
 

@@ -37,7 +37,6 @@ constexpr Entry kTexts[] = {
     {"Druckt", "Printing"},
     {"Pausiert", "Paused"},
     {"Fertig", "Finished"},
-    {"Fehlgeschlagen", "Failed"},
     {"Unbekannt", "Unknown"},
     {"Schicht", "Layer"},
     {"Rest", "Remaining"},
@@ -420,6 +419,7 @@ constexpr Entry kTexts[] = {
     {"Weitere Spulen dieser Marke ohne Leergewicht: %d", "More spools of this brand without an empty weight: %d"},
     {"Leergewicht bei %d Spulen eingetragen.", "Empty weight entered for %d spools."},
     {"Leergewicht auch für %d andere", "Empty weight for %d others too"},
+    {"Spule steckt. Das AMS liest sie noch ein, danach wird das Fach eingestellt", "Spool is in. The AMS is still reading it, the slot is set afterwards"},
 };
 static_assert(sizeof(kTexts) / sizeof(kTexts[0]) == kKeyCount, "i18n: text table incomplete");
 

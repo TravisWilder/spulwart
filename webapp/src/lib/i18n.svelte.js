@@ -1,6 +1,14 @@
 // Texts of the web app in German and English. The code contains only keys.
 const T = {
   de: {
+    set_info: "Info",
+    info_text: "Eigene Firmware für das WT32-SC01 Plus: verwaltet Filamentspulen mit NFC-Tags, Waage und Bambu-Lab-Drucker.",
+    info_project: "Projekt auf GitHub",
+    info_project_hint: "Quelltext, Anleitung und Neuerungen. Die Seiten öffnen sich in einem neuen Tab und brauchen Internet.",
+    info_repo: "Projektseite",
+    info_guide: "Anleitung",
+    info_features: "Alle Funktionen",
+    info_releases: "Veröffentlichte Versionen",
     slot_assign: "zuweisen",
     plug_short_on: "Einschalten",
     plug_short_off: "Ausschalten",
@@ -392,7 +400,7 @@ const T = {
     empty_own_weighed: "Leergewicht {g} g übernehmen (gleiche Marke, leer gewogen)",
     empty_from_scale: "Leere Spule auf der Waage: {g} g als Leergewicht",
     edit_set_sent: "{slot}: Die Werte gehen an den Drucker.",
-    edit_set_waiting: "{slot}: Der Drucker wird eingestellt, sobald die Spule im AMS steckt.",
+    edit_set_waiting: "{slot}: Der Drucker wird eingestellt, sobald die Spule im AMS steckt und eingelesen ist.",
     edit_set_printing: "{slot} druckt gerade. Die neuen Werte gehen nach dem Druck an den Drucker.",
     edit_set_no_profile: "{slot}: Für dieses Material ist kein Bambu-Profil bekannt, am Drucker wurde nichts geändert.",
     edit_set_failed: "{slot}: Der Drucker ist nicht erreichbar, dort wurde nichts geändert.",
@@ -799,7 +807,7 @@ const T = {
     // AMS
     ams_title: 'Spulen im Drucker', ams_hint: 'Welche Spule steckt in welchem Fach. Am Gerät: Spule scannen und einfach einstecken, das Fach wird erkannt. Oder das Fach antippen und dann scannen. Mit Schreibzugriff wird das Fach dabei auch am Drucker eingestellt. Wird eine Spule entnommen, löst sich die Zuordnung nach 30 s. Bambu-Spulen erkennt Spulwart an ihrem Tag.',
     ams_unset: 'nicht eingestellt', ams_set_sent: 'Zugeordnet, die Werte gehen an den Drucker.', ams_set_same: 'Zugeordnet, der Drucker ist schon passend eingestellt.',
-    ams_set_waiting: 'Zugeordnet. Der Drucker wird eingestellt, sobald die Spule im AMS steckt.', ams_set_printing: 'Zugeordnet. Das Fach druckt gerade, der Drucker wird danach eingestellt.',
+    ams_set_waiting: 'Zugeordnet. Der Drucker wird eingestellt, sobald die Spule im AMS steckt und eingelesen ist.', ams_set_printing: 'Zugeordnet. Das Fach druckt gerade, der Drucker wird danach eingestellt.',
     ams_set_no_profile: 'Zugeordnet. Für dieses Material ist kein Bambu-Profil bekannt, am Drucker wurde nichts geändert.', ams_set_failed: 'Zugeordnet, aber der Drucker ist nicht erreichbar.',
     ams_mismatch: 'Drucker meldet {m}', in_slot: 'in {s}',
     ams_staged: 'Spule #{id} ist bereit: ins AMS stecken, das Fach wird erkannt.', ams_staged_in: 'Spule #{id} steckt in {s} und wird gleich zugeordnet.',
@@ -904,9 +912,17 @@ const T = {
       not_configured: 'nicht eingerichtet', waiting_for_network: 'wartet auf WLAN', connecting: 'verbindet', online: 'verbunden',
       offline: 'nicht erreichbar', auth_failed: 'Zugangscode falsch', trust_mismatch: 'Zertifikat geändert! Prüfen, dann neu lernen.',
     },
-    jobs: { IDLE: 'bereit', PREPARE: 'Vorbereitung', RUNNING: 'druckt', PAUSE: 'pausiert', FINISH: 'fertig', FAILED: 'fehlgeschlagen', SLICING: 'slict' },
+    jobs: { IDLE: 'bereit', PREPARE: 'Vorbereitung', RUNNING: 'druckt', PAUSE: 'pausiert', FINISH: 'fertig', FAILED: 'bereit', SLICING: 'slict' },
   },
   en: {
+    set_info: "About",
+    info_text: "Custom firmware for the WT32-SC01 Plus: manages filament spools with NFC tags, a scale and a Bambu Lab printer.",
+    info_project: "Project on GitHub",
+    info_project_hint: "Source code, guide and what is new. The pages open in a new tab and need internet access.",
+    info_repo: "Project page",
+    info_guide: "Guide",
+    info_features: "All features",
+    info_releases: "Releases",
     slot_assign: "assign",
     plug_short_on: "Switch on",
     plug_short_off: "Switch off",
@@ -1298,7 +1314,7 @@ const T = {
     empty_own_weighed: "Use empty weight {g} g (same brand, weighed empty)",
     empty_from_scale: "Empty spool on the scale: {g} g as the empty weight",
     edit_set_sent: "{slot}: The values are being sent to the printer.",
-    edit_set_waiting: "{slot}: The printer is set once the spool is in the AMS.",
+    edit_set_waiting: "{slot}: The printer is set once the spool is in the AMS and has been read.",
     edit_set_printing: "{slot} is printing. The new values go to the printer after the print.",
     edit_set_no_profile: "{slot}: No Bambu profile is known for this material, nothing was changed at the printer.",
     edit_set_failed: "{slot}: The printer cannot be reached, nothing was changed there.",
@@ -1705,7 +1721,7 @@ const T = {
     // AMS
     ams_title: 'Spools in the printer', ams_hint: 'Which spool is in which slot. On the device: scan the spool and just insert it, the slot is recognised. Or tap the slot, then scan. With write access the slot is also set at the printer. When a spool is taken out, its assignment is cleared after 30 s. Bambu spools are recognised by their tag.',
     ams_unset: 'not set', ams_set_sent: 'Assigned, the values are being sent to the printer.', ams_set_same: 'Assigned, the printer is already set to this.',
-    ams_set_waiting: 'Assigned. The printer is set once the spool is in the AMS.', ams_set_printing: 'Assigned. The slot is printing, the printer is set afterwards.',
+    ams_set_waiting: 'Assigned. The printer is set once the spool is in the AMS and has been read.', ams_set_printing: 'Assigned. The slot is printing, the printer is set afterwards.',
     ams_set_no_profile: 'Assigned. No Bambu profile is known for this material, nothing was changed at the printer.', ams_set_failed: 'Assigned, but the printer cannot be reached.',
     ams_mismatch: 'Printer reports {m}', in_slot: 'in {s}',
     ams_staged: 'Spool #{id} is ready: put it in the AMS, the slot is recognised.', ams_staged_in: 'Spool #{id} is in {s} and will be assigned in a moment.',
@@ -1809,7 +1825,7 @@ const T = {
       not_configured: 'not set up', waiting_for_network: 'waiting for Wi-Fi', connecting: 'connecting', online: 'connected',
       offline: 'not reachable', auth_failed: 'wrong access code', trust_mismatch: 'certificate changed! Check, then re-learn.',
     },
-    jobs: { IDLE: 'idle', PREPARE: 'preparing', RUNNING: 'printing', PAUSE: 'paused', FINISH: 'finished', FAILED: 'failed', SLICING: 'slicing' },
+    jobs: { IDLE: 'idle', PREPARE: 'preparing', RUNNING: 'printing', PAUSE: 'paused', FINISH: 'finished', FAILED: 'idle', SLICING: 'slicing' },
   },
 };
 
@@ -1837,6 +1853,7 @@ export function t(key, vars) {
 }
 
 export function tLink(code) { return T[ui.lang].links[code] ?? code; }
+// FAILED: how the last print ended stands in the history, the printer itself is ready again.
 export function tJob(code) { return T[ui.lang].jobs[code] ?? code; }
 
 // Checks at build time that both languages have the same keys.

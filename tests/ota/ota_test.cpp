@@ -48,6 +48,7 @@ void vTaskDelay(TickType_t ms)
     fake::now_us += static_cast<int64_t>(ms) * 1000;
     fake::last_rest = fake::now_us;
 }
+unsigned uxTaskGetStackHighWaterMark(void *) { return 3000; }
 size_t strlcpy(char *to, const char *from, size_t cap) { return snprintf(to, cap, "%s", from); }
 const esp_app_desc_t *esp_app_get_description() { return &fake::running; }
 const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *) { return &fake::part; }

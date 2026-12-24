@@ -1141,6 +1141,8 @@ def test_control(browser):
     expect(page.get_by_role("button", name="Stopp")).to_have_count(0, timeout=5000)
     actions = [b["action"] for p, b in dev.posts if p == "/api/printer/control"]
     assert actions == ["pause", "resume", "stop"], actions
+    # The cancelled print stands in the history: the printer itself is ready again.
+    expect(page.locator(".head .state")).to_have_text("bereit")
 
 
 # Open web access, but this browser is still signed in: don't show it as unlocked, don't ask for a password.
@@ -1196,11 +1198,35 @@ def test_access(browser):
     assert dev.posts[-1] == ("/api/https", {"renew": True}), dev.posts[-1]
 
 
+# Version, repository, guide and licenses. The address of the repository comes from the built-in update source.
+def test_info(browser):
+    dev = Device()
+    dev.update["default_url"] = "https://example.test/someone/spulwart/releases/latest/download/update.json"
+    page = open_page(browser, dev, "#settings/log", {"width": 390, "height": 844})
+    page.get_by_role("link", name="Info", exact=True).click()
+    expect(page.get_by_role("heading", name="Info", exact=True)).to_be_visible()
+    expect(page.get_by_text("0.0.0")).to_be_visible()
+    repo = "https://example.test/someone/spulwart"
+    for name, url in (("Projektseite", repo), ("Anleitung", f"{repo}/blob/HEAD/docs/de/guide.md"), ("Veröffentlichte Versionen", f"{repo}/releases")):
+        link = page.get_by_role("link", name=name, exact=True)
+        expect(link).to_have_attribute("href", url)
+        expect(link).to_have_attribute("rel", "noopener noreferrer")   # the other side does not learn the device's address
+    expect(page.get_by_text("PolyForm Noncommercial")).to_be_visible()
+    expect(page.get_by_role("link", name="Lizenzen anzeigen")).to_have_attribute("href", "/licenses")
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    page.screenshot(path=f"{OUT}/flow-info-phone.png", full_page=True)
+    # A source that does not belong to a repository: no links that lead nowhere.
+    dev = Device()
+    dev.update["default_url"] = "https://example.test/update.json"
+    page = open_page(browser, dev, "#settings/info")
+    expect(page.get_by_role("link", name="Lizenzen anzeigen")).to_be_visible()
+    expect(page.get_by_text("0.0.0")).to_be_visible()
+    expect(page.get_by_text("Projekt auf GitHub")).to_have_count(0)
+
+
 def test_update_source(browser):
     dev = Device()
     page = open_page(browser, dev, "#settings/update")
-    expect(page.get_by_text("PolyForm Noncommercial")).to_be_visible()
-    expect(page.get_by_role("link", name="Lizenzen anzeigen")).to_have_attribute("href", "/licenses")
     # Without an own source: the built-in one, with the daily search that can be switched off.
     expect(page.get_by_text("Eingebaute Quelle")).to_be_visible()
     expect(page.get_by_text("fedcba9876543210")).to_be_visible()
@@ -2027,7 +2053,7 @@ def test_labels(browser):
     assert pdf_pages(page) == [(25, 40)], pdf_pages(page)
 
 
-TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_theme, test_price, test_labels)
+TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_info, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_theme, test_price, test_labels)
 
 
 def run(test):

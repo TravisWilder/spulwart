@@ -29,4 +29,19 @@ Result assigned(uint16_t slot);
 // After every report, outside the state lock: catch up on waiting slots.
 void observe();
 
+// For the slot card: what a slot that had to wait (Waiting, Printing) waits for now, or how it ended.
+struct Progress {
+    enum class Step : uint8_t {
+        None,       // nothing known: did not wait, or the assignment is gone
+        NoSpool,    // waits for the spool
+        Reading,    // the spool is in, the AMS is still busy with it
+        Printing,   // waits for the end of the print
+        Done,       // caught up, see result
+    };
+    Step step = Step::None;
+    Result result = Result::Same;
+    uint32_t base_seq = 0;   // the printer's cmd_seq before sending
+};
+Progress progress(uint16_t slot);
+
 }  // namespace slotset

@@ -32,6 +32,8 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "events.hpp"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "i18n.hpp"
 #include "inventory.hpp"
 #include "light.hpp"
@@ -187,14 +189,17 @@ uint32_t link_color(state::PrinterLink l)
     }
 }
 
+// After a cancelled or failed print the printer reports "FAILED" until the next one starts, but it is ready
+// all the same: how the print ended stands in the history, and an error has its own message.
+bool job_idle(const char *s) { return strcmp(s, "IDLE") == 0 || strcmp(s, "FAILED") == 0; }
+
 const char *job_text(const char *s)
 {
-    if (strcmp(s, "IDLE") == 0) return tr(i18n::kJobIdle);
+    if (job_idle(s)) return tr(i18n::kJobIdle);
     if (strcmp(s, "PREPARE") == 0 || strcmp(s, "SLICING") == 0) return tr(i18n::kJobPrepare);
     if (strcmp(s, "RUNNING") == 0) return tr(i18n::kJobRunning);
     if (strcmp(s, "PAUSE") == 0) return tr(i18n::kJobPause);
     if (strcmp(s, "FINISH") == 0) return tr(i18n::kJobFinish);
-    if (strcmp(s, "FAILED") == 0) return tr(i18n::kJobFailed);
     return tr(i18n::kJobUnknown);
 }
 
@@ -299,10 +304,10 @@ void on_next_printer(lv_event_t *)
     }
 }
 
-// Color of the dot: red = not connected or error, orange = message or pause.
+// Color of the dot: red = not connected or severe message, orange = message or pause.
 uint32_t printer_color(const state::Printer &p)
 {
-    if (p.link != state::PrinterLink::Online || strcmp(p.job_state, "FAILED") == 0) return kBad;
+    if (p.link != state::PrinterLink::Online) return kBad;
     if (p.hms_count > 0 && core::hms::worst(p.hms, p.hms_count) == core::hms::Level::Fatal) return kBad;
     return p.hms_count > 0 || p.print_error != 0 || strcmp(p.job_state, "PAUSE") == 0 ? kWarn : kOk;
 }
@@ -715,7 +720,6 @@ void build_printer(const state::Snapshot &s)
         // The bar already says "Printing"; other states are shown first.
         if (strcmp(p.job_state, "RUNNING") != 0) n = snprintf(job, sizeof(job), "%s", job_text(p.job_state));
         if (strcmp(p.job_state, "PAUSE") == 0) job_color = kWarn;
-        else if (strcmp(p.job_state, "FAILED") == 0) job_color = kBad;
         else if (strcmp(p.job_state, "FINISH") == 0) job_color = kOk;
         else if (!active) job_color = kDim;
         auto sep = [&]() { return n > 0 ? "  ·  " : ""; };
@@ -805,11 +809,11 @@ void build_printer(const state::Snapshot &s)
         banner(line, kAccent, open_staged_card);
     }
 
-    // Name of the job (after the end it stays until the printer is ready again).
+    // Name of the job (after a finished print it stays until the printer is ready again).
     // To the right of it the expected end; it is never truncated, only the name is.
     char at[20] = "";
     if (active) finish_text(p.finish_at, at, sizeof(at));
-    if (online && strcmp(p.job_state, "IDLE") != 0 && (p.job_name[0] != '\0' || at[0] != '\0')) {
+    if (online && !job_idle(p.job_state) && (p.job_name[0] != '\0' || at[0] != '\0')) {
         lv_obj_t *row = plain(g_content);
         lv_obj_set_size(row, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -1543,7 +1547,7 @@ uint32_t g_loc_close_ms = 0;           // location question that came by itself:
 uint32_t g_auto_close_ms = 0;          // slot card after insertion: closes by itself, 0 = never
 uint32_t g_card_open_ms = 0;           // when the card was opened
 bool g_card_scanned = false;           // "More", opened from the card of a tag
-bool g_cmd_later = false;              // sent only after insertion: wait for the response without a time limit
+bool g_cmd_later = false;              // set only after insertion or after the print: follow_waiting()
 
 void close_card()
 {
@@ -2258,6 +2262,8 @@ void cmd_feedback(const char *text, uint32_t color)
     lv_obj_scroll_to_view(g_cmd_label, LV_ANIM_OFF);
 }
 
+void follow_waiting();
+
 // Show the result of sending; for Sent, handle_cmd waits for the printer's response.
 void show_set_result(slotset::Result r, uint32_t base_seq)
 {
@@ -2271,13 +2277,48 @@ void show_set_result(slotset::Result r, uint32_t base_seq)
         cmd_feedback(tr(i18n::kSetSending), kDim);
         break;
     case R::Same: cmd_feedback(tr(i18n::kSetSame), kOk); break;
-    case R::Waiting: cmd_feedback(tr(i18n::kSetWaiting), kWarn); break;
-    case R::Printing: cmd_feedback(tr(i18n::kSetPrinting), kWarn); break;
+    case R::Waiting:
+    case R::Printing: follow_waiting(); break;
     case R::NoProfile: cmd_feedback(tr(i18n::kSetNoProfile), kWarn); break;
     case R::Failed: cmd_feedback(tr(i18n::kSetOffline), kBad); break;
     case R::Bambu:
     case R::NoSpool:
-    case R::NoSigning: break;
+    case R::NoSigning:
+        if (g_cmd_label != nullptr) lv_obj_set_hidden(g_cmd_label, true);
+        break;
+    }
+}
+
+// A slot that is set later: say what it waits for now and, once it is through, how it ended. Not every
+// end sends a command (the printer may already have the right values), so its answers alone do not tell.
+constexpr uint32_t kReadStayMs = 120000;
+void follow_waiting()
+{
+    using Step = slotset::Progress::Step;
+    const auto say = [](i18n::Key key) {
+        if (g_cmd_label != nullptr && (lv_obj_is_hidden(g_cmd_label) || strcmp(lv_label_get_text(g_cmd_label), tr(key)) != 0)) {
+            cmd_feedback(tr(key), kWarn);
+        }
+    };
+    const slotset::Progress w = slotset::progress(g_card_slot);
+    switch (w.step) {
+    case Step::NoSpool: say(i18n::kSetWaiting); break;
+    case Step::Printing: say(i18n::kSetPrinting); break;
+    case Step::Reading: {
+        say(i18n::kSetReading);
+        // A card that closes by itself stays until the result has been on it for a while.
+        const uint32_t now = lv_tick_get();
+        if (g_auto_close_ms != 0 && now - g_card_open_ms < kReadStayMs && static_cast<int32_t>(now + 10000 - g_auto_close_ms) > 0) {
+            g_auto_close_ms = now + 10000;
+        }
+        break;
+    }
+    case Step::Done: show_set_result(w.result, w.base_seq); break;
+    case Step::None:
+        if (ams::spool_in(g_card_slot) != 0) break;   // being caught up right now
+        g_cmd_later = false;
+        if (g_cmd_label != nullptr) lv_obj_set_hidden(g_cmd_label, true);
+        break;
     }
 }
 
@@ -5059,7 +5100,7 @@ void show_job_card(const state::Printer &p, Ask ask)
     lv_obj_t *head = label(c, buf, &sw_font_14, strcmp(p.job_state, "PAUSE") == 0 ? kWarn : kDim);
     lv_obj_set_width(head, lv_pct(100));
     one_line(head);
-    if (online && p.job_name[0] != '\0') {
+    if (online && !job_idle(p.job_state) && p.job_name[0] != '\0') {
         lv_obj_t *n = label(c, p.job_name, &sw_font_20);
         lv_obj_set_width(n, lv_pct(100));
         one_line(n);
@@ -5499,7 +5540,8 @@ void refresh_auto_card(const state::Printer &p)
 void handle_cmd()
 {
     const bool dry = g_card_kind == CardKind::Dry, job = g_card_kind == CardKind::Job || dry;   // concerns the printer shown
-    if ((g_card_kind != CardKind::Slot && !job) || (g_cmd_deadline_ms == 0 && !g_cmd_later)) return;
+    if (g_card_kind == CardKind::Slot && g_cmd_later) follow_waiting();
+    if ((g_card_kind != CardKind::Slot && !job) || g_cmd_deadline_ms == 0) return;
     char r[sizeof(state::Printer::last_cmd_result)];
     const uint32_t seq = state::read_printer(job ? g_shown_printer : core::slot::printer_of(g_card_slot), [&](const state::Printer &p) {
         strlcpy(r, p.last_cmd_result, sizeof(r));
@@ -5507,7 +5549,6 @@ void handle_cmd()
     });
     if (seq != g_cmd_base_seq) {
         g_cmd_deadline_ms = 0;
-        g_cmd_later = false;
         if (strcmp(r, "success") == 0) {
             cmd_feedback(tr(dry && g_dry_starting ? i18n::kDryAccepted : job ? i18n::kJobAccepted : i18n::kSetDone), kOk);
         } else if (strstr(r, "verif") != nullptr) {
@@ -5654,6 +5695,19 @@ bool set_ask(std::atomic<bool> &what, const char *key, bool on)
     return true;
 }
 lv_obj_t *g_update_overlay = nullptr;
+std::atomic<bool> g_update_shown{false};
+constexpr int kShowUpdateMs = 2000;   // the display task looks at the latest every 500 ms and draws for up to 0.5 s
+
+// Runs in the display task. LVGL needs 640 bytes of stack per level of nested objects, and it draws what
+// lies behind the notice too: the main view (7 levels, up to 8 during a print) took all of the 8 KB of the
+// task that writes the update, the device crashed (0.41.2).
+void show_update(void *)
+{
+    if (g_update_overlay == nullptr) return;   // aborted meanwhile
+    lv_refr_now(nullptr);
+    lvgl_port_stop();
+    g_update_shown = true;
+}
 }  // namespace
 
 bool set_ask_second(bool on) { return set_ask(g_ask_second, settings::kAskSecond, on); }
@@ -5680,7 +5734,14 @@ void update_begin()
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_center(l);
     }
-    lv_refr_now(nullptr);   // draw the notice before writing to the flash starts
+    g_update_shown = false;
+    const bool asked = lv_async_call(show_update, nullptr) == LV_RESULT_OK;
+    if (!asked) lvgl_port_stop();
+    lvgl_port_unlock();
+    // The notice must stand before writing to the flash starts.
+    for (int ms = 0; asked && !g_update_shown && ms < kShowUpdateMs; ms += 10) vTaskDelay(pdMS_TO_TICKS(10));
+    if (!asked || g_update_shown || !lvgl_port_lock(1000)) return;
+    lv_async_call_cancel(show_update, nullptr);
     lvgl_port_stop();
     lvgl_port_unlock();
 }

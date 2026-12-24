@@ -345,7 +345,7 @@ This is a rough guide. How fast filament really gets damp depends on your room. 
 
 ### Pausing or cancelling a print
 
-Tap the line with the printer's name. The card of the print job has **Pause** and **Stop**; Stop asks for confirmation. In the browser the same buttons are on the **Status** page. This needs the write access from step 4.
+Tap the line with the printer's name. The card of the print job has **Pause** and **Stop**; Stop asks for confirmation. In the browser the same buttons are on the **Status** page. This needs the write access from step 4. After a stop the printer is **idle** again; the cancelled print is listed in the browser under **Status**, **Recent prints**.
 
 ## 9 Track consumption
 

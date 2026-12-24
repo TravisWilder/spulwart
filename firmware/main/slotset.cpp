@@ -33,11 +33,32 @@ struct Pending {
 constexpr int64_t kSettleUs = 5 * 1000 * 1000;
 std::mutex g_mutex;
 std::vector<Pending> g_pending;   // only in RAM: after a restart the button is still there
+// How waiting slots ended, for an open slot card. The oldest one is overwritten.
+struct Outcome {
+    uint16_t slot = core::slot::kNone;
+    Result result = Result::Same;
+    uint32_t base_seq = 0;
+};
+Outcome g_outcomes[8];
+size_t g_next_outcome = 0;
 
 void forget(uint16_t slot)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     std::erase_if(g_pending, [slot](const Pending &p) { return p.slot == slot; });
+    for (Outcome &o : g_outcomes) {
+        if (o.slot == slot) o = {};
+    }
+}
+
+void catch_up(uint16_t slot)
+{
+    Outcome o{.slot = slot};
+    o.base_seq = state::read_printer(core::slot::printer_of(slot), [](const state::Printer &p) { return p.cmd_seq; });
+    o.result = assigned(slot);
+    if (o.result == Result::Waiting || o.result == Result::Printing) return;   // waits again
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_outcomes[g_next_outcome++ % std::size(g_outcomes)] = o;
 }
 
 bool job_uses(uint16_t slot)
@@ -167,8 +188,28 @@ void observe()
         }
     }
     for (size_t i = 0; i < n; i++) {
-        if (!ready[i].after_job || !job_uses(ready[i].slot)) assigned(ready[i].slot);
+        if (!ready[i].after_job || !job_uses(ready[i].slot)) catch_up(ready[i].slot);
     }
+}
+
+Progress progress(uint16_t slot)
+{
+    using Step = Progress::Step;
+    bool after_job = false;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        const auto it = std::find_if(g_pending.begin(), g_pending.end(), [slot](const Pending &p) { return p.slot == slot; });
+        if (it == g_pending.end()) {
+            for (const Outcome &o : g_outcomes) {
+                if (o.slot == slot) return {Step::Done, o.result, o.base_seq};
+            }
+            return {};
+        }
+        after_job = it->after_job;
+    }
+    if (after_job) return {.step = Step::Printing};
+    state::Tray t;
+    return {.step = ams::tray(slot, t) && t.filled() ? Step::Reading : Step::NoSpool};
 }
 
 }  // namespace slotset

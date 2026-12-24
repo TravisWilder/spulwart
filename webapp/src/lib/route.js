@@ -1,5 +1,5 @@
 // Addresses of the views in the hash: #inventory, #settings/update, #settings/general/display, #settings/printer/0, #spool=17, #location=Regal%20A.
-export const settingsTabs = ['general', 'network', 'printer', 'scale', 'apis', 'backup', 'update', 'log'];
+export const settingsTabs = ['general', 'network', 'printer', 'scale', 'apis', 'backup', 'update', 'log', 'info'];
 // Tabs with fixed tabs of their own; those of 'printer' depend on the printers (printerTab).
 export const settingsParts = { general: ['web', 'display', 'language'], apis: ['keys', 'ha', 'light'] };
 

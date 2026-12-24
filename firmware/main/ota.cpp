@@ -203,11 +203,13 @@ void Writer::close(const char *failure)
     stats_.write_ms = static_cast<uint32_t>(write_us_ / 1000);
     stats_.total_ms = static_cast<uint32_t>((esp_timer_get_time() - t_start_) / 1000);
     strlcpy(stats_.result, failure != nullptr ? failure : "ok", sizeof(stats_.result));
+    stats_.stack_free = static_cast<uint32_t>(uxTaskGetStackHighWaterMark(nullptr));
     diag::set_ota(stats_);
-    ESP_LOGI(TAG, "Update: %lu bytes, erase %lu ms, receive %lu ms, write %lu ms, verify %lu ms, total %lu ms",
+    ESP_LOGI(TAG, "Update: %lu bytes, erase %lu ms, receive %lu ms, write %lu ms, verify %lu ms, total %lu ms, stack reserve %lu bytes",
              static_cast<unsigned long>(stats_.bytes), static_cast<unsigned long>(stats_.erase_ms),
              static_cast<unsigned long>(stats_.recv_ms), static_cast<unsigned long>(stats_.write_ms),
-             static_cast<unsigned long>(stats_.verify_ms), static_cast<unsigned long>(stats_.total_ms));
+             static_cast<unsigned long>(stats_.verify_ms), static_cast<unsigned long>(stats_.total_ms),
+             static_cast<unsigned long>(stats_.stack_free));
     if (failure != nullptr) {
         if (started_) ui::update_end();
         ESP_LOGW(TAG, "Update aborted: %s", failure);

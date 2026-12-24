@@ -64,15 +64,6 @@
     </div>
   </div>
   {#if msg.text}<div class={['msg', msg.ok ? 'ok' : 'err']}>{msg.text}</div>{/if}
-  <div class="group">
-    <div class="group-head">
-      <h3>{t('lic_title')}</h3>
-      <p class="hint">{t('lic_text')}</p>
-    </div>
-    <div class="fields">
-      <div class="wide"><a href="/licenses" target="_blank" rel="noopener">{t('lic_link')}</a></div>
-    </div>
-  </div>
 </section>
 
 <style>

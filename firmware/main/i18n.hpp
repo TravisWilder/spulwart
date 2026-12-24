@@ -32,7 +32,6 @@ enum Key : uint16_t {
     kJobRunning,
     kJobPause,
     kJobFinish,
-    kJobFailed,
     kJobUnknown,
     kLayer,
     kRemaining,
@@ -410,6 +409,7 @@ enum Key : uint16_t {
     kFillHint,
     kFillDone,
     kFillWide,
+    kSetReading,
     kKeyCount
 };
 

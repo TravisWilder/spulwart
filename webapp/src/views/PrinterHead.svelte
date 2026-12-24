@@ -14,8 +14,8 @@
 
   const online = $derived(printer.link === 'online');
   const printing = $derived(actionsFor(printer.job_state).length > 0);
-  // A finished or failed print keeps its name; while printing it is in the box below.
-  const last = $derived(online && ['FINISH', 'FAILED'].includes(printer.job_state) ? printer.job_name : '');
+  // A finished print keeps its name; while printing it is in the box below.
+  const last = $derived(online && printer.job_state === 'FINISH' ? printer.job_name : '');
   const plugs = $derived([
     ...(printer.ht_plugs ?? []).map((p) => ({ p, ht: true, name: unitName(p.unit) })),
     ...(printer.plug ? [{ p: printer.plug, ht: false, name: '' }] : []),

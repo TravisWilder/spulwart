@@ -14,7 +14,7 @@ test('address and choice', () => {
 
 test('status dot', () => {
   assert.equal(lamp({ link: 'offline', job_state: '' }), 'bad');
-  assert.equal(lamp({ link: 'online', job_state: 'FAILED' }), 'bad');
+  assert.equal(lamp({ link: 'online', job_state: 'FAILED' }), 'ok');   // cancelled: the printer is ready
   assert.equal(lamp({ link: 'online', job_state: 'PAUSE' }), 'warn');
   assert.equal(lamp({ link: 'online', job_state: 'RUNNING', problem: true }), 'warn');
   assert.equal(lamp({ link: 'online', job_state: 'IDLE', problem: false }), 'ok');

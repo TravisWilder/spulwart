@@ -2489,6 +2489,15 @@ void test_filament()
     // Same material: the printer's more specific profile stays, type without "+"
     CHECK(fil::setting_for(spool("PLA+", "Matt"), basic, o));
     CHECK(strcmp(o.type, "PLA") == 0 && strcmp(o.idx, "GFA00") == 0 && o.temp_max == 230);
+    // "PLA+" left over in the slot: a PLA spool makes it "PLA", the profile stays; a PLA+ spool keeps it
+    const fil::Current plus{"PLA+", "GFTEST1", 200, 230};
+    CHECK(fil::setting_for(spool("PLA"), plus, o));
+    CHECK(strcmp(o.type, "PLA") == 0 && strcmp(o.idx, "GFTEST1") == 0 && o.temp_min == 200 && o.temp_max == 230);
+    CHECK(fil::setting_for(spool("pla+"), plus, o) && strcmp(o.type, "PLA+") == 0 && strcmp(o.idx, "GFTEST1") == 0);
+    CHECK(fil::setting_for(spool("PA"), plus, o) && strcmp(o.type, "PA") == 0 && strcmp(o.idx, "GFN99") == 0);
+    // No profile in the slot: the generic one instead of an empty one
+    CHECK(fil::setting_for(spool("PLA"), {"PLA+", "", 0, 0}, o));
+    CHECK(strcmp(o.type, "PLA") == 0 && strcmp(o.idx, "GFL99") == 0 && o.temp_min == 190 && o.temp_max == 240);
     // The spool's temperatures take precedence
     CHECK(fil::setting_for(spool("PLA", "", 205, 225), petg, o));
     CHECK(strcmp(o.idx, "GFL99") == 0 && o.temp_min == 205 && o.temp_max == 225);
@@ -2508,6 +2517,7 @@ void test_filament()
     std::snprintf(own.profile_id, sizeof(own.profile_id), "P1234567");
     CHECK(fil::setting_for(own, petg, o) && strcmp(o.idx, "P1234567") == 0 && strcmp(o.type, "PETG") == 0 && o.temp_min == 220);
     CHECK(fil::setting_for(own, {"PETG", "P1234567", 235, 255}, o) && o.temp_min == 235 && o.temp_max == 255);
+    CHECK(fil::setting_for(own, {"PETG+", "P1234567", 235, 255}, o) && strcmp(o.type, "PETG") == 0 && o.temp_min == 235);
     core::Spool rare = spool("PPS");
     std::snprintf(rare.profile_id, sizeof(rare.profile_id), "P7654321");
     CHECK(!fil::setting_for(rare, petg, o));   // no temperatures known
@@ -4496,6 +4506,90 @@ void test_refill()
     d.reset();
     CHECK(d.active(one, 1, c(0x0100, "PLA", 0xFFFFFF)).line == -1 && d.last() == 0x0100);
     CHECK(d.active(one, 1, one[0]).line == -1);
+    // As the H2C reports it: the slot becomes empty (and then says nothing about its filament), the
+    // extruder names no AMS slot for minutes, then the new one. No message.
+    const auto gone = [&](uint16_t slot) {
+        Content x = c(slot, "", 0);
+        x.empty = true;
+        return x;
+    };
+    Content line[] = {c(0x0003, "PETG", 0xFFFFFF)};
+    d.reset();
+    d.slots(line, 1, true);
+    d.active(line, 1, line[0]);
+    d.slots(line, 1, true);
+    CHECK(!d.is_out(0x0003));
+    for (int i = 0; i < 3; i++) {
+        line[0] = gone(0x0003);
+        d.slots(line, 1, true);
+        CHECK(d.is_out(0x0003) && strcmp(line[0].material, "PETG") == 0 && line[0].rgb == 0xFFFFFF);
+        CHECK(d.active(line, 1, c(core::slot::kNone, "", 0)).line == -1);
+    }
+    f = d.active(line, 1, c(0x0200, "PETG", 0xFFFFFF));
+    CHECK(f.line == 0 && f.runout && !d.is_out(0x0003));
+    // Something else in the new slot is no refill.
+    const auto run_empty = [&] {
+        d.reset();
+        line[0] = c(0x0003, "PETG", 0xFFFFFF);
+        d.slots(line, 1, true);
+        d.active(line, 1, line[0]);
+        line[0] = gone(0x0003);
+        d.slots(line, 1, true);
+    };
+    run_empty();
+    CHECK(d.active(line, 1, c(0x0200, "PETG", 0x000000)).line == -1);
+    // No other slot: a new spool in the same one goes on, whatever the printer knows about it.
+    run_empty();
+    CHECK(d.active(line, 1, line[0]).line == -1);                // still empty: nothing has changed
+    line[0] = c(0x0003, "PETG", 0x000000);
+    d.slots(line, 1, true);
+    CHECK(d.is_out(0x0003) && line[0].rgb == 0xFFFFFF);          // the line still means the old filament
+    f = d.active(line, 1, c(0x0003, "PETG", 0x000000));
+    CHECK(f.line == 0 && f.runout && !d.is_out(0x0003));
+    line[0] = c(0x0003, "PETG", 0x000000);
+    d.slots(line, 1, true);
+    CHECK(line[0].rgb == 0x000000 && d.active(line, 1, line[0]).line == -1);
+    // The new spool is in the old slot, but the printer goes on from another one.
+    run_empty();
+    line[0] = c(0x0003, "PLA", 0x123456);
+    d.slots(line, 1, true);
+    f = d.active(line, 1, c(0x0200, "PETG", 0xFFFFFF));
+    CHECK(f.line == 0 && f.runout);
+    // The mapping named the new slot first (H2C): its line is there before the slot becomes active, no second refill.
+    run_empty();
+    d.replaced(0x0003);
+    Content next[] = {c(0x0200, "PETG", 0xFFFFFF)};
+    d.slots(next, 1, true);
+    CHECK(!d.is_out(0x0003) && d.active(next, 1, next[0]).line == -1 && d.last() == 0x0200);
+    // Later that spool runs empty as well and a new one in the first slot takes over.
+    next[0] = gone(0x0200);
+    d.slots(next, 1, true);
+    CHECK(d.is_out(0x0200));
+    f = d.active(next, 1, c(0x0003, "PETG", 0xFFFFFF));
+    CHECK(f.line == 0 && f.runout && d.last() == 0x0003);
+    // Taken out by hand: during a pause, or a slot that does not feed the extruder.
+    d.reset();
+    line[0] = c(0x0003, "PETG", 0xFFFFFF);
+    d.slots(line, 1, true);
+    d.active(line, 1, line[0]);
+    line[0] = gone(0x0003);
+    d.slots(line, 1, false);
+    CHECK(!d.is_out(0x0003) && strcmp(line[0].material, "PETG") == 0);
+    d.slots(line, 1, true);                                      // the print goes on with the rest in the tube
+    CHECK(!d.is_out(0x0003));
+    f = d.active(line, 1, c(0x0200, "PETG", 0xFFFFFF));
+    CHECK(f.line == 0 && !f.runout);                             // a refill, but that spool is not empty
+    d.reset();
+    line[0] = gone(0x0003);
+    d.slots(line, 1, true);                                      // empty from the start (device restarted): unknown
+    CHECK(!d.is_out(0x0003) && line[0].material[0] == '\0');
+    d.reset();
+    Content pair[] = {c(0x0000, "PLA", 0xFFFFFF), c(0x0001, "PLA", 0x000000)};
+    d.slots(pair, 2, true);
+    d.active(pair, 2, pair[0]);
+    pair[1] = gone(0x0001);
+    d.slots(pair, 2, true);
+    CHECK(!d.is_out(0x0001) && !d.is_out(0x0000));
     // More messages than places: the oldest is forgotten.
     d.reset();
     for (uint16_t s = 1; s <= 5; s++) d.ran_out(s);

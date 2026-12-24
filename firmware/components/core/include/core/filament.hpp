@@ -23,7 +23,8 @@ struct Current {
 
 // If the spool has its own profile (profile_id), that one applies. Otherwise:
 // if the printer already reports the same material, its profile is kept (it may be
-// more specific than the generic one). Otherwise the generic Bambu profile for the
+// more specific than the generic one), but the type follows the spool: "PLA+" becomes "PLA"
+// unless the spool says "PLA+" too. Otherwise the generic Bambu profile for the
 // spool's material. The spool's temperatures always take precedence.
 // false: material unknown, then send nothing.
 bool setting_for(const Spool &sp, const Current &cur, Setting &out);

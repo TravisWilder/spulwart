@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.41.1. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.41.7. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -126,12 +126,12 @@ Tested with the Bambu Lab H2C.
 - **Loading without tapping:** Scan the spool, put it in: Spulwart notices the newly filled slot and assigns the spool to it.
 - **Assigning a spool by hand:** On the display or in the browser. Matching material and similar colors are at the top, the spool last used here comes first.
 - **Taking out:** The spool's card appears by itself, with weighing and putting away. If you put the spool straight back in, everything stays as it was.
-- **Setting the slot on the printer:** Material, color, temperatures and profile are sent to the printer when you assign a spool, and also when you edit a loaded one. If the slot is printing, this happens afterwards. Needs [write access](guide.md#write-access-if-you-want-it).
+- **Setting the slot on the printer:** Material, color, temperatures and profile are sent to the printer when you assign a spool, and also when you edit a loaded one. If the slot already has the same material, its more specific profile stays, while the name follows the spool. If the slot is printing, this happens afterwards. Needs [write access](guide.md#write-access-if-you-want-it).
 - **Write access:** With the printer in Developer Mode there is nothing else to do; Spulwart detects it by itself. _(not yet tested on the device)_ Otherwise with the certificate from your own Bambu Studio.
 - **Slicer profile:** For each spool a generic one, one seen on the printer, or your own from Bambu Studio.
 - **K value:** Chosen per spool, nozzle and extruder from the printer's table. _(not yet tested on the device)_
 - **Bambu spools in the AMS:** The AMS reads their tag; Spulwart assigns them or offers to add them. _(not yet tested on the device)_
-- **Pause, resume, stop:** On the display and in the browser; stop asks for confirmation. Needs write access. _(not yet tested on the device)_
+- **Pause, resume, stop:** On the display and in the browser; stop asks for confirmation. Needs write access.
 - **Drying filament:** In the AMS 2 Pro and AMS HT: choose temperature and duration, start, stop, see the time left. The suggestion follows the most sensitive material in the AMS. Needs write access.
 - **Automatic drying:** Watches the humidity of each AMS and suggests what is too damp. Once you approve, Spulwart dries in stages of usually 6 hours, measures after each one and stops as soon as the target is reached. Several AMS units at the same time if there is enough power; during a print only those it does not need. With the last seven days as a chart; off by default. _(not yet tested on the device)_
 - **Drying on a schedule:** Within a fixed time window, for example at night: by itself on chosen days of the week if an AMS is clearly too damp, or after your approval. Switches the printer and the AMS HT on through their plugs and off again afterwards. _(not yet tested on the device)_
@@ -148,8 +148,8 @@ The [guide](guide.md#9-track-consumption) explains where the numbers come from.
 
 - **From the print file:** Grams per filament and slot, deducted from each spool at the end of the print. Read directly from the printer's storage.
 - **During the print:** Shows how much each spool has lost so far and how much it will be according to the file.
-- **When a print is cancelled:** Counted up to the layer reached, calculated from the G-code. _(not yet tested on the device)_
-- **Automatic refill:** If a spool runs empty and the printer goes on with another spool of the same filament, that spool gets a line of its own “refill from layer n”, and each spool is charged with its part. The spool that ran empty is set to 0 g if the printer reported it empty; otherwise its part is calculated and it goes on the “please weigh” list if the layers are not known. _(not yet tested on the device)_
+- **When a print is cancelled:** Counted up to the layer reached, calculated from the G-code.
+- **Automatic refill:** If a spool runs empty and the printer goes on with another spool of the same filament, that spool gets a line of its own “refill from layer n”, and each spool is charged with its part. The spool that ran empty is set to 0 g if the printer reported it empty; otherwise its part is calculated and it goes on the “please weigh” list if the layers are not known.
 - **Without a print file:** The spools involved go on the “please weigh” list.
 - **History:** The latest prints with the amount deducted from each spool and, if a price is entered, the cost. Each spool also counts how much has been printed with it in total.
 
@@ -185,6 +185,7 @@ For home automation and your own programs, under **Settings → APIs**. The rack
 - **Theme:** Dark, light or like the system, for each browser.
 - **Events:** What has happened since the last start: prints, assignments, connections, errors.
 - **Log:** The device's own messages since the last start under **Settings → Log**: follow them live, filter by importance, download. Readable for everyone who may open the web app, so without signing in only with “Web access without password”. Never with an access key. _(not yet tested on the device)_
+- **About:** Version, links to the project page, the guide and the releases on GitHub, and all licenses under **Settings → About**.
 
 ## Backup and update
 

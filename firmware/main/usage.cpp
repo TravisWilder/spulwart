@@ -358,6 +358,7 @@ bool add_refill_locked(Ctx *g, int from, uint16_t slot, bool runout)
     l.flags = kRefill | (runout ? kRunout : 0);
     c.count++;
     g->dirty = true;
+    g->refill.replaced(c.lines[from].slot);
     events::add(events::Kind::Refill, {.spool = l.spool, .slot = slot, .value = l.from_layer, .printer = g->printer});
     ESP_LOGI(TAG, "Refill: filament %d goes on from slot %04x at layer %d, %d %% (slot %04x %s)", l.filament, slot,
              l.from_layer, l.from_percent, c.lines[from].slot, runout ? "reported empty" : "not reported empty");
@@ -412,10 +413,11 @@ void build_lines_locked(Ctx *g)
         l.filament = filament;
         l.grams = grams;
     }
-    for (int i = 0; i < moved_count; i++) add_refill_locked(g, moved[i].line, moved[i].slot, g->refill.is_out(c.lines[moved[i].line].slot));
-    // A spool that was replaced keeps its line even if its slot is filled anew during the print.
+    for (int i = 0; i < moved_count; i++) add_refill_locked(g, moved[i].line, moved[i].slot, (c.lines[moved[i].line].flags & kEmpty) != 0);
+    // A spool that was replaced or ran empty keeps its line even if its slot is filled anew during the print.
     for (int i = 0; i < c.count; i++) {
-        if (c.lines[i].spool == 0 || next_line(c, i) < 0) c.lines[i].spool = ams::spool_in(c.lines[i].slot);
+        Line &l = c.lines[i];
+        if (l.spool == 0 || (next_line(c, i) < 0 && !(l.flags & kEmpty))) l.spool = ams::spool_in(l.slot);
     }
 }
 
@@ -428,8 +430,26 @@ core::refill::Content content_of(const state::Printer &p, uint16_t slot)
     if (const state::Tray *t = state::find_tray(p, slot)) {
         c.rgb = t->rgb;
         strlcpy(c.material, t->material, sizeof(c.material));
+        c.empty = t->present == 0 || (t->present < 0 && !t->loaded);
     }
     return c;
+}
+
+// The spool in this slot ran empty: note it on the line that is printed from it. False: the job does not
+// use the slot (any more). After a refill the H2C repeats its message with another number.
+bool mark_empty_locked(Ctx *g, uint16_t slot)
+{
+    Persist &c = g->cur;
+    for (int i = 0; i < c.count; i++) {
+        if (c.lines[i].slot != slot || next_line(c, i) >= 0) continue;
+        if (!(c.lines[i].flags & kEmpty)) {
+            c.lines[i].flags |= kEmpty;
+            g->dirty = true;
+            ESP_LOGI(TAG, "Slot %04x ran empty at layer %d, %d %%", slot, g->layer, c.job.percent);
+        }
+        return true;
+    }
+    return false;
 }
 
 // Follow the slot that feeds the extruder while a job runs. Every change goes to the log and to the
@@ -442,11 +462,18 @@ void watch_slot_locked(Ctx *g)
     int out_count = 0;
     core::refill::Content now, lines[core::job::kMaxFilaments];
     int line_of[core::job::kMaxFilaments], n = 0;
+    bool running = false;
     state::read_printer(g->printer, [&](const state::Printer &p) {
         active = p.active_slot;
+        running = strcmp(p.job_state, "RUNNING") == 0;
         for (int i = 0; i < p.hms_count && out_count < 4; i++) {
             int unit, tray;
             if (core::refill::runout(p.hms[i], &unit, &tray)) out[out_count++] = core::slot::make(g->printer, unit, tray);
+        }
+        // The H2C names an external spool while it prints the rest in the tube of a spool that ran empty.
+        if (core::slot::external(active) &&
+            std::none_of(c.lines, c.lines + c.count, [active](const Line &l) { return l.slot == active; })) {
+            active = core::slot::kNone;
         }
         now = content_of(p, active);
         for (int i = 0; i < c.count && n < core::job::kMaxFilaments; i++) {
@@ -460,9 +487,11 @@ void watch_slot_locked(Ctx *g)
     for (int i = 0; i < out_count; i++) {
         if (std::find(std::begin(g->out_seen), std::end(g->out_seen), out[i]) != std::end(g->out_seen)) continue;
         ESP_LOGI(TAG, "Printer reports slot %04x empty at layer %d, %d %%", out[i], g->layer, c.job.percent);
-        g->refill.ran_out(out[i]);
+        if (mark_empty_locked(g, out[i])) g->refill.ran_out(out[i]);
     }
     for (int i = 0; i < 4; i++) g->out_seen[i] = i < out_count ? out[i] : core::slot::kNone;
+    g->refill.slots(lines, n, running);
+    if (g->refill.is_out(g->refill.last())) mark_empty_locked(g, g->refill.last());
     if (active == g->active) return;
     Switch sw;
     sw.from = g->active;
@@ -599,7 +628,7 @@ void account_locked(Ctx *g, Outcome outcome)
         const bool known = outcome != Outcome::Unknown && c.source == Source::File && l.grams >= 0;
         const bool chain = next >= 0 || (l.flags & kRefill) != 0;   // the filament came from more than one spool
         Item it{l.spool, 0, l.from_layer, static_cast<uint8_t>(l.flags & kRefill ? kItemRefill : 0)};
-        if (next >= 0 && (c.lines[next].flags & kRunout)) {
+        if ((l.flags & kEmpty) || (next >= 0 && (c.lines[next].flags & kRunout))) {
             // The printer reported this spool empty: that is more exact than any calculation.
             float taken = 0;
             if (!apply_to_spool(l.spool, &taken, false, true)) continue;
@@ -1361,7 +1390,10 @@ void on_report(int printer, const core::job::Report &r)
         g->cur.job.mapping_count = g->tracker.job().mapping_count;
         memcpy(g->cur.job.mapping, g->tracker.job().mapping, sizeof(g->cur.job.mapping));
         build_lines_locked(g);
-        if (g->cur.source == Source::File || g->cur.source == Source::Mismatch) {
+        // Not for a refill: the H2C changes the mapping then, too, and the line has the grams of the one before.
+        if (g->cur.source == Source::Mismatch ||
+            (g->cur.source == Source::File &&
+             std::any_of(g->cur.lines, g->cur.lines + g->cur.count, [](const Line &l) { return l.grams < 0; }))) {
             // The mapping arrived after the read: read the file again to fill the lines.
             drop_layers_locked(g);
             g->cur.source = Source::Pending;

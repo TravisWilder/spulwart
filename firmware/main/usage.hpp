@@ -75,6 +75,7 @@ struct Line {
 };
 inline constexpr uint8_t kRefill = 1;   // Line::flags: took over during the print
 inline constexpr uint8_t kRunout = 2;   // the printer reported that the spool before ran empty
+inline constexpr uint8_t kEmpty = 4;    // this spool ran empty (the rest in the tube may still be printed)
 
 // Change of the slot that feeds the extruder during a print, for diagnostics.
 struct Switch {

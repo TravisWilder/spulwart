@@ -21,6 +21,7 @@
   import Backup from './Backup.svelte';
   import Update from './Update.svelte';
   import Log from './Log.svelte';
+  import Info from './Info.svelte';
 
   let { firstSetup, sub = 'general', part = '' } = $props();
   const shown = $derived(settingsPart(sub, part));   // tab inside the sub-tab
@@ -309,6 +310,8 @@
     <Update />
   {:else if sub === 'log'}
     <Log />
+  {:else if sub === 'info'}
+    <Info />
   {/if}
 {/if}
 

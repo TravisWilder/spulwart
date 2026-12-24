@@ -345,7 +345,7 @@ Das sind grobe Richtwerte. Wie schnell Filament wirklich feucht wird, hängt von
 
 ### Druck anhalten oder abbrechen
 
-Tippe auf die Zeile mit dem Druckernamen. Die Karte des Auftrags hat **Pause** und **Stopp**; Stopp fragt noch einmal nach. Im Browser stehen dieselben Knöpfe auf der Seite **Status**. Das braucht den Schreibzugriff aus Schritt 4.
+Tippe auf die Zeile mit dem Druckernamen. Die Karte des Auftrags hat **Pause** und **Stopp**; Stopp fragt noch einmal nach. Im Browser stehen dieselben Knöpfe auf der Seite **Status**. Das braucht den Schreibzugriff aus Schritt 4. Nach einem Stopp ist der Drucker wieder **bereit**; der abgebrochene Druck steht im Browser unter **Status** bei **Letzte Drucke**.
 
 ## 9 Verbrauch zählen
 

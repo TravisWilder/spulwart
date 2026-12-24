@@ -13,6 +13,9 @@
 #                            changes: job, phase, humidity and drying per AMS (id:phase, humidity,
 #                            temperature, remaining minutes at that moment), plugs;
 #                            with "once" as a third value it ends after the first change
+#   tools/api.sh job 7200 10 follow a print: look every 10 s and print a line only when something changes:
+#                            state, printer messages, last command, active slot, spools it is booked to;
+#                            ends after the print
 #   tools/api.sh load 30     for 30 s, three browsers' worth of requests at once, then /api/diag: how
 #                            much CPU time, memory and stack is left under load (tools/diag_view.py)
 #   tools/api.sh export      how long the encrypted export of the settings takes; with a throw-away
@@ -27,7 +30,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 PATH_ARG=${1:?path missing, e.g. /api/ams}
-case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|load|export|open|printer-on|printer-off) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
+case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|job|load|export|open|printer-on|printer-off) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
 ENV_FILE=$ROOT/.env; [ -f "$ENV_FILE" ] || ENV_FILE=$(dirname "$ROOT")/.env   # in the project or one level above
 [ -f "$ENV_FILE" ] || { echo ".env is missing" >&2; exit 1; }
 
@@ -123,6 +126,38 @@ print(" | ".join(row))' || true)
     if [ -n "$now" ] && [ "$now" != "$last" ]; then echo "$(date +%T) $now"; last=$now; fi
     case $now in *drying*) began=1 ;; ?*) [ -z "$began" ] || exit 0 ;; esac
     sleep 3
+  done
+  exit
+fi
+if [ "$PATH_ARG" = job ]; then
+  end=$((SECONDS + ${2:-7200})); last=; began=; missed=0
+  while [ $SECONDS -lt $end ]; do
+    # first line: "on" or "off"; second line: what counts as a change; third line: what is printed
+    now=$({ curl -sS --max-time 10 -b "$JAR" "$BASE/api/status"; echo; curl -sS --max-time 10 -b "$JAR" "$BASE/api/usage"; } 2>/dev/null | python3 -c '
+import json, sys
+try:
+    dec, t = json.JSONDecoder(), sys.stdin.read().lstrip()
+    s, i = dec.raw_decode(t); u = dec.raw_decode(t[i:].lstrip())[0]
+except ValueError:
+    sys.exit()
+p, c = s["printer"], u["current"]
+name = lambda n: "none" if n is None else str(n)
+key = [p.get("link"), p.get("job_state"), "command %s %s %s" % (p.get("cmd_seq", 0), p.get("last_cmd", "-"), p.get("last_cmd_result", "")),
+       "messages " + (json.dumps(p["hms"]) if p.get("hms") else "none")]
+lines = c.get("lines", [])
+for l in lines:
+    key.append("%s spool %s%s" % (l.get("slot_name", l.get("slot")), l.get("spool", 0), "".join(" %s %s" % (k, l[k]) for k in ("refill", "runout", "from_layer") if k in l)))
+key += ["switch " + json.dumps(w) for w in c.get("switches", [])]
+print("on" if c.get("active") else "off"); print(" | ".join(map(str, key)))
+print("layer %s/%s, %s %%, %s min left, %s g | " % (p.get("layer"), p.get("total_layers"), p.get("percent"), p.get("remaining_min"), "+".join(str(l.get("live_g")) for l in lines) or 0) + " | ".join(map(str, key)))' || true)
+    if [ -z "$now" ]; then
+      missed=$((missed + 1)); [ $missed -ne 5 ] || echo "$(date +%T) no answer five times in a row"
+    else
+      missed=0; row=${now#*$'\n'}
+      if [ "${row%%$'\n'*}" != "$last" ]; then echo "$(date +%T) ${row#*$'\n'}"; last=${row%%$'\n'*}; fi
+      case $now in on*) began=1 ;; *) [ -z "$began" ] || exit 0 ;; esac
+    fi
+    sleep "${3:-10}"
   done
   exit
 fi

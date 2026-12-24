@@ -1100,6 +1100,7 @@ esp_err_t get_diag(httpd_req_t *req)
         o["write_ms"] = ota.write_ms;
         o["verify_ms"] = ota.verify_ms;
         o["total_ms"] = ota.total_ms;
+        if (ota.stack_free != 0) o["stack_free"] = ota.stack_free;
     }
     return send_json(req, doc);
 }

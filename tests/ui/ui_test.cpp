@@ -371,7 +371,33 @@ void run(int ms)
     }
 }
 
+// While another task waits, the display task works (unless it hangs).
+bool g_display_works = false, g_display_hangs = false, g_watch_drawing = false;
+int g_drawn_elsewhere = 0, g_waited_ms = 0;
+}  // namespace
+void vTaskDelay(TickType_t ms)
+{
+    fake::now_us += static_cast<int64_t>(ms) * 1000;
+    g_waited_ms += static_cast<int>(ms);
+    if (g_display_hangs) return;
+    g_display_works = true;
+    lv_timer_handler();
+    g_display_works = false;
+}
+namespace {
+
 bool visible_area(lv_obj_t *o, lv_area_t &a);
+
+// Drawing takes 640 bytes of stack per level, plus about 3 KB. The display task has 12 KB.
+constexpr int kMaxLevels = 10;
+int levels(lv_obj_t *o)
+{
+    lv_area_t a;
+    if (lv_obj_is_hidden(o) || !visible_area(o, a)) return 0;
+    int deepest = 0;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) deepest = std::max(deepest, levels(lv_obj_get_child(o, i)));
+    return deepest + 1;
+}
 
 // Every picture also checks that no visible text is cut off at the side.
 void check_text_width(lv_obj_t *o, const char *name)
@@ -395,6 +421,13 @@ void shot(const char *name)
 {
     run(300);
     check_text_width(lv_screen_active(), name);
+    for (lv_obj_t *o : {lv_screen_active(), lv_layer_top()}) {
+        g_checks++;
+        if (levels(o) > kMaxLevels) {
+            g_fail++;
+            printf("FAILED picture %s: %d levels of nested objects\n", name, levels(o));
+        }
+    }
     lv_obj_invalidate(lv_screen_active());
     lv_refr_now(nullptr);
     if (ui::g_card != nullptr && lv_screen_active() == ui::g_main) {
@@ -614,6 +647,7 @@ int main(int argc, char **argv)
     lv_display_set_flush_cb(d, [](lv_display_t *disp, const lv_area_t *a, uint8_t *px) {
         const int w = lv_area_get_width(a);
         for (int y = a->y1; y <= a->y2; y++, px += w * 2) memcpy(&g_fb[y * W + a->x1], px, w * 2);
+        if (g_watch_drawing && !g_display_works) g_drawn_elsewhere++;
         lv_display_flush_ready(disp);
     });
     lv_indev_t *in = lv_indev_create();
@@ -740,13 +774,62 @@ int main(int argc, char **argv)
     shot("09-empty-waiting");
     set_tray(0, 2, "", 0, 1);
     state::update_printer(0, [](state::Printer &p) { tray_of(p, 0, 2)->reading = true; });
+    answer("success");              // some other command in the meantime does not concern the slot
     for (int i = 0; i < 10; i++) { slotset::observe(); run(1000); }
-    CHECK(fake::sent.count == 0);   // AMS is still reading
+    CHECK(fake::sent.count == 0 && on_card(i18n::tr(i18n::kSetReading)) && !on_card(i18n::tr(i18n::kSetWaiting)));   // AMS is still reading
+    shot("09-reading");
     state::update_printer(0, [](state::Printer &p) { tray_of(p, 0, 2)->reading = false; });
     for (int i = 0; i < 8; i++) { slotset::observe(); run(1000); }
-    CHECK(fake::sent.count == 1 && fake::sent.slot == s3 && fake::sent.type == "PLA");
+    CHECK(fake::sent.count == 1 && fake::sent.slot == s3 && fake::sent.type == "PLA" && on_card(i18n::tr(i18n::kSetSending)));
     answer("success");
     CHECK(on_card(i18n::tr(i18n::kSetDone)));
+
+    // 6b. The printer still knows the right values from before: nothing is sent, the card says so
+    // instead of waiting for ever. Without a spool in the slot nothing is left to wait for.
+    reset();
+    tap_slot(s3);
+    scan("04AA01");
+    CHECK(on_card(i18n::tr(i18n::kSetWaiting)));
+    set_tray(0, 2, "PLA", 0xF2F2F2, 1);
+    state::update_printer(0, [](state::Printer &p) {
+        state::Tray *t = tray_of(p, 0, 2);
+        const core::Spool *s = fake::invent->find_by_tag("04AA01");
+        t->rgb = s->color_count > 0 ? s->colors[0] : t->rgb;
+        strlcpy(t->info_idx, "GFL99", sizeof(t->info_idx));
+        t->temp_min = s->nozzle_min_c > 0 ? s->nozzle_min_c : 190;
+        t->temp_max = s->nozzle_max_c > 0 ? s->nozzle_max_c : 240;
+        t->reading = true;
+    });
+    for (int i = 0; i < 3; i++) { slotset::observe(); run(1000); }
+    CHECK(on_card(i18n::tr(i18n::kSetReading)));
+    state::update_printer(0, [](state::Printer &p) { tray_of(p, 0, 2)->reading = false; });
+    for (int i = 0; i < 8; i++) { slotset::observe(); run(1000); }
+    CHECK(fake::sent.count == 0 && on_card(i18n::tr(i18n::kSetSame)) && !on_card(i18n::tr(i18n::kSetReading)) && !ui::g_cmd_later);
+    reset();
+    tap_slot(s3);
+    scan("04AA01");
+    CHECK(on_card(i18n::tr(i18n::kSetWaiting)));
+    ams::assign(s3, 0);
+    for (int i = 0; i < 3; i++) { slotset::observe(); run(1000); }
+    CHECK(!on_card(i18n::tr(i18n::kSetWaiting)) && !ui::g_cmd_later);
+
+    // 6c. Card that opened by itself: it stays while the AMS reads and shows the result.
+    reset();
+    tap_slot(s3);
+    scan("04AA01");
+    set_tray(0, 2, "", 0, 1);
+    state::update_printer(0, [](state::Printer &p) { tray_of(p, 0, 2)->reading = true; });
+    ui::g_auto_close_ms = lv_tick_get() + 5000;
+    lv_display_trigger_activity(nullptr);
+    for (int i = 0; i < 50; i++) { slotset::observe(); run(1000); }
+    CHECK(ui::g_card_kind == CardKind::Slot && on_card(i18n::tr(i18n::kSetReading)));
+    state::update_printer(0, [](state::Printer &p) { tray_of(p, 0, 2)->reading = false; });
+    for (int i = 0; i < 6; i++) { slotset::observe(); run(1000); }
+    CHECK(fake::sent.count == 1);
+    answer("success");
+    CHECK(ui::g_card_kind == CardKind::Slot && on_card(i18n::tr(i18n::kSetDone)));
+    for (int i = 0; i < 45; i++) { slotset::observe(); run(1000); }
+    CHECK(ui::g_card_kind == CardKind::None);
 
     // 7. Spool is inserted but unknown to the printer: counts as occupied and gets set.
     reset();
@@ -1046,6 +1129,15 @@ int main(int argc, char **argv)
     job("IDLE");
     CHECK(tap(ui::g_main, "Testdrucker"));
     CHECK(ui::g_card == nullptr);
+    // After a cancelled print the printer goes on reporting FAILED: it is ready, without the name of that job.
+    state::update_printer(0, [](state::Printer &p) { strlcpy(p.job_name, "Halter", sizeof(p.job_name)); });
+    job("FINISH");
+    CHECK(find_text(ui::g_main, "Halter") != nullptr && find_text(ui::g_main, i18n::tr(i18n::kJobFinish)) != nullptr);
+    job("FAILED");
+    CHECK(find_text(ui::g_main, i18n::tr(i18n::kJobIdle)) != nullptr && find_text(ui::g_main, "Halter") == nullptr);
+    CHECK(state::read_printer(0, ui::printer_color) == ui::kOk);
+    shot("25-cancelled");
+    job("IDLE");
 
     // 21b. Smart plug of the printer (Shelly): on with one tap, off with confirmation and only when cold.
     const auto socket = [&](bool on, float watts) {
@@ -1947,6 +2039,29 @@ int main(int argc, char **argv)
     for (const char *t : {"L", "R"}) CHECK(exact(ui::g_main, t) != nullptr && visible_area(exact(ui::g_main, t), mark));
     CHECK(find_text(ui::g_main, "Spule #2 reicht nicht, es fehlen 85 g  (+1)") != nullptr);
     shot("60-short");
+    // Firmware update: the notice is drawn by the display task. The task that writes the update has too
+    // little stack for a view as deeply nested as this one (crash of 0.41.2).
+    {
+        const auto notice = []() { return find_text(lv_layer_top(), i18n::tr(i18n::kUpdating)) != nullptr; };
+        CHECK(levels(ui::g_main) == 8);
+        g_watch_drawing = true;
+        ui::update_begin();
+        CHECK(g_drawn_elsewhere == 0 && ui::g_update_shown && fake_lvgl_stopped && notice() && g_waited_ms <= 100);
+        g_watch_drawing = false;
+        shot("60-short-update");
+        ui::update_end();
+        CHECK(!fake_lvgl_stopped && !notice());
+        // The display task does not get to it: the update goes on after 2 s, the display stands still all
+        // the same, and what was asked for does not stop it later.
+        g_display_hangs = true;
+        g_waited_ms = 0;
+        ui::update_begin();
+        CHECK(g_waited_ms == 2000 && fake_lvgl_stopped && notice());
+        g_display_hangs = false;
+        ui::update_end();
+        run(600);
+        CHECK(!fake_lvgl_stopped && !notice());
+    }
     CHECK(tap(ui::g_main, "Spule #2 reicht nicht"));
     CHECK(ui::g_card_kind == CardKind::Short && on_card("85 g") && on_card("0 g") && on_card(i18n::tr(i18n::kShortHint)));
     CHECK(on_card("Spule #1 wird leer, Ersatz ist im AMS") && fully_visible(i18n::tr(i18n::kShortSlot)));

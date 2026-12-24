@@ -46,24 +46,33 @@ const Generic *find(const Spool &sp)
     return find(sp.material);
 }
 
+// The type to send: what the slot reports stays only if it is the plain material or exactly the
+// spool's own word. "PLA+" left over from another spool becomes "PLA" for a PLA spool.
+const char *type_for(const Spool &sp, const Generic *want, const char *reported)
+{
+    if (want == nullptr || find(reported) != want || strcasecmp(reported, sp.material) == 0) return reported;
+    return want->type;
+}
+
 }  // namespace
 
 bool setting_for(const Spool &sp, const Current &cur, Setting &out)
 {
     const Generic *want = find(sp);
-    const bool same = cur.type[0] != '\0' &&
-                      (want != nullptr ? find(cur.type) == want : strcasecmp(cur.type, sp.material) == 0);
+    // A slot without a profile has nothing that would be worth keeping.
+    const bool same = cur.type[0] != '\0' && (want != nullptr ? find(cur.type) == want && cur.idx[0] != '\0'
+                                                              : strcasecmp(cur.type, sp.material) == 0);
     if (sp.profile_id[0] != '\0') {
         // Custom profile: base material for the type; if the slot already has the profile, use the slot's values.
         const bool there = strcmp(cur.idx, sp.profile_id) == 0 && cur.type[0] != '\0';
-        snprintf(out.type, sizeof(out.type), "%s", there ? cur.type : want != nullptr ? want->type : sp.material);
+        snprintf(out.type, sizeof(out.type), "%s", there ? type_for(sp, want, cur.type) : want != nullptr ? want->type : sp.material);
         snprintf(out.idx, sizeof(out.idx), "%s", sp.profile_id);
         out.temp_min = there ? cur.temp_min : want != nullptr ? want->temp_min : 0;
         out.temp_max = there ? cur.temp_max : want != nullptr ? want->temp_max : 0;
         // Without temperatures (unknown material, none set on the spool) do not send.
         if ((out.temp_min <= 0 && sp.nozzle_min_c <= 0) || (out.temp_max <= 0 && sp.nozzle_max_c <= 0)) return false;
     } else if (same) {
-        snprintf(out.type, sizeof(out.type), "%s", cur.type);
+        snprintf(out.type, sizeof(out.type), "%s", type_for(sp, want, cur.type));
         snprintf(out.idx, sizeof(out.idx), "%s", cur.idx);
         out.temp_min = cur.temp_min;
         out.temp_max = cur.temp_max;

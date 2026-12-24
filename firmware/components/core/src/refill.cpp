@@ -1,5 +1,6 @@
 #include "core/refill.hpp"
 
+#include <cstring>
 #include <strings.h>
 
 namespace core::refill {
@@ -42,12 +43,57 @@ void Detector::forget(uint16_t slot)
     for (uint16_t &o : out_) {
         if (o == slot) o = core::slot::kNone;
     }
+    if (gone_ == slot) gone_ = core::slot::kNone;
+}
+
+void Detector::slots(Content *lines, int count, bool printing)
+{
+    for (int i = 0; i < count; i++) {
+        Content &l = lines[i];
+        if (l.slot == core::slot::kNone) continue;
+        Content *mine = nullptr, *unused = nullptr;
+        for (Content &h : held_) {
+            if (h.slot == l.slot) mine = &h;
+            if (h.slot == core::slot::kNone && unused == nullptr) unused = &h;
+        }
+        // Only the moment counts in which it becomes empty: taken out during a pause stays taken out.
+        if (l.empty && mine != nullptr && !mine->empty) {
+            mine->empty = true;
+            if (printing && l.slot == last_) {
+                gone_ = l.slot;
+                ran_out(l.slot);
+            }
+        }
+        if (l.empty || gone_ == l.slot) {
+            // Also while a new spool is in it already: the line still means the old filament.
+            if (mine != nullptr) {
+                l.rgb = mine->rgb;
+                memcpy(l.material, mine->material, sizeof(l.material));
+            }
+        } else if (l.material[0] != '\0') {
+            if (mine == nullptr) mine = unused;
+            if (mine != nullptr) *mine = l;
+        }
+    }
 }
 
 Found Detector::active(const Content *lines, int count, const Content &now)
 {
     Found f;
-    if (now.slot == core::slot::kNone || now.slot == last_) return f;
+    if (now.slot == core::slot::kNone) return f;
+    // 0. The slot that ran empty feeds again: a new spool was put into it.
+    if (now.slot == gone_ && !now.empty) {
+        for (int i = 0; i < count && f.line < 0; i++) {
+            if (lines[i].slot == now.slot) f.line = i;
+        }
+        forget(now.slot);
+        if (f.line >= 0) {
+            f.runout = true;
+            last_ = now.slot;
+            return f;
+        }
+    }
+    if (now.slot == last_) return f;
     const uint16_t before = last_;
     last_ = now.slot;
     if (before == core::slot::kNone) return f;   // the first slot seen: nothing was replaced
