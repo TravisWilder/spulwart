@@ -1,24 +1,24 @@
 {
   "name": "Spulwart",
-  "version": "0.40.0",
+  "version": "0.41.1",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "parts": [
         {
-          "path": "0.40.0/bootloader.bin",
+          "path": "0.41.1/bootloader.bin",
           "offset": 0
         },
         {
-          "path": "0.40.0/partition-table.bin",
+          "path": "0.41.1/partition-table.bin",
           "offset": 32768
         },
         {
-          "path": "0.40.0/ota_data_initial.bin",
+          "path": "0.41.1/ota_data_initial.bin",
           "offset": 102400
         },
         {
-          "path": "0.40.0/spulwart.bin",
+          "path": "0.41.1/spulwart.bin",
           "offset": 131072
         }
       ]
