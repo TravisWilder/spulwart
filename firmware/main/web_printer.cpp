@@ -602,11 +602,7 @@ void register_printer(httpd_handle_t server)
         {"/api/usage", get_usage},
     };
     for (const auto &r : routes) {
-        httpd_uri_t u = {};
-        u.uri = r.uri;
-        u.method = HTTP_GET;
-        u.handler = r.fn;
-        httpd_register_uri_handler(server, &u);
+        add_route(server, r.uri, HTTP_GET, r.fn);
     }
     const struct {
         const char *uri;
@@ -619,11 +615,7 @@ void register_printer(httpd_handle_t server)
         {"/api/printer/ams-filament", post_ams_filament},
     };
     for (const auto &r : posts) {
-        httpd_uri_t u = {};
-        u.uri = r.uri;
-        u.method = HTTP_POST;
-        u.handler = r.fn;
-        httpd_register_uri_handler(server, &u);
+        add_route(server, r.uri, HTTP_POST, r.fn);
     }
 }
 

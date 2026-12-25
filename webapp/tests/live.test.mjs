@@ -75,3 +75,11 @@ test('page was asleep during the update', () => {
   assert.ok(outdated(st));
   assert.equal(outdated(play([ok({ version: '1.1.0' })])), false);
 });
+
+test('safe mode: shown while the device reports it', () => {
+  assert.equal(start().safe, false);
+  const st = play([ok({ safe: true })]);
+  assert.equal(st.safe, true);
+  assert.equal(play([gone, gone], st).safe, true, 'still known while it restarts');
+  assert.equal(play([ok()], st).safe, false);
+});

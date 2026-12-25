@@ -401,7 +401,19 @@ If the web interface can no longer be reached, choose **Update** on the [install
 | Scale shows nonsense | Check that the load cell is free and nothing touches it. Then calibrate again. |
 | Printer rejects a setting | Repeat the test under **Printer write access**. Without a revocation list, the printer only knows the certificate again after a restart once Bambu Studio has connected. |
 | `spulwart.local` does not open | Look up the device's address on your router's page and enter it directly. Some networks do not pass such names on between subnets. |
+| “Safe mode” | The device crashed three times shortly after starting and now runs only what is essential, see [Safe mode](#safe-mode). |
 | Web interface is slow | Look at the Wi-Fi reception on the **Status** page. If it is “weak”, the device looks for a stronger access point itself; the button next to it starts that right away. |
 | Forgot the password | On the display, tap the gear and then **Erase setup**. This deletes Wi-Fi, printer and password, including their backup on the SD card. The inventory stays. |
 
 What happened recently is listed in the browser under **Status → Events**.
+
+### Safe mode
+
+If the device crashes three times in a row, each time within the first 5 minutes after starting, it starts in safe mode. The display and the browser say so. Only Wi-Fi, web interface, inventory, log and update are running then. Printer connection, smart plugs, automatic drying, scale, NFC reader, Home Assistant, shelf light and SD card are off. An AMS that is drying goes on drying, because the printer controls that. A smart plug stays as it is, even if it was to go off after the print.
+
+1. Read under **Settings → Log** what crashed: the line starts with `crash:`.
+2. If you changed a setting recently, take it back. All settings can be changed.
+3. Install an update if there is one.
+4. Tap **Start normally**, on the display or in the browser. An update, or switching the power off and on, ends safe mode as well.
+
+If the device crashes three times in safe mode too, it starts the other version that is still on the device.

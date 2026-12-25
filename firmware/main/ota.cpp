@@ -108,6 +108,16 @@ int slots(Slot (&out)[2])
     return 2;
 }
 
+bool start_other()
+{
+    Slot list[2];
+    const int n = slots(list);
+    for (int i = 0; i < n; i++) {
+        if (list[i].state == SlotState::Ready) return esp_ota_set_boot_partition(esp_ota_get_next_update_partition(nullptr)) == ESP_OK;
+    }
+    return false;
+}
+
 const char *Writer::open(size_t total)
 {
     if (!web::own_layout()) return "foreign_layout";

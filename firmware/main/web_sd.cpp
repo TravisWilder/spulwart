@@ -12,6 +12,7 @@
 #include "json_alloc.hpp"
 #include "backup.hpp"
 #include "esp_heap_caps.h"
+#include "breathe.hpp"
 #include "web_internal.hpp"
 
 namespace web::internal {
@@ -100,7 +101,9 @@ esp_err_t get_file(httpd_req_t *req)
     char *buf = static_cast<char *>(heap_caps_malloc(kChunk, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     esp_err_t err = buf != nullptr ? ESP_OK : ESP_ERR_NO_MEM;
     size_t n;
+    int64_t rested = esp_timer_get_time();
     while (err == ESP_OK && (n = fread(buf, 1, kChunk, f)) > 0) {
+        breathe(rested);
         err = httpd_resp_send_chunk(req, buf, n);
     }
     free(buf);
@@ -113,16 +116,8 @@ esp_err_t get_file(httpd_req_t *req)
 
 void register_sd(httpd_handle_t server)
 {
-    httpd_uri_t list = {};
-    list.uri = "/api/sd/list";
-    list.method = HTTP_GET;
-    list.handler = get_list;
-    httpd_register_uri_handler(server, &list);
-    httpd_uri_t file = {};
-    file.uri = "/api/sd/file";
-    file.method = HTTP_GET;
-    file.handler = get_file;
-    httpd_register_uri_handler(server, &file);
+    add_route(server, "/api/sd/list", HTTP_GET, get_list);
+    add_route(server, "/api/sd/file", HTTP_GET, get_file);
 }
 
 }  // namespace web::internal

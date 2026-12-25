@@ -30,6 +30,7 @@
 #include "nfc.hpp"
 #include "plug.hpp"
 #include "printer.hpp"
+#include "safemode.hpp"
 #include "psa/crypto.h"
 #include "settings.hpp"
 #include "state.hpp"
@@ -88,6 +89,8 @@ extern "C" void app_main()
 {
     weblog::start();   // first, so that the log of the startup is kept
     diag::start();
+    safemode::start();
+    const bool safe = safemode::active();   // the services that are not needed then stay off
     heap_mark("app_main");
     ESP_ERROR_CHECK(psa_crypto_init() == PSA_SUCCESS ? ESP_OK : ESP_FAIL);
     ESP_ERROR_CHECK(settings::init());
@@ -95,12 +98,12 @@ extern "C" void app_main()
     // TCP/IP before all services: opening a connection before that crashes lwIP
     // (0.31.0: smart plug query at boot, after which the device kept restarting endlessly).
     ESP_ERROR_CHECK(esp_netif_init());
-    backup::start();   // before the settings are first read (restore)
+    if (!safe) backup::start();   // before the settings are first read (restore)
     heap_mark("backup");
     inv::start();
     heap_mark("inventory");
     ams::start();
-    usage::start();
+    if (!safe) usage::start();
     light::start();
     heap_mark("usage");
     crash::start();
@@ -113,26 +116,29 @@ extern "C" void app_main()
     lv_display_t *display = nullptr;
     ESP_ERROR_CHECK(board_display_init(&display));
     if (lvgl_port_lock(0)) {
-        ui::start(display);
+        safe ? ui::start_safe(display) : ui::start(display);
         lvgl_port_unlock();
     }
     heap_mark("display");
 
-    // Stack in PSRAM: the scale never accesses the flash.
+    // Scale, plugs and printer load their settings in safe mode too (else saving would overwrite them), but
+    // start no task then. Stack of the scale in PSRAM: it never accesses the flash.
     scale::start();
     heap_mark("scale");
-    nfc::start();
+    if (!safe) nfc::start();
     heap_mark("nfc");
     ESP_ERROR_CHECK(net::start());
     heap_mark("net");
     plug::start();   // queries the smart plug right away
     ESP_ERROR_CHECK(web::start());
-    improv::start();    // Wi-Fi over USB, only while no network is stored
+    if (!safe) improv::start();   // Wi-Fi over USB, only while no network is stored
     updater::start();   // looks for a new version once a day
     heap_mark("web");
     printer::start();
-    care::start();
-    ha::start();
+    if (!safe) {
+        care::start();
+        ha::start();
+    }
     heap_mark("printer");
 
     esp_ota_img_states_t ota_state;

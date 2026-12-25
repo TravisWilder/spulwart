@@ -19,6 +19,7 @@
 #include "hx711.h"
 #include "inventory.hpp"
 #include "nvs.h"
+#include "safemode.hpp"
 #include "staging.hpp"
 #include "state.hpp"
 #include "events.hpp"
@@ -409,6 +410,7 @@ void start()
 {
     load();
     publish_settings();
+    if (safemode::active()) return;
     xTaskCreatePinnedToCoreWithCaps(task, "scale", 8192, nullptr, 4, nullptr, 1, MALLOC_CAP_SPIRAM);
 }
 

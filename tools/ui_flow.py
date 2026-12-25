@@ -132,7 +132,7 @@ class Device:
             return route.abort()
         if path == "/api/live":
             return route.fulfill(json=self.live | {"printers": [p | ({"link": self.link} if p["id"] == 0 else {}) for p in self.brief()]})
-        if path == "/api/wifi/reconnect":
+        if path in ("/api/wifi/reconnect", "/api/reboot"):
             return route.fulfill(json={"ok": True})
         if path == "/api/session":
             return route.fulfill(json={"password_set": self.password_set, "open": self.cfg["web_open"], "authorized": not self.setup_code or self.signed_in,
@@ -1787,6 +1787,26 @@ def test_slot_dialog(browser):
 
 
 # Header: the dot shows the state, an update from another browser is visible on every page.
+def test_safe_mode(browser):
+    # After several crashes: a bar on every page says so, leads to the log and restarts the device.
+    dev = Device()
+    dev.live["safe"] = True
+    dev.link = "offline"
+    page = open_page(browser, dev, "#inventory", {"width": 390, "height": 844})
+    bar = page.locator("header .bar")
+    expect(bar).to_contain_text("Abgesicherter Modus. Das Gerät ist mehrmals", timeout=6000)
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    page.screenshot(path=f"{OUT}/flow-safe-mode-phone.png")
+    bar.get_by_role("link", name="Log lesen").click()
+    expect(page.locator("pre")).to_be_visible()
+    expect(bar).to_be_visible()
+    bar.get_by_role("button", name="Normal starten").click()
+    expect(bar.get_by_role("button", name="Normal starten")).to_be_disabled()
+    assert dev.posts[-1][0] == "/api/reboot", dev.posts
+    dev.live["safe"] = False
+    expect(bar).to_have_count(0, timeout=6000)
+
+
 def test_update_bar(browser):
     dev = Device()
     page = open_page(browser, dev, "#overview")
@@ -2053,7 +2073,7 @@ def test_labels(browser):
     assert pdf_pages(page) == [(25, 40)], pdf_pages(page)
 
 
-TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_info, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_theme, test_price, test_labels)
+TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_info, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_safe_mode, test_theme, test_price, test_labels)
 
 
 def run(test):

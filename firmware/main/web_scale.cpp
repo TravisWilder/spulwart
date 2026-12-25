@@ -184,11 +184,7 @@ void register_scale(httpd_handle_t server)
         {"/api/scale/last", HTTP_POST, post_last},
     };
     for (const auto &r : routes) {
-        httpd_uri_t u = {};
-        u.uri = r.uri;
-        u.method = r.method;
-        u.handler = r.fn;
-        httpd_register_uri_handler(server, &u);
+        add_route(server, r.uri, r.method, r.fn);
     }
 }
 

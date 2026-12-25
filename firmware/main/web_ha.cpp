@@ -121,11 +121,7 @@ void register_ha(httpd_handle_t server)
         {"/api/ha/remove", HTTP_POST, post_ha_remove},
     };
     for (const Route &r : routes) {
-        httpd_uri_t u = {};
-        u.uri = r.uri;
-        u.method = r.method;
-        u.handler = r.handler;
-        httpd_register_uri_handler(server, &u);
+        add_route(server, r.uri, r.method, r.handler);
     }
 }
 

@@ -296,7 +296,7 @@ pn::TagKind identify(const pn::TargetA &t)
     uint8_t version[8];
     size_t vlen = 0;
     if ((t.sak & 0x7F) == 0x00) {
-        const uint8_t cmd[] = {pn::kInDataExchange, t.tg, pn::kNtagGetVersion};
+        const uint8_t cmd[] = {pn::kInCommunicateThru, pn::kNtagGetVersion};   // no target number here
         const uint8_t *p = nullptr;
         size_t len = 0;
         if (command(cmd, sizeof(cmd), &p, &len, 100) && len >= 9 && p[0] == 0x00) {
@@ -632,6 +632,11 @@ bool still_there(const pn::TargetA &t, pn::TargetA &again)
     return found && again.uid_len == t.uid_len && memcmp(again.uid, t.uid, t.uid_len) == 0;
 }
 
+constexpr int kReadAgain = 3;   // further attempts before the tag is reported, about 50 ms each
+
+// Contents missing although this kind of tag can be read.
+bool unread(pn::TagKind kind, const TagRead &r) { return type2(kind) && r.data.format == nd::Format::Unread; }
+
 void task(void *)
 {
     char fw[12] = {};
@@ -675,6 +680,13 @@ void task(void *)
         const pn::TagKind kind = identify(t);
         TagRead r;
         read_ndef(t.tg, kind, r);
+        // A tag that has refused a command, or that is just coming closer, has to be selected again.
+        for (int i = 0; i < kReadAgain && unread(kind, r); i++) {
+            pn::TargetA now;
+            if (!still_there(t, now)) continue;
+            read_ndef(now.tg, kind, r);
+            if (!unread(kind, r)) ESP_LOGI(TAG, "Read at attempt %d", i + 2);
+        }
         if (kind == pn::TagKind::MifareClassic1k) {
             r.data.format = read_bambu(t, r.data);
             if (r.data.uuid[0] != '\0') {
@@ -708,6 +720,12 @@ void task(void *)
                 read_ndef(now.tg, kind, r);
                 publish_tag(r);
                 finish_job(res, with_data);
+            } else if (unread(kind, r)) {   // it is still here, so keep trying
+                read_ndef(now.tg, kind, r);
+                if (!unread(kind, r)) {
+                    ESP_LOGI(TAG, "Read later: %s", nd::format_name(r.data.format));
+                    publish_tag(r);
+                }
             }
         }
         drop_job(WriteResult::NoTag);

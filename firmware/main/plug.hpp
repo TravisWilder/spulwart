@@ -62,7 +62,7 @@ bool asking(int printer);                  // there is a plug, but it has not be
 std::vector<int> units(int printer);       // AMS HT with a plug, in ascending order
 Block block(int printer, int unit = kPrinterPlug);   // what stands in the way of switching off right now
 
-enum class Result : uint8_t { Sent, NotConfigured, Blocked };
+enum class Result : uint8_t { Sent, NotConfigured, Blocked, SafeMode };
 // Switching on always works; switching off only if not blocked (block gives the reason; AMS HT: only while
 // it is drying). by: who did it, for the event list ("" = the user, "dry" = automatic drying).
 Result turn(int printer, bool on, Block *block = nullptr, int unit = kPrinterPlug, const char *by = "");

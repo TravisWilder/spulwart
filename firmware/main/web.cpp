@@ -24,6 +24,7 @@
 #include "core/json_text.hpp"
 #include "ams.hpp"
 #include "apikeys.hpp"
+#include "breathe.hpp"
 #include "backup.hpp"
 #include "events.hpp"
 #include "esp_app_desc.h"
@@ -38,6 +39,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "https.hpp"
+#include "psram.hpp"
 #include "i18n.hpp"
 #include "net.hpp"
 #include "nfc.hpp"
@@ -45,6 +47,7 @@
 #include "plug.hpp"
 #include "printer.hpp"
 #include "psa/crypto.h"
+#include "safemode.hpp"
 #include "settings.hpp"
 #include "state.hpp"
 #include "ui.hpp"
@@ -507,7 +510,8 @@ esp_err_t get_status(httpd_req_t *req)
     if (!authorized(req)) return deny(req);
     const int printer = internal::printer_arg(req);
     if (printer < 0) return send_error(req, "404 Not Found", "no_printer");
-    const state::Snapshot s = state::get(printer);
+    static state::Snapshot &s = keep<state::Snapshot>();   // 4 KB; the server's task answers one request at a time
+    state::get(s, printer);
     JsonDocument doc(json_alloc());
 
     JsonObject dev = doc["device"].to<JsonObject>();
@@ -1201,6 +1205,7 @@ esp_err_t get_live(httpd_req_t *req)
     doc["version"] = esp_app_get_description()->version;
     doc["uptime_s"] = esp_timer_get_time() / 1000000;
     internal::put_printers(doc["printers"].to<JsonArray>());
+    if (safemode::active()) doc["safe"] = true;
     char found[24];
     updater::available(found, sizeof(found));
     if (found[0] != '\0') doc["new_version"] = core::text(found);   // announced only, installed on request
@@ -1275,12 +1280,24 @@ int printer_arg(httpd_req_t *req)
 }
 bool secure() { return g_secure.load(); }
 void schedule_restart() { web::schedule_restart(); }
+
+using Handler = esp_err_t (*)(httpd_req_t *);
+// With several browsers asking without a pause, the next request always waits already: Wi-Fi, TCP/IP
+// and web server then kept core 0 busy until the watchdog restarted the device (up to 0.42.0).
+static esp_err_t paced(httpd_req_t *req)
+{
+    static int64_t rested = 0;   // one task answers all requests
+    breathe(rested);
+    return reinterpret_cast<Handler>(req->user_ctx)(req);
+}
+
 void add_route(httpd_handle_t server, const char *uri, httpd_method_t method, esp_err_t (*handler)(httpd_req_t *))
 {
     httpd_uri_t u = {};
     u.uri = uri;
     u.method = method;
-    u.handler = handler;
+    u.handler = paced;
+    u.user_ctx = reinterpret_cast<void *>(handler);
     if (httpd_register_uri_handler(server, &u) != ESP_OK) ESP_LOGE(TAG, "Address not registered: %s", uri);
 }
 }  // namespace internal
@@ -1394,11 +1411,7 @@ esp_err_t start()
         {"/api/backup/import", HTTP_POST, post_backup_import},
     };
     for (const Route &r : routes) {
-        httpd_uri_t uri = {};
-        uri.uri = r.uri;
-        uri.method = r.method;
-        uri.handler = r.handler;
-        httpd_register_uri_handler(server, &uri);
+        internal::add_route(server, r.uri, r.method, r.handler);
     }
     internal::register_inventory(server);
     internal::register_sd(server);

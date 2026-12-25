@@ -18,10 +18,12 @@ inline constexpr uint8_t kGetFirmwareVersion = 0x02;
 inline constexpr uint8_t kSamConfiguration = 0x14;
 inline constexpr uint8_t kRfConfiguration = 0x32;
 inline constexpr uint8_t kInDataExchange = 0x40;
+inline constexpr uint8_t kInCommunicateThru = 0x42;
 inline constexpr uint8_t kInListPassiveTarget = 0x4A;
 inline constexpr uint8_t kInRelease = 0x52;
 
-// Commands to NTAG21x (via InDataExchange)
+// Commands to NTAG21x, via InDataExchange. Not GET_VERSION: there the PN532 takes 0x60 for the MIFARE
+// authentication (UM0701-02, 7.3.8) and the tag never gets it. It goes via InCommunicateThru.
 inline constexpr uint8_t kNtagGetVersion = 0x60;
 inline constexpr uint8_t kNtagRead = 0x30;    // 4 pages = 16 bytes from page n
 inline constexpr uint8_t kNtagWrite = 0xA2;   // 1 page = 4 bytes

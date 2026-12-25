@@ -93,7 +93,7 @@ esp_err_t esp_ota_write(esp_ota_handle_t, const void *data, size_t n)
 }
 esp_err_t esp_ota_end(esp_ota_handle_t) { return fake::ends++, ESP_OK; }
 esp_err_t esp_ota_abort(esp_ota_handle_t) { return fake::aborts++, ESP_OK; }
-esp_err_t esp_ota_set_boot_partition(const esp_partition_t *) { return fake::boots++, ESP_OK; }
+esp_err_t esp_ota_set_boot_partition(const esp_partition_t *p) { return p == &fake::part ? (fake::boots++, ESP_OK) : ESP_FAIL; }
 namespace web { bool own_layout() { return true; } }
 namespace ui {
 void update_begin() { fake::shown++; }
@@ -229,13 +229,17 @@ int main()
         fake::reset();
         ota::g_whole = ota::Whole::Unknown;
         CHECK(ota::slots(s) == 2 && is(0, "ota_0", "1.0.0", ota::SlotState::Active) && is(1, "ota_1", "", ota::SlotState::Empty));
+        CHECK(!ota::start_other() && fake::boots == 0);          // safe mode has nowhere to go
         good(300000, 4096);
         fake::whole = 300000;
         fake::verified = 0;
         CHECK(ota::slots(s) == 2 && is(1, "ota_1", "2.0.0", ota::SlotState::Ready));
         CHECK(ota::slots(s) == 2 && fake::verified == 1);        // the whole image is read only once
+        const int before = fake::boots;
+        CHECK(ota::start_other() && fake::boots == before + 1);  // the version in the other place
         fake::state = ESP_OTA_IMG_ABORTED;
         CHECK(ota::slots(s) == 2 && is(1, "ota_1", "2.0.0", ota::SlotState::Failed));
+        CHECK(!ota::start_other() && fake::boots == before + 1);   // it has failed before
         fake::state = ESP_OTA_IMG_VALID;
         std::swap(fake::own.address, fake::part.address);        // the order stays that of the partitions
         CHECK(ota::slots(s) == 2 && is(1, "ota_0", "1.0.0", ota::SlotState::Active) && is(0, "ota_1", "2.0.0", ota::SlotState::Ready));

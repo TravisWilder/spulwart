@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "inventory.hpp"
 #include "json_alloc.hpp"
+#include "safemode.hpp"
 #include "settings.hpp"
 
 namespace light {
@@ -138,6 +139,7 @@ void task(void *)
 
 bool send(const Cmd &cmd)
 {
+    if (safemode::active()) return false;
     if (g_queue == nullptr) {
         static std::mutex once;
         std::lock_guard<std::mutex> lock(once);

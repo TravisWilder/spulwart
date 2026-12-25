@@ -32,6 +32,7 @@
 #include "net.hpp"
 #include "psa/crypto.h"
 #include "plug.hpp"
+#include "safemode.hpp"
 #include "settings.hpp"
 #include "core/jobctl.hpp"
 #include "core/dry.hpp"
@@ -1235,6 +1236,7 @@ void start()
         g_conn[i].config = load_config(g_conn[i]);
         state::set_configured(i, g_conn[i].config.complete());
     }
+    if (safemode::active()) return;   // configured, but never connected
     for (int i = 0; i < state::kMaxPrinters; i++) {
         // Further printers only cost memory if they are configured.
         if (i > 0 && settings::get_str(settings::printer_key(settings::kPrinterHost, i).c_str()).empty()) continue;
@@ -1242,9 +1244,11 @@ void start()
     }
     // Signing and sending need about 5 KB of stack (measured), and sending can wait for the network: neither belongs
     // in the caller's task (display, MQTT, web). No NVS/flash here, the stack is in PSRAM.
+    // Not bound to a core: a signature is up to a second of pure computing. Bound to core 0, next to Wi-Fi and
+    // web server, it took the idle task's last time there under load, and the watchdog restarted the device.
     g_writes = xQueueCreate(8, sizeof(Write));
-    if (g_writes == nullptr ||
-        xTaskCreatePinnedToCoreWithCaps(write_task, "prn_write", 12288, nullptr, 4, nullptr, 0, MALLOC_CAP_SPIRAM) != pdPASS) {
+    if (g_writes == nullptr || xTaskCreatePinnedToCoreWithCaps(write_task, "prn_write", 12288, nullptr, 4, nullptr,
+                                                               tskNO_AFFINITY, MALLOC_CAP_SPIRAM) != pdPASS) {
         ESP_LOGE(TAG, "Write task not started");
     }
 }
@@ -1255,7 +1259,7 @@ void reload(int printer)
         if (printer >= 0 && cn.index != printer) continue;
         if (cn.task != nullptr) {
             xTaskNotify(cn.task, kNotifyReload, eSetBits);
-        } else if (printer >= 0 && !start_task(cn)) {
+        } else if (printer >= 0 && !safemode::active() && !start_task(cn)) {
             ESP_LOGE(TAG, "Task for printer %d not started", printer + 1);
         }
     }

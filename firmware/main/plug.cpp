@@ -20,6 +20,7 @@
 #include "json_alloc.hpp"
 #include "net.hpp"
 #include "printer.hpp"
+#include "safemode.hpp"
 #include "settings.hpp"
 
 namespace plug {
@@ -304,6 +305,7 @@ void task(void *)
 // Starts the task with the first configured plug and wakes it.
 void wake()
 {
+    if (safemode::active()) return;
     static std::mutex once;
     std::lock_guard<std::mutex> lock(once);
     if (g_task == nullptr) {
@@ -481,6 +483,7 @@ Result turn(int printer, bool on, Block *block, int unit, const char *by)
 {
     if (block != nullptr) *block = Block::None;
     if (host(printer, unit).empty()) return Result::NotConfigured;
+    if (safemode::active()) return Result::SafeMode;
     if (!on) {
         const Block b = plug::block(printer, unit);
         if (block != nullptr) *block = b;

@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "core/care.hpp"
+#include "core/crashloop.hpp"
 #include "core/access.hpp"
 #include "core/update.hpp"
 #include "core/filament.hpp"
@@ -4865,8 +4866,69 @@ static void test_improv()
     CHECK(static_cast<uint8_t>(result_packet(3, {umlaut})[1 + 9 + 2]) == 251);
 }
 
+static void test_crashloop()
+{
+    using namespace core::crashloop;
+    Memory m;
+    memset(&m, 0xA5, sizeof(m));   // RAM after a power cut: anything
+    CHECK(boot(m, Reset::PowerOn) == Start::Normal);
+    CHECK(m.crashes == 0 && m.safe == 0);
+    // Garbage after a crash of a version that did not know this memory: counts as the first crash.
+    memset(&m, 0x5A, sizeof(m));
+    CHECK(boot(m, Reset::Crash) == Start::Normal && m.crashes == 1);
+
+    // Three quick crashes in a row: safe mode. The row starts again there.
+    boot(m, Reset::Restart);
+    CHECK(boot(m, Reset::Crash) == Start::Normal);
+    CHECK(boot(m, Reset::Crash) == Start::Normal);
+    CHECK(boot(m, Reset::Crash) == Start::Safe);
+    CHECK(m.crashes == 0);
+    // It stays through single crashes and after the 5 minutes, and ends with a restart on purpose.
+    CHECK(boot(m, Reset::Crash) == Start::Safe);
+    settled(m);
+    CHECK(m.crashes == 0 && m.safe == 1);
+    CHECK(boot(m, Reset::Crash) == Start::Safe);
+    CHECK(boot(m, Reset::Brownout) == Start::Safe);
+    CHECK(boot(m, Reset::Restart) == Start::Normal);
+    CHECK(m.crashes == 0 && m.safe == 0);
+
+    // A start that lasts ends the row, a restart on purpose and a power cut do as well.
+    boot(m, Reset::Crash);
+    boot(m, Reset::Crash);
+    settled(m);
+    CHECK(boot(m, Reset::Crash) == Start::Normal && m.crashes == 1);
+    boot(m, Reset::Crash);
+    CHECK(boot(m, Reset::Restart) == Start::Normal && m.crashes == 0);
+    boot(m, Reset::Crash);
+    boot(m, Reset::Crash);
+    CHECK(boot(m, Reset::PowerOn) == Start::Normal && m.crashes == 0);
+    // A weak supply neither counts nor ends the row.
+    boot(m, Reset::Crash);
+    boot(m, Reset::Crash);
+    CHECK(boot(m, Reset::Brownout) == Start::Normal && m.crashes == 2);
+    CHECK(boot(m, Reset::Crash) == Start::Safe);
+
+    // Safe mode crashes three times too: the other version, which starts with a clean count.
+    CHECK(boot(m, Reset::Crash) == Start::Safe);
+    CHECK(boot(m, Reset::Crash) == Start::Safe);
+    CHECK(boot(m, Reset::Crash) == Start::OtherSlot);
+    Memory other = m;
+    CHECK(boot(other, Reset::Restart) == Start::Normal && other.crashes == 0 && other.safe == 0);
+    // There is none: safe mode again, and the next try only after three more crashes.
+    no_other(m);
+    CHECK(boot(m, Reset::Crash) == Start::Safe);
+    CHECK(boot(m, Reset::Crash) == Start::Safe);
+    CHECK(boot(m, Reset::Crash) == Start::OtherSlot);
+
+    // A flipped bit: start afresh instead of believing it.
+    no_other(m);
+    m.crashes ^= 2;
+    CHECK(boot(m, Reset::Crash) == Start::Normal && m.crashes == 1);
+}
+
 int main()
 {
+    test_crashloop();
     test_refill();
     test_logring();
     test_roam();

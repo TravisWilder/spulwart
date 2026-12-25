@@ -1,6 +1,11 @@
 // Texts of the web app in German and English. The code contains only keys.
 const T = {
   de: {
+    safe_title: "Abgesicherter Modus.",
+    safe_text: "Das Gerät ist mehrmals kurz nach dem Start abgestürzt. Drucker, Steckdosen, Trocknen, Waage und NFC-Leser sind aus.",
+    safe_log: "Log lesen",
+    safe_leave: "Normal starten",
+    safe_mode: "Im abgesicherten Modus nicht möglich.",
     set_info: "Info",
     info_text: "Eigene Firmware für das WT32-SC01 Plus: verwaltet Filamentspulen mit NFC-Tags, Waage und Bambu-Lab-Drucker.",
     info_project: "Projekt auf GitHub",
@@ -915,6 +920,11 @@ const T = {
     jobs: { IDLE: 'bereit', PREPARE: 'Vorbereitung', RUNNING: 'druckt', PAUSE: 'pausiert', FINISH: 'fertig', FAILED: 'bereit', SLICING: 'slict' },
   },
   en: {
+    safe_title: "Safe mode.",
+    safe_text: "The device crashed several times shortly after starting. Printer, smart plugs, drying, scale and NFC reader are off.",
+    safe_log: "Read the log",
+    safe_leave: "Start normally",
+    safe_mode: "Not possible in safe mode.",
     set_info: "About",
     info_text: "Custom firmware for the WT32-SC01 Plus: manages filament spools with NFC tags, a scale and a Bambu Lab printer.",
     info_project: "Project on GitHub",

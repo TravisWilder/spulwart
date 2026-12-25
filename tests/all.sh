@@ -27,7 +27,7 @@ licenses() { docker/run.sh licenses --check && docker/run.sh licenses --selftest
 # the smart plug (queries immediately) only after the network.
 start_order() {
   awk '/esp_netif_init\(\)/ {n = NR} /net::start\(\)/ {w = NR} /plug::start\(\)/ {p = NR}
-       /::start\(/ && !/diag::|weblog::|heap_mark/ && !s {s = NR}   # diag and weblog open no connection
+       /::start\(/ && !/diag::|weblog::|safemode::|heap_mark/ && !s {s = NR}   # these open no connection
        END {print "netif " n ", first service " s ", net " w ", plug " p; exit !(n && s && w && p && n < s && w < p)}' firmware/main/main.cpp
 }
 

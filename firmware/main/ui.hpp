@@ -10,6 +10,8 @@ namespace ui {
 
 // Must be called with the LVGL lock held.
 void start(lv_display_t *display);
+// Safe mode (safemode.hpp): one plain page with the address and a button instead of everything else.
+void start_safe(lv_display_t *display);
 
 // Turn the display off after this many seconds without a touch; 0 = never.
 // The first tap after that only turns the light on. A newly presented tag

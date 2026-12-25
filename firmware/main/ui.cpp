@@ -5596,14 +5596,9 @@ void on_tick(lv_timer_t *)
 
 }  // namespace
 
-void start(lv_display_t *display)
+namespace {
+void take_settings(lv_display_t *display)
 {
-    g_seen_capture_seq = state::read([](const state::Common &s) { return s.scale.capture_seq; });
-    g_seen_ask_seq = state::read([](const state::Common &s) { return s.scale.ask_seq; });
-    g_seen_bambu_seq = bambu::announce_seq();
-    for (int i = 0; i < state::kMaxPrinters; i++) {
-        state::read_printer(i, [i](const state::Printer &p) { printer_calls(p, g_seen_printer[i]); });
-    }
     const std::string off = settings::get_str(settings::kScreenOff);
     if (!off.empty()) {
         char *end = nullptr;
@@ -5620,12 +5615,50 @@ void start(lv_display_t *display)
     g_display = display;
     g_rotated = settings::get_str(settings::kRotated) == "1";
     if (g_rotated.load()) lv_display_set_rotation(display, LV_DISPLAY_ROTATION_180);
+}
+}  // namespace
+
+void start(lv_display_t *display)
+{
+    g_seen_capture_seq = state::read([](const state::Common &s) { return s.scale.capture_seq; });
+    g_seen_ask_seq = state::read([](const state::Common &s) { return s.scale.ask_seq; });
+    g_seen_bambu_seq = bambu::announce_seq();
+    for (int i = 0; i < state::kMaxPrinters; i++) {
+        state::read_printer(i, [i](const state::Printer &p) { printer_calls(p, g_seen_printer[i]); });
+    }
+    take_settings(display);
     build_main();
     lv_screen_load(g_main);
     lv_display_trigger_activity(nullptr);
     lv_timer_create(on_tick, 250, nullptr);
     lv_display_add_event_cb(display, on_refresh, LV_EVENT_RENDER_START, nullptr);
     lv_display_add_event_cb(display, on_refresh, LV_EVENT_REFR_READY, nullptr);
+}
+
+void start_safe(lv_display_t *display)
+{
+    take_settings(display);
+    lv_obj_t *s = lv_screen_active();
+    lv_obj_set_style_bg_color(s, lv_color_hex(kBg), 0);
+    lv_obj_t *title = label(s, tr(i18n::kSafeTitle), &sw_font_28, kWarn);
+    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 20, 18);
+    lv_obj_t *text = label(s, tr(i18n::kSafeText), &sw_font_20);
+    lv_label_set_long_mode(text, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(text, 440);
+    lv_obj_align(text, LV_ALIGN_TOP_LEFT, 20, 62);
+    lv_obj_t *address = label(s, "", &sw_font_20, kAccent);
+    lv_obj_align(address, LV_ALIGN_BOTTOM_LEFT, 20, -28);
+    lv_obj_align(button(s, tr(i18n::kSafeLeave), on_restart), LV_ALIGN_BOTTOM_RIGHT, -20, -18);
+    const auto show = [](lv_timer_t *t) {
+        char line[64];
+        state::read([&](const state::Common &c) {
+            if (c.net.ip[0] != '\0') snprintf(line, sizeof(line), "http://%s", c.net.ip);
+            else strlcpy(line, tr(c.net.sta_configured ? i18n::kWifiConnecting : i18n::kNoWifi), sizeof(line));
+        });
+        auto *l = static_cast<lv_obj_t *>(lv_timer_get_user_data(t));
+        if (strcmp(lv_label_get_text(l), line) != 0) lv_label_set_text(l, line);
+    };
+    show(lv_timer_create(show, 1000, address));
 }
 
 Scrolling scrolling()

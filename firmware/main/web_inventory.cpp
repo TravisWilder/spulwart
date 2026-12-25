@@ -533,11 +533,7 @@ void register_inventory(httpd_handle_t server)
         {"/api/spool/suggest", HTTP_GET, get_suggest},
     };
     for (const Route &r : routes) {
-        httpd_uri_t uri = {};
-        uri.uri = r.uri;
-        uri.method = r.method;
-        uri.handler = r.handler;
-        httpd_register_uri_handler(server, &uri);
+        add_route(server, r.uri, r.method, r.handler);
     }
 }
 

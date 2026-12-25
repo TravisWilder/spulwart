@@ -115,16 +115,8 @@ esp_err_t post_refresh(httpd_req_t *req)
 
 void register_cali(httpd_handle_t server)
 {
-    httpd_uri_t g = {};
-    g.uri = "/api/cali";
-    g.method = HTTP_GET;
-    g.handler = get_cali;
-    httpd_register_uri_handler(server, &g);
-    httpd_uri_t r = {};
-    r.uri = "/api/cali/refresh";
-    r.method = HTTP_POST;
-    r.handler = post_refresh;
-    httpd_register_uri_handler(server, &r);
+    add_route(server, "/api/cali", HTTP_GET, get_cali);
+    add_route(server, "/api/cali/refresh", HTTP_POST, post_refresh);
 }
 
 }  // namespace web::internal

@@ -211,6 +211,7 @@ extern std::mutex mutex;
 extern Common common;
 Printer *printers();                      // kMaxPrinters entries, in PSRAM
 extern std::atomic<uint8_t> configured;   // one bit per configured printer
+extern const Printer none;                // empty; one for all, a copy per caller cost 2.8 KB of flash each
 }  // namespace detail
 
 constexpr bool valid_printer(int i) { return i >= 0 && i < kMaxPrinters; }
@@ -239,8 +240,10 @@ void update_printer(int i, F &&f)
     detail::common.version++;
 }
 
-// Full copy (about 2 KB) with the requested printer: only on stacks with enough room (user interface, web).
+// Full copy (about 4 KB) with the requested printer: only on stacks with enough room (user interface).
 Snapshot get(int printer = 0);
+// Same into an object that already exists, e.g. in the PSRAM (web): nothing of it on the stack.
+void get(Snapshot &out, int printer);
 
 // Reads under the lock, without a copy; for tasks with a small stack. f must not block.
 template <typename F>
@@ -254,9 +257,8 @@ auto read(F &&f)
 template <typename F>
 auto read_printer(int i, F &&f)
 {
-    static const Printer none;
     std::lock_guard<std::mutex> lock(detail::mutex);
-    return f(valid_printer(i) ? static_cast<const Printer &>(detail::printers()[i]) : none);
+    return f(valid_printer(i) ? static_cast<const Printer &>(detail::printers()[i]) : detail::none);
 }
 
 // Find a slot in the printer's report (the printer in the key is not checked); nullptr = not reported.

@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.41.9. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.42.1. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -196,5 +196,6 @@ Unter **Einstellungen → Sicherung** und **Update**.
 - **Exportieren und importieren:** Einstellungen als Datei mit eigenem Passwort, das Inventar als JSON-Zeilen, wahlweise angehängt oder als Ersatz.
 - **Dateien auf der SD-Karte:** Ansehen und herunterladen im Browser, nur lesend.
 - **Update über den Browser:** Datei hochladen; jeder offene Browser zeigt den Fortschritt und lädt danach neu. Startet die neue Version nicht, kehrt das Gerät zur alten zurück.
+- **Abgesicherter Modus:** Nach drei schnellen Abstürzen hintereinander starten nur WLAN, Web-App, Inventar und Update, damit du die Ursache beheben kannst. Hilft auch das nicht, startet das Gerät die andere Version.
 - **Zwei Versionen auf dem Gerät:** Die Seite **Status** (unter „Technische Details“) und die Einstellungen am Display zeigen beide Plätze für die Firmware, ihre Version und welcher gerade läuft.
 - **Update über das Netz:** Holt signierte Firmware von den Releases des Projekts bei GitHub oder von einer eigenen Adresse mit eigenem Schlüssel. Einmal am Tag sieht das Gerät nach einer neuen Version und meldet sie im Browser und auf dem Display; das lässt sich abschalten. Installiert wird nur, wenn du es anstößt, und nie während eines Drucks.

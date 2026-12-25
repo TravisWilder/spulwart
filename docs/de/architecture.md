@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.41.9; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.42.1; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -29,7 +29,7 @@ Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) 
 | Compiler | GCC 15.2, auf Geschwindigkeit optimiert (`-O2`) |
 | Touch-Oberfläche | LVGL 9 |
 | Weboberfläche | Svelte 5, eine einzige Datei in der Firmware |
-| Größe des Images | rund 2,6 MB, 42 Prozent der Partition sind noch frei |
+| Größe des Images | rund 2,6 MB, 43 Prozent der Partition sind noch frei |
 
 ## Das Firmware-Image
 
@@ -59,7 +59,7 @@ Die 16 MB Flash sind so aufgeteilt:
 
 | Teil von `spulwart.bin` | Größe | Anteil |
 |---|---|---|
-| Eigener Code von Spulwart | 756 KB | 29 % |
+| Eigener Code von Spulwart | 712 KB | 28 % |
 | LVGL mit Schriften und Anbindung des Displays | 419 KB | 16 % |
 | WLAN (von Espressif vorkompiliert) und WPA | 342 KB | 13 % |
 | Verschlüsselung und Zertifikate (Mbed TLS) | 208 KB | 8 % |
@@ -189,6 +189,7 @@ Oft gibt es an beiden Stellen Dateien mit demselben Namen: `core/plug.hpp` kennt
 | `web`, `web_*`, `apikeys` | Webserver, eine Datei je Gebiet der Schnittstelle, Zugriffsschlüssel |
 | `ota`, `updater` | Firmware schreiben, Update von den Releases oder aus eigener Quelle |
 | `events`, `weblog`, `diag`, `crash` | Ereignisliste, Konsolen-Log im PSRAM (64 KB) für die Web-App, Messung von Speicher und Rechenzeit, Absturzbericht, der den Neustart übersteht |
+| `safemode` | Zählt schnelle Abstürze über Neustarts hinweg, startet danach nur das Nötigste oder die andere Version |
 
 ### Beispiel: Eine Spule einlegen
 
@@ -213,7 +214,7 @@ Touch-Oberfläche, Leser und Waage laufen auf Kern 1, das WLAN und die meisten N
 | `usage` | 1 | 1 | 8 KB, PSRAM | Druckdateien, ein Task je Drucker |
 | `printer` | 0 | 5 | 6 KB | Verbindung, ein Task je Drucker |
 | MQTT | beliebig | 5 | 10 KB | Berichte empfangen, ein Task je Drucker |
-| `prn_write` | 0 | 4 | 12 KB, PSRAM | Befehle unterschreiben und senden |
+| `prn_write` | beliebig | 4 | 12 KB, PSRAM | Befehle unterschreiben und senden |
 | Webserver | 0 | 5 | 10 KB | Web-App und Schnittstelle |
 | `ha` | 0 | 3 | 6 KB | Home Assistant, dazu ein eigener MQTT-Task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Steckdosen, nur wenn eine eingerichtet ist |

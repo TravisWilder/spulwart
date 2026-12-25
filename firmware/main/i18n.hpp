@@ -410,6 +410,9 @@ enum Key : uint16_t {
     kFillDone,
     kFillWide,
     kSetReading,
+    kSafeTitle,
+    kSafeText,
+    kSafeLeave,
     kKeyCount
 };
 

@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.41.9. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.42.1. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -196,5 +196,6 @@ Under **Settings → Backup** and **Update**.
 - **Export and import:** Settings as a file with a password of your choice, the inventory as JSON Lines, either added or as a replacement.
 - **Files on the SD card:** View and download them in the browser, read-only.
 - **Update from the browser:** Upload a file; every open browser shows the progress and reloads afterwards. If the new version does not start, the device returns to the old one.
+- **Safe mode:** After three quick crashes in a row only Wi-Fi, web interface, inventory and update start, so that you can fix the cause. If that does not help either, the device starts the other version.
 - **Two versions on the device:** The **Status** page (under “Technical details”) and the settings on the display show both places for the firmware, their versions and which one is running.
 - **Update over the network:** Fetches signed firmware from the project's releases on GitHub, or from an address and with a key of your own. Once a day the device looks for a new version and announces it in the browser and on the display; you can turn that off. It installs only when you tell it to, and never during a print.

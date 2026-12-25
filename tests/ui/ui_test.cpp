@@ -2551,6 +2551,42 @@ int main(int argc, char **argv)
         state::update([](state::Common &s) { s.scale.grams = 0; });
     }
 
+    // Safe mode: one plain page, in both languages, with the address as soon as there is one. The notice of
+    // an update has to work there as well.
+    for (const i18n::Lang lang : {i18n::Lang::De, i18n::Lang::En}) {
+        i18n::set_lang(lang);
+        state::update([](state::Common &s) {
+            s.net.ip[0] = '\0';
+            s.net.sta_configured = true;
+        });
+        lv_obj_t *page = lv_obj_create(nullptr);
+        lv_screen_load(page);
+        ui::start_safe(d);
+        run(300);
+        CHECK(find_text(page, i18n::tr(i18n::kSafeTitle)) && find_text(page, i18n::tr(i18n::kWifiConnecting)));
+        state::update([](state::Common &s) { strlcpy(s.net.ip, "192.0.2.10", sizeof(s.net.ip)); });
+        run(1200);
+        CHECK(find_text(page, "http://192.0.2.10"));
+        CHECK(levels(page) <= 3);
+        // Nothing overlaps and nothing sticks out.
+        const uint32_t n = lv_obj_get_child_count(page);
+        CHECK(n == 4);
+        for (uint32_t i = 0; i < n; i++) {
+            lv_area_t p, q;
+            lv_obj_get_coords(lv_obj_get_child(page, i), &p);
+            CHECK(p.x1 >= 0 && p.y1 >= 0 && p.x2 < W && p.y2 < H);
+            for (uint32_t k = i + 1; k < n; k++) {
+                lv_obj_get_coords(lv_obj_get_child(page, k), &q);
+                CHECK(p.x2 < q.x1 || q.x2 < p.x1 || p.y2 < q.y1 || q.y2 < p.y1);
+            }
+        }
+        shot(lang == i18n::Lang::De ? "90-safe-mode-de" : "90-safe-mode-en");
+        ui::update_begin();
+        CHECK(ui::g_update_shown && find_text(lv_layer_top(), i18n::tr(i18n::kUpdating)));
+        ui::update_end();
+        CHECK(tap(page, i18n::tr(i18n::kSafeLeave)));
+    }
+
     printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail == 0 ? 0 : 1;
 }

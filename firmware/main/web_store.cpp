@@ -84,16 +84,8 @@ esp_err_t post_store(httpd_req_t *req)
 
 void register_store(httpd_handle_t server)
 {
-    httpd_uri_t g = {};
-    g.uri = "/api/store";
-    g.method = HTTP_GET;
-    g.handler = get_store;
-    httpd_register_uri_handler(server, &g);
-    httpd_uri_t p = {};
-    p.uri = "/api/store";
-    p.method = HTTP_POST;
-    p.handler = post_store;
-    httpd_register_uri_handler(server, &p);
+    add_route(server, "/api/store", HTTP_GET, get_store);
+    add_route(server, "/api/store", HTTP_POST, post_store);
 }
 
 }  // namespace web::internal

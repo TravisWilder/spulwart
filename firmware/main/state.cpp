@@ -9,6 +9,7 @@ namespace detail {
 std::mutex mutex;
 Common common;
 std::atomic<uint8_t> configured{0};
+const Printer none{};
 
 Printer *printers()
 {
@@ -34,11 +35,16 @@ void set_configured(int i, bool on)
 Snapshot get(int printer)
 {
     Snapshot out;
+    get(out, printer);
+    return out;
+}
+
+void get(Snapshot &out, int printer)
+{
     std::lock_guard<std::mutex> lock(detail::mutex);
     static_cast<Common &>(out) = detail::common;
     out.index = printer;
-    if (valid_printer(printer)) out.printer = detail::printers()[printer];
-    return out;
+    out.printer = valid_printer(printer) ? detail::printers()[printer] : detail::none;   // nothing left from the call before
 }
 
 const Tray *find_tray(const Printer &p, uint16_t slot)

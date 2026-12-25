@@ -123,6 +123,7 @@ esp_err_t post_switch(httpd_req_t *req)
     switch (plug::turn(id, on, &block, unit)) {
     case plug::Result::Sent: return send_ok(req);
     case plug::Result::NotConfigured: return send_error(req, "404 Not Found", "no_plug");
+    case plug::Result::SafeMode: return send_error(req, "409 Conflict", "safe_mode");
     case plug::Result::Blocked: break;
     }
     return send_error(req, "409 Conflict", (std::string("plug_block_") + core::plug::block_name(block)).c_str());

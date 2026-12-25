@@ -401,7 +401,19 @@ Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähl
 | Waage zeigt Unsinn | Prüfen, ob die Wägezelle frei liegt und nichts streift. Dann neu kalibrieren. |
 | Drucker lehnt eine Einstellung ab | Unter **Drucker-Schreibzugriff** den Test wiederholen. Ohne Sperrliste kennt der Drucker das Zertifikat nach einem Neustart erst wieder, wenn Bambu Studio verbunden war. |
 | `spulwart.local` öffnet sich nicht | Auf der Seite deines Routers die Adresse des Geräts nachsehen und direkt eingeben. Manche Netze leiten solche Namen nicht zwischen Teilnetzen weiter. |
+| „Abgesicherter Modus“ | Das Gerät ist dreimal kurz nach dem Start abgestürzt und läuft jetzt nur mit dem Nötigsten, siehe [Abgesicherter Modus](#abgesicherter-modus). |
 | Weboberfläche ist langsam | Auf der Seite **Status** den WLAN-Empfang ansehen. Bei „schwach“ sucht das Gerät selbst nach einem stärkeren Access Point; der Knopf daneben stößt das sofort an. |
 | Passwort vergessen | Am Display Zahnrad, dann **Einrichtung löschen**. Damit sind WLAN, Drucker und Passwort weg, auch ihre Sicherung auf der SD-Karte. Das Inventar bleibt. |
 
 Was zuletzt geschah, steht im Browser unter **Status → Ereignisse**.
+
+### Abgesicherter Modus
+
+Stürzt das Gerät dreimal hintereinander ab, jeweils in den ersten 5 Minuten nach dem Start, startet es im abgesicherten Modus. Display und Browser sagen das. Dann laufen nur WLAN, Web-App, Inventar, Log und Update. Druckerverbindung, Steckdosen, automatisches Trocknen, Waage, NFC-Leser, Home Assistant, Regallicht und SD-Karte sind aus. Ein AMS, das gerade trocknet, trocknet weiter, denn das steuert der Drucker. Eine Steckdose bleibt, wie sie ist, auch wenn sie nach dem Druck ausgehen sollte.
+
+1. Lies unter **Einstellungen → Log**, was abgestürzt ist: Die Zeile beginnt mit `crash:`.
+2. Hast du zuletzt etwas eingestellt, nimm es zurück. Alle Einstellungen lassen sich ändern.
+3. Spiele ein Update ein, wenn es eines gibt.
+4. Tippe auf **Normal starten**, am Display oder im Browser. Auch ein Update oder Strom aus und wieder an beendet den abgesicherten Modus.
+
+Stürzt das Gerät auch im abgesicherten Modus dreimal ab, startet es die andere Version, die noch auf dem Gerät liegt.

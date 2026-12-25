@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.41.9; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.42.1; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -29,7 +29,7 @@ Source code, tests and documentation were created with the help of artificial in
 | Compiler | GCC 15.2, optimized for speed (`-O2`) |
 | Touch interface | LVGL 9 |
 | Web interface | Svelte 5, one single file inside the firmware |
-| Image size | about 2.6 MB, 42 percent of the partition is still free |
+| Image size | about 2.6 MB, 43 percent of the partition is still free |
 
 ## The firmware image
 
@@ -59,7 +59,7 @@ The 16 MB of flash are divided like this:
 
 | Part of `spulwart.bin` | Size | Share |
 |---|---|---|
-| Spulwart's own code | 756 KB | 29 % |
+| Spulwart's own code | 712 KB | 28 % |
 | LVGL with fonts and display connection | 419 KB | 16 % |
 | Wi-Fi (precompiled by Espressif) and WPA | 342 KB | 13 % |
 | Encryption and certificates (Mbed TLS) | 208 KB | 8 % |
@@ -189,6 +189,7 @@ Often there are files with the same name in both places: `core/plug.hpp` knows t
 | `web`, `web_*`, `apikeys` | Web server, one file per area of the API, access keys |
 | `ota`, `updater` | Write firmware, update from the releases or an own source |
 | `events`, `weblog`, `diag`, `crash` | Event list, console log kept in PSRAM (64 KB) for the web app, memory and CPU measurement, crash report that survives the restart |
+| `safemode` | Counts quick crashes across restarts, then starts only what is essential, or the other version |
 
 ### Example: loading a spool
 
@@ -213,7 +214,7 @@ The touch interface, reader and scale run on core 1, Wi-Fi and most network serv
 | `usage` | 1 | 1 | 8 KB, PSRAM | Print files, one task per printer |
 | `printer` | 0 | 5 | 6 KB | Connection, one task per printer |
 | MQTT | any | 5 | 10 KB | Receive reports, one task per printer |
-| `prn_write` | 0 | 4 | 12 KB, PSRAM | Sign and send commands |
+| `prn_write` | any | 4 | 12 KB, PSRAM | Sign and send commands |
 | Web server | 0 | 5 | 10 KB | Web app and API |
 | `ha` | 0 | 3 | 6 KB | Home Assistant, plus its own MQTT task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Smart plugs, only if one is set up |

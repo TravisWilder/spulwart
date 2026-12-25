@@ -42,6 +42,9 @@ struct Slot {
 // the whole other image once (~0.3 s). Needs a stack in internal RAM.
 int slots(Slot (&out)[2]);
 const char *slot_state_name(SlotState s);
+// Selects the version in the other place for the next start; false = there is none that could be started.
+// It is on trial like after an update: if it does not come up, the device returns to this one.
+bool start_other();
 
 class Writer {
 public:

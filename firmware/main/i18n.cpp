@@ -420,6 +420,9 @@ constexpr Entry kTexts[] = {
     {"Leergewicht bei %d Spulen eingetragen.", "Empty weight entered for %d spools."},
     {"Leergewicht auch für %d andere", "Empty weight for %d others too"},
     {"Spule steckt. Das AMS liest sie noch ein, danach wird das Fach eingestellt", "Spool is in. The AMS is still reading it, the slot is set afterwards"},
+    {"Abgesicherter Modus", "Safe mode"},
+    {"Das Gerät ist mehrmals kurz nach dem Start abgestürzt. Drucker, Steckdosen, Trocknen, Waage und NFC-Leser sind aus. In der Web-App kannst du Einstellungen ändern, das Log lesen und ein Update einspielen.", "The device crashed several times shortly after starting. Printer, smart plugs, drying, scale and NFC reader are off. In the web interface you can change settings, read the log and install an update."},
+    {"Normal starten", "Start normally"},
 };
 static_assert(sizeof(kTexts) / sizeof(kTexts[0]) == kKeyCount, "i18n: text table incomplete");
 

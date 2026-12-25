@@ -15,6 +15,7 @@
 #include "esp_timer.h"
 #include "inventory.hpp"
 #include "nfc.hpp"
+#include "psram.hpp"
 #include "state.hpp"
 #include "web_internal.hpp"
 
@@ -34,7 +35,8 @@ const char *reader_name(state::NfcReader r)
 esp_err_t get_nfc(httpd_req_t *req)
 {
     if (!authorized(req)) return deny(req);
-    const state::Nfc n = state::get().nfc;
+    static state::Nfc &n = keep<state::Nfc>();   // too big for the stack; one request at a time
+    state::read([](const state::Common &s) { n = s.nfc; });
     JsonDocument doc(json_alloc());
     doc["reader"] = reader_name(n.reader);
     doc["firmware"] = n.firmware;
@@ -164,19 +166,9 @@ esp_err_t post_bambu_key(httpd_req_t *req)
 
 void register_nfc(httpd_handle_t server)
 {
-    httpd_uri_t u = {};
-    u.uri = "/api/nfc";
-    u.method = HTTP_GET;
-    u.handler = get_nfc;
-    httpd_register_uri_handler(server, &u);
-    httpd_uri_t w = {};
-    w.uri = "/api/nfc/write";
-    w.method = HTTP_POST;
-    w.handler = post_write;
-    httpd_register_uri_handler(server, &w);
-    w.uri = "/api/nfc/bambu-key";
-    w.handler = post_bambu_key;
-    httpd_register_uri_handler(server, &w);
+    add_route(server, "/api/nfc", HTTP_GET, get_nfc);
+    add_route(server, "/api/nfc/write", HTTP_POST, post_write);
+    add_route(server, "/api/nfc/bambu-key", HTTP_POST, post_bambu_key);
 }
 
 }  // namespace web::internal

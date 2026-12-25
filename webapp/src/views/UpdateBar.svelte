@@ -1,5 +1,6 @@
 <script>
   // Update in progress in the header, even if another browser or a script started it.
+  import { api } from '../lib/api.svelte.js';
   import { live, unsaved } from '../lib/live.svelte.js';
   import { outdated, running } from '../lib/live.js';
   import { t } from '../lib/i18n.svelte.js';
@@ -9,6 +10,14 @@
   let hidden = $state(false);   // message about the result dismissed
   let ask = $state(false);      // there is unsaved input: do not reload automatically
   let seen = $state('');        // announced version dismissed
+  let leaving = $state(false);  // safe mode: restart asked for
+
+  async function leave() {
+    leaving = true;
+    const r = await api('/api/reboot', {});
+    if (!r.ok) leaving = false;
+  }
+  $effect(() => { if (!live.st.safe) leaving = false; });
 
   $effect(() => { if (running(live.st)) hidden = false; });
   $effect(() => {
@@ -28,6 +37,13 @@
   });
 </script>
 
+{#if live.st.safe}
+  <div class="bar warn">
+    <span role="status"><b>{t('safe_title')}</b>{' '}{t('safe_text')}</span>
+    <a class="small" href="#settings/log">{t('safe_log')}</a>
+    <button class="small" onclick={leave} disabled={leaving}>{t('safe_leave')}</button>
+  </div>
+{/if}
 {#if live.st.found && live.st.found !== seen && !text}
   <div class="bar">
     <span role="status">{t('upd_new_bar', { v: live.st.found })}</span>

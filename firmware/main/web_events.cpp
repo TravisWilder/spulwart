@@ -39,11 +39,7 @@ esp_err_t get_events(httpd_req_t *req)
 
 void register_events(httpd_handle_t server)
 {
-    httpd_uri_t u = {};
-    u.uri = "/api/events";
-    u.method = HTTP_GET;
-    u.handler = get_events;
-    httpd_register_uri_handler(server, &u);
+    add_route(server, "/api/events", HTTP_GET, get_events);
 }
 
 }  // namespace web::internal

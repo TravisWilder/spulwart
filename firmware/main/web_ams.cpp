@@ -14,6 +14,7 @@
 #include "core/json_text.hpp"
 #include "inventory.hpp"
 #include "light.hpp"
+#include "psram.hpp"
 #include "slotset.hpp"
 #include "staging.hpp"
 #include "state.hpp"
@@ -98,7 +99,8 @@ esp_err_t get_ams(httpd_req_t *req)
     if (!authorized(req)) return deny(req);
     const int printer = printer_arg(req);
     if (printer < 0) return send_error(req, "404 Not Found", "no_printer");
-    const state::Printer p = state::get(printer).printer;
+    static state::Printer &p = keep<state::Printer>();   // too big for the stack; one request at a time
+    state::read_printer(printer, [](const state::Printer &from) { p = from; });
     JsonDocument doc(json_alloc());
     doc["printer"] = printer;
     put_printers(doc["printers"].to<JsonArray>());
@@ -210,21 +212,9 @@ esp_err_t post_bambu_create(httpd_req_t *req)
 
 void register_ams(httpd_handle_t server)
 {
-    httpd_uri_t g = {};
-    g.uri = "/api/ams";
-    g.method = HTTP_GET;
-    g.handler = get_ams;
-    httpd_register_uri_handler(server, &g);
-    httpd_uri_t a = {};
-    a.uri = "/api/ams/assign";
-    a.method = HTTP_POST;
-    a.handler = post_assign;
-    httpd_register_uri_handler(server, &a);
-    httpd_uri_t b = {};
-    b.uri = "/api/bambu/create";
-    b.method = HTTP_POST;
-    b.handler = post_bambu_create;
-    httpd_register_uri_handler(server, &b);
+    add_route(server, "/api/ams", HTTP_GET, get_ams);
+    add_route(server, "/api/ams/assign", HTTP_POST, post_assign);
+    add_route(server, "/api/bambu/create", HTTP_POST, post_bambu_create);
 }
 
 }  // namespace web::internal
