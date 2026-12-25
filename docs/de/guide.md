@@ -394,7 +394,7 @@ Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähl
 |---|---|
 | Drucker „nicht erreichbar“ | Ist er an? Stimmt die Adresse noch? Steht er in einem anderen Netz, muss dein Router die Verbindung dorthin erlauben. |
 | „Zugangscode falsch“ | Den Code am Drucker neu ablesen und eintragen. Er ändert sich zum Beispiel, wenn du am Drucker einen neuen erzeugst. |
-| NFC-Leser „nicht gefunden“ | Kabel und Stromversorgung prüfen, dann die Schalter am Modul (SPI). Spulwart versucht es alle paar Sekunden neu. |
+| NFC-Leser „nicht gefunden“ | Kabel und Stromversorgung prüfen, dann die Schalter am Modul (SPI). Spulwart versucht es alle paar Sekunden neu. Bis Version 0.41.8 konnte der Leser nach dem Einstecken stumm bleiben; dann hilft ein Neustart am Display. |
 | Tag „nicht beschreibbar“ | Er ist schreibgeschützt oder ein anderer Typ. Zum Beschreiben eignen sich NTAG213, 215 und 216. |
 | Unten am Display steht ein Hinweis zu Leser oder Waage | Darauf tippen. Die Karte erklärt, was du prüfen kannst. |
 | „Filament reicht nicht“ | Der Druck braucht mehr, als auf der Spule ist. Liegt gleiches Filament im AMS, wechselt der Drucker von selbst, wenn dort „Auto-Refill“ eingeschaltet ist. Sonst hält er an, wenn die Spule leer ist. |

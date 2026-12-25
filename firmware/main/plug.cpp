@@ -32,7 +32,12 @@ constexpr int kTimeoutMs = 3000;
 constexpr int kNetWaitS = 60;            // after the start: that long for the Wi-Fi before the first question
 constexpr size_t kMaxAnswer = 8192;      // Gen1 /status about 1.5 KB
 constexpr int64_t kPollUs = 10'000'000;
-constexpr int64_t kRetryUs = 30'000'000; // not reachable
+constexpr int64_t kRetryUs = 15'000'000; // not reachable
+// Over Wi-Fi a connection fails now and then for some seconds (seen on 2026-12-24: 7 to 10 s, both plugs
+// at once). Only so many failures in a row count as "not reachable", until then the last state stands.
+constexpr int kTries = 4;
+constexpr int64_t kAgainUs = 3'000'000;  // … with this pause between them
+constexpr const char *kNoAnswer = "plug_connect";
 constexpr int64_t kSettleUs = 3'000'000; // after switching: the power reading takes a moment to be correct
 
 enum class Want : uint8_t { None, On, Off, AutoOff };   // AutoOff: after the print
@@ -47,6 +52,7 @@ struct Plug {
     Want want = Want::None;
     const char *by = "";       // who wants it (constant text)
     int64_t next_us = 0;
+    int missed = 0;            // polls without an answer in a row, up to kTries
 };
 
 // Only for short accesses, never during a request. Lock order: this one first, then the state lock.
@@ -123,12 +129,12 @@ const char *request(const Access &a, const char *path, bool sign_in, std::string
         cfg.max_authorization_retries = 1;
     }
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    if (c == nullptr) return "plug_connect";
+    if (c == nullptr) return kNoAnswer;
     const esp_err_t err = esp_http_client_perform(c);
     const int status = esp_http_client_get_status_code(c);
     esp_http_client_cleanup(c);
     if (status == 401) return "plug_auth";
-    if (err != ESP_OK) return "plug_connect";
+    if (err != ESP_OK) return kNoAnswer;
     return status == 200 ? "" : "plug_answer";
 }
 
@@ -177,7 +183,12 @@ void serve(int i, Want want, const char *by)
     const char *switch_error = "";
     bool switched = false;
     // Read first: this checks reachability and model; after that, the block as of now applies.
-    const char *error = read_status(a, r);
+    const auto read = [&]() {
+        const char *e = read_status(a, r);
+        // Somebody is waiting for the switching: try again right away instead of dropping the command.
+        return want != Want::None && strcmp(e, kNoAnswer) == 0 ? read_status(a, r) : e;
+    };
+    const char *error = read();
     if (want != Want::None && error[0] == '\0' && r.on != (want == Want::On)) {
         const bool on = want == Want::On;
         if (!on && plug::block(printer, unit) != Block::None) {
@@ -187,7 +198,7 @@ void serve(int i, Want want, const char *by)
             switched = request(a, cp::switch_path(a.device.api, on), a.device.auth, answer)[0] == '\0';
             if (!switched) switch_error = "plug_switch";
             vTaskDelay(pdMS_TO_TICKS(300));
-            error = read_status(a, r);
+            error = read();
         }
     }
 
@@ -195,13 +206,22 @@ void serve(int i, Want want, const char *by)
     const bool ok = error[0] == '\0';
     // Before the lock: autodry calls plug::info and plug::turn with its own lock held.
     const bool dry_more = unit == kPrinterPlug && autodry::info(printer).more;
+    bool lost = false, back = false;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         Plug &p = g_plugs[i];
         if (p.version != version) return;   // settings changed in the meantime: run again right away
-        p.device = ok ? a.device : cp::Device{};   // detect again after an error (device replaced)
-        p.info.known = ok;
-        p.info.error = !ok ? error : switch_error;
+        const int before = p.missed;
+        // Any other error than silence, or silence while switching, counts at once.
+        p.missed = ok ? 0 : want != Want::None || strcmp(error, kNoAnswer) != 0 ? kTries : std::min(before + 1, kTries);
+        const bool wait = !ok && p.missed < kTries;
+        lost = p.missed == kTries && before < kTries;
+        back = ok && before == kTries;
+        if (!wait) {
+            p.device = ok ? a.device : cp::Device{};   // detect again after an error (device replaced)
+            p.info.known = ok;
+            p.info.error = !ok ? error : switch_error;
+        }
         if (p.want == Want::None) p.info.busy = false;
         if (ok) {
             p.info.gen = a.device.api == cp::Api::Gen1 ? 1 : 2;
@@ -215,10 +235,12 @@ void serve(int i, Want want, const char *by)
             v.dry_more = dry_more;
             return p.after.step(v, !ok || r.on, now / 1000000);
         });
-        p.next_us = now + (!ok ? kRetryUs : switched ? kSettleUs : kPollUs);
+        p.next_us = now + (wait ? kAgainUs : !ok ? kRetryUs : switched ? kSettleUs : kPollUs);
         if (due && ok && want == Want::None && p.want == Want::None) p.want = Want::AutoOff;   // right away, with a new check
         keep_after();
     }
+    if (lost) ESP_LOGW(TAG, "Printer %d, AMS %d: smart plug: %s", printer + 1, unit, error);
+    if (back) ESP_LOGI(TAG, "Printer %d, AMS %d: smart plug answers again", printer + 1, unit);
     const bool changed = ok && was_known && was_on != r.on;
     if (switched || changed) {
         const bool on = ok ? r.on : want == Want::On;
@@ -392,6 +414,7 @@ bool configure(int printer, const std::string &host, const std::string *password
         p.device = {};
         p.want = Want::None;
         p.next_us = 0;
+        p.missed = kTries - 1;   // just entered: say at once if nobody answers at this address
         if (extra && host.empty()) p.printer = -1, p.unit = kPrinterPlug;
         keep_after();
     }

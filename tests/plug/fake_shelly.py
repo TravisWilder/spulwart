@@ -1,6 +1,7 @@
 """Mock Shelly Plugs for tests/plug.sh, following the public API documentation.
 8001 Gen1, 8002 Gen1 with password (Basic), 8003 Gen2, 8004 Gen2 with password (Digest, SHA-256),
-8005 other device, 8006 accepts the connection and stays silent, 8007 Gen1 that does not switch."""
+8005 other device, 8006 accepts the connection and stays silent, 8007 Gen1 that does not switch.
+/test/drop: the next n connections end without an answer."""
 import base64, hashlib, json, socket, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -46,6 +47,13 @@ class Plug(BaseHTTPRequestHandler):
         if u.path == "/test/slow":   # from now on every reply to /status takes this long
             s.slow = int(q["ms"]) / 1000
             return self.answer(200, {})
+        if u.path == "/test/drop":
+            s.drop = int(q["n"])
+            return self.answer(200, {})
+        if s.drop > 0:
+            s.drop -= 1
+            self.close_connection = True
+            return
         if u.path == "/shelly":
             return self.answer(200, {"type": "SHPLG-S", "mac": "TEST", "auth": s.kind == "gen1auth", "fw": "test"} if gen1 else
                                {"id": "test", "gen": 3, "auth_en": s.kind == "gen2auth", "app": "PlugSG3"})
@@ -71,7 +79,7 @@ class Plug(BaseHTTPRequestHandler):
 
 for port, kind in ((8001, "gen1"), (8002, "gen1auth"), (8003, "gen2"), (8004, "gen2auth"), (8005, "other"), (8007, "gen1stuck")):
     srv = ThreadingHTTPServer(("127.0.0.1", port), Plug)
-    srv.kind, srv.on, srv.slow = kind, True, 0
+    srv.kind, srv.on, srv.slow, srv.drop = kind, True, 0, 0
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 quiet = socket.create_server(("127.0.0.1", 8006))
 print("ready", flush=True)

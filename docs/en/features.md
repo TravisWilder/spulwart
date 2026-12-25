@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.41.7. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.41.9. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -161,6 +161,7 @@ For Shelly plugs that power the printer and the AMS HT.
 - **Switching off:** Asks for confirmation, and only works when nothing is printing, the nozzle is below 50 °C, no AMS is drying and no firmware is being installed.
 - **Switching off after the print:** Can be chosen for each print. Waits until everything has cooled down. A new print cancels it. _(not yet tested on the device)_
 - **While it is off:** Spulwart does not try to reach the printer. It connects again as soon as the plug is on.
+- **Short Wi-Fi dropouts:** If the plug does not answer once, the last state stays. Only after four failed attempts, about 20 seconds, does it count as not reachable.
 - **AMS HT:** A plug of its own for each AMS HT, switched on the **Status** page. It stays on while the AMS HT is drying; automatic drying switches it by itself when needed. When Spulwart switches the printer off, by hand or after the print, the plugs of its AMS HT go off with it. _(not yet tested on the device)_
 - **Supported devices:** Shelly generation 1, and generation 2 and later, with or without a password. The power in watts is shown if the Shelly measures it.
 

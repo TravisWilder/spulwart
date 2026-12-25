@@ -2,7 +2,8 @@
 //
 // Sources: NXP PN532 User Manual UM0701-02 (frames 6.2, SPI 6.2.5: first byte
 // 01 = write data, 02 = read status, 03 = read data; bit order LSB first,
-// mode 0; IRQ goes low as soon as a response is ready), NXP PN532
+// mode 0; IRQ goes low as soon as a response is ready; start after power-up
+// 3.1.3.3, 3.1.3.8 and 6.3.4.1), NXP PN532
 // data sheet (SPI up to 5 MHz), ESP-IDF "SPI Master Driver"; NXP MIFARE Classic EV1
 // data sheet (authenticating to a sector, reading a block).
 //
@@ -55,6 +56,7 @@ const char *TAG = "nfc";
 constexpr spi_host_device_t kHost = SPI2_HOST;   // SPI3 belongs to the SD card
 constexpr int kClockHz = 1000 * 1000;
 constexpr size_t kBuf = 96;
+constexpr int kWakeMs = 3;   // chip select low before the first command (T_osc_start: a few 100 us, up to 2 ms)
 
 spi_device_handle_t s_dev = nullptr;
 SemaphoreHandle_t s_irq = nullptr;
@@ -95,15 +97,16 @@ void IRAM_ATTR on_irq(void *)
 }
 
 // One SPI transfer with manual chip select (the PN532 needs a moment after the
-// falling edge, especially when waking up).
-bool xfer(size_t len)
+// falling edge; asleep it needs wake_ms, in the same low phase as the command).
+bool xfer(size_t len, int wake_ms = 0)
 {
     spi_transaction_t t = {};
     t.length = len * 8;
     t.tx_buffer = s_tx;
     t.rx_buffer = s_rx;
     gpio_set_level(static_cast<gpio_num_t>(BOARD_PIN_NFC_CS), 0);
-    esp_rom_delay_us(100);
+    if (wake_ms > 0) vTaskDelay(pdMS_TO_TICKS(wake_ms) + 1);
+    else esp_rom_delay_us(100);
     const esp_err_t err = spi_device_polling_transmit(s_dev, &t);
     gpio_set_level(static_cast<gpio_num_t>(BOARD_PIN_NFC_CS), 1);
     return err == ESP_OK;
@@ -147,13 +150,13 @@ bool read_data(size_t n)
     return xfer(n + 1);
 }
 
-bool write_frame(const uint8_t *cmd, size_t n)
+bool write_frame(const uint8_t *cmd, size_t n, int wake_ms = 0)
 {
     s_tx[0] = 0x01;
     const size_t len = pn::build_frame(cmd, n, s_tx + 1, kBuf - 1);
     if (len == 0) return false;
     xSemaphoreTake(s_irq, 0);   // discard an old signal
-    return xfer(len + 1);
+    return xfer(len + 1, wake_ms);
 }
 
 // Abort the running command (ACK from the host, UM0701 6.2.1.3).
@@ -166,9 +169,9 @@ void abort_command()
 }
 
 // Send a command and wait for the ACK.
-bool send(const uint8_t *cmd, size_t n)
+bool send(const uint8_t *cmd, size_t n, int wake_ms = 0)
 {
-    if (!write_frame(cmd, n)) return false;
+    if (!write_frame(cmd, n, wake_ms)) return false;
     if (!wait_ready(50)) return false;
     return read_data(sizeof(pn::kAck)) && pn::is_ack(s_rx + 1, sizeof(pn::kAck));
 }
@@ -181,9 +184,9 @@ bool receive(uint8_t cmd, const uint8_t **payload, size_t *len)
 }
 
 // Command with response. payload points into s_rx and is valid until the next command.
-bool command(const uint8_t *cmd, size_t n, const uint8_t **payload, size_t *len, int timeout_ms)
+bool command(const uint8_t *cmd, size_t n, const uint8_t **payload, size_t *len, int timeout_ms, int wake_ms = 0)
 {
-    if (!send(cmd, n)) return false;
+    if (!send(cmd, n, wake_ms)) return false;
     if (!wait_ready(timeout_ms)) {
         abort_command();
         return false;
@@ -249,26 +252,24 @@ bool init_bus()
 }
 
 // Wake up and configure the reader. Returns the firmware version as text.
+// After power-up the PN532 sleeps in its LowVbat mode. The only way out is SAMConfiguration
+// (normal mode) as the first command, with chip select held low right before it. Up to 0.41.8
+// the version was asked first: after a power cut the reader stayed silent until a restart.
 bool begin(char *fw, size_t cap)
 {
-    // Wake up: hold chip select low for a while (UM0701 6.2.5, "wake up").
-    gpio_set_level(static_cast<gpio_num_t>(BOARD_PIN_NFC_CS), 0);
-    vTaskDelay(pdMS_TO_TICKS(2));
-    gpio_set_level(static_cast<gpio_num_t>(BOARD_PIN_NFC_CS), 1);
-    vTaskDelay(pdMS_TO_TICKS(10));
-
+    const uint8_t sam[] = {pn::kSamConfiguration, 0x01, 0x14, 0x01};   // normal mode, use the IRQ line
     const uint8_t get_fw[] = {pn::kGetFirmwareVersion};
     const uint8_t *p = nullptr;
     size_t len = 0;
     bool ok = false;
     for (int i = 0; i < 3 && !ok; i++) {
-        ok = command(get_fw, 1, &p, &len, 100) && len >= 4 && p[0] == 0x32;
+        ok = command(sam, sizeof(sam), &p, &len, 100, kWakeMs) &&
+             command(get_fw, sizeof(get_fw), &p, &len, 100) && len >= 4 && p[0] == 0x32;
         if (!ok) vTaskDelay(pdMS_TO_TICKS(50));
     }
     if (!ok) return false;
     snprintf(fw, cap, "%u.%u", p[1], p[2]);
-    // SAM: normal mode, use the IRQ line.
-    return simple({pn::kSamConfiguration, 0x01, 0x14, 0x01}) && set_passive_retries(0xFF);
+    return set_passive_retries(0xFF);
 }
 
 // Parse the response to InListPassiveTarget.

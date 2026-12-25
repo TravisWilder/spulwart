@@ -46,7 +46,7 @@ void forget_printer(int printer);          // removes all of its plugs (same res
 
 struct Info {
     bool configured = false;
-    bool known = false;        // state known (last poll succeeded)
+    bool known = false;        // state known; a few polls without an answer do not change that
     bool on = false;
     bool busy = false;         // switching command in progress
     bool fault = false;        // overload or overtemperature

@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.41.7. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.41.9. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -161,6 +161,7 @@ Für Shelly-Zwischenstecker, an denen der Drucker und das AMS HT hängen.
 - **Ausschalten:** Mit Rückfrage und nur, wenn nichts druckt, die Düse unter 50 °C ist, kein AMS trocknet und keine Firmware eingespielt wird.
 - **Nach dem Druck ausschalten:** Je Druck wählbar. Wartet, bis alles abgekühlt ist. Ein neuer Druck hebt es auf. _(am Gerät noch nicht geprüft)_
 - **Solange sie aus ist:** Spulwart versucht nicht, den Drucker zu erreichen. Es verbindet sich wieder, sobald die Steckdose an ist.
+- **Kurze Aussetzer im WLAN:** Antwortet die Steckdose einmal nicht, bleibt der letzte Stand stehen. Erst nach vier vergeblichen Versuchen, etwa 20 Sekunden, gilt sie als nicht erreichbar.
 - **AMS HT:** Eine eigene Steckdose je AMS HT, auf der Seite **Status** schaltbar. Solange es trocknet, bleibt sie an; das automatische Trocknen schaltet sie bei Bedarf selbst. Schaltet Spulwart den Drucker aus, von Hand oder nach dem Druck, gehen die Steckdosen seiner AMS HT mit aus. _(am Gerät noch nicht geprüft)_
 - **Unterstützte Geräte:** Shelly der ersten Generation und ab der zweiten, mit und ohne Passwort. Der Verbrauch in Watt wird angezeigt, wenn der Shelly ihn misst.
 

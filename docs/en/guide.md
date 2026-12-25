@@ -394,7 +394,7 @@ If the web interface can no longer be reached, choose **Update** on the [install
 |---|---|
 | Printer “not reachable” | Is it on? Is the address still right? If it is in a different network, your router must allow the connection to it. |
 | “wrong access code” | Read the code on the printer again and enter it. It changes, for example, when you create a new one on the printer. |
-| NFC reader “not found” | Check the cable and power, then the switches on the module (SPI). Spulwart tries again every few seconds. |
+| NFC reader “not found” | Check the cable and power, then the switches on the module (SPI). Spulwart tries again every few seconds. Up to version 0.41.8 the reader could stay silent after plugging in; a restart on the display helps then. |
 | Tag “not writable” | It is write-protected or a different type. NTAG213, 215 and 216 can be written. |
 | A note about the reader or the scale at the bottom of the display | Tap it. The card explains what you can check. |
 | “Not enough filament” | The print needs more than is left on the spool. If the same filament is in the AMS, the printer switches by itself if “Auto Refill” is on there. Otherwise it pauses when the spool is empty. |

@@ -100,11 +100,18 @@ extern "C" void app_main()
     CHECK(!plug::cut_off(0) && !plug::asking(0));   // without a plug the printer is always tried
 
     // Right after the start there is no network yet: nobody was asked, so nothing is unreachable.
-    plug::configure(0, "127.0.0.1:8001", &none);
+    g_nvs[settings::kPlugHost] = "127.0.0.1:8001";
+    plug::start();
     vTaskDelay(pdMS_TO_TICKS(1000));
     CHECK(!plug::info(0).known && plug::info(0).error[0] == '\0' && plug::asking(0) && !plug::cut_off(0));
+    // The first questions get lost: still "asking", not "not reachable".
+    const auto drop = [](int n) { return system(("python3 -I /work/tests/plug/press.py 8001 drop " + std::to_string(n)).c_str()) == 0; };
+    CHECK(drop(2));
     g_online = true;
-    CHECK(until([] { return plug::info(0).known; }, 400) && !plug::asking(0));   // at once, not after the next pause
+    bool red = false;
+    CHECK(until([&] { red = red || plug::info(0).error[0] != '\0'; return plug::info(0).known; }, 2000) && !red && !plug::asking(0));
+    plug::configure(0, "127.0.0.1:8001", &none);
+    CHECK(until([] { return plug::info(0).known; }, 400));   // at once, not after the next pause
 
     // Both generations without and with password: read, off, on.
     const struct { const char *host; bool auth; int gen; } kinds[] = {
@@ -126,6 +133,24 @@ extern "C" void app_main()
         CHECK(plug::turn(0, true) == plug::Result::Sent && shows(true));
         CHECK(joined() == "plug_on,strom" && !plug::cut_off(0));
     }
+
+    // Over Wi-Fi some answers get lost: three in a row change nothing, the last state stands.
+    plug::configure(0, "127.0.0.1:8001", &none);
+    CHECK(shows(true) && drop(3));
+    bool gone = false;
+    for (int i = 0; i < 250; i++) {   // 50 s of the plug's clock
+        const auto p = plug::info(0);
+        gone = gone || !p.known || !p.on || p.error[0] != '\0' || p.watts < 21;
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    CHECK(!gone && joined().empty());
+    // Silent for good: not reachable, and back by itself.
+    CHECK(drop(1000) && error_is("plug_connect") && !plug::info(0).known);
+    CHECK(drop(0) && shows(true) && plug::info(0).error[0] == '\0' && joined().empty());
+    // Switching survives a lost answer.
+    CHECK(drop(1) && plug::turn(0, false) == plug::Result::Sent && shows(false) && plug::info(0).error[0] == '\0');
+    CHECK(joined() == "plug_off,stromlos");
+    CHECK(plug::turn(0, true) == plug::Result::Sent && shows(true) && joined() == "plug_on,strom");
 
     // Block: the printer is working. And: it only starts while the command is already on its way.
     plug::configure(0, "127.0.0.1:8001", &none);
