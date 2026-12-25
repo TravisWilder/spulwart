@@ -6,7 +6,7 @@
   import { fmt, t } from '../lib/i18n.svelte.js';
   import { printers, several } from '../lib/printers.svelte.js';
   import { withPrinter } from '../lib/printers.js';
-  import { genericFor, kChoices, kToSpool } from '../lib/profiles.js';
+  import { genericFor, genericName, kChoices, kToSpool } from '../lib/profiles.js';
 
   // f: form of the spool dialog (material, subtype, slicer_profile, profile_id)
   let { f, k = $bindable(), slot = null } = $props();
@@ -21,7 +21,9 @@
   // Without an own profile, what the slot currently reports counts, otherwise the generic one.
   const slotProfile = $derived(slot === null ? null : data?.seen.find((s) => s.slot === slot) ?? null);
   const effective = $derived(f.profile_id || slotProfile?.id || auto?.id || '');
-  const nameOf = (id) => own.find((p) => p.id === id)?.name ?? (generic.find((g) => g.id === id) ? t('profile_generic', { m: generic.find((g) => g.id === id).type }) : id);
+  // Name in the slicer; '' = only the identifier is known.
+  const known = (id) => own.find((p) => p.id === id)?.name ?? generic.filter((g) => g.id === id).map(genericName)[0] ?? '';
+  const nameOf = (id) => known(id) || id;
   const seen = $derived.by(() => {
     const m = new Map();
     for (const s of data?.seen ?? []) {
@@ -31,10 +33,11 @@
   });
   const unknown = $derived(f.profile_id && ![...own, ...generic, ...seen].some((p) => p.id === f.profile_id));
 
+  // The name goes with the profile; one typed in by hand stays if the new profile has none.
   function choose(id) {
+    const before = known(f.profile_id), name = known(id);
     f.profile_id = id;
-    const p = own.find((x) => x.id === id);
-    if (p) f.slicer_profile = p.name;
+    if (name || f.slicer_profile === before) f.slicer_profile = name;
   }
 
   // Rebuild the K value choices when the profile or the table changes; the saved choice stays.
@@ -85,7 +88,7 @@
     {#if unknown}<option value={f.profile_id}>{f.slicer_profile || f.profile_id}</option>{/if}
     {#if own.length}<optgroup label={t('profile_own')}>{#each own as p (p.id)}<option value={p.id}>{p.name}</option>{/each}</optgroup>{/if}
     {#if seen.length}<optgroup label={t('profile_seen')}>{#each seen as p (p.id)}<option value={p.id}>{p.id} · {p.type} ({p.name})</option>{/each}</optgroup>{/if}
-    <optgroup label={t('profile_generics')}>{#each generic as g (g.id)}<option value={g.id}>{t('profile_generic', { m: g.type })}</option>{/each}</optgroup>
+    <optgroup label={t('profile_generics')}>{#each generic as g (g.id)}<option value={g.id}>{genericName(g)}</option>{/each}</optgroup>
   </select>
   {#if slotProfile && slotProfile.id !== effective}
     <button type="button" class="small sec gap" onclick={() => choose(slotProfile.id)}>{t('profile_from_slot', { p: nameOf(slotProfile.id), s: slotProfile.name })}</button>

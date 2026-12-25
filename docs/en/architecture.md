@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.42.1; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.44.5; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 

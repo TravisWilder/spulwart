@@ -12,7 +12,7 @@ const spools = [
   { id: 4, material: 'PLA-CF', brand: 'Beispiel', color_name: '', colors: ['#808080'], remaining_g: 750, label_g: 750, count: 4, location: 'Keller', tag: '', note: '' },
   { id: 5, material: 'ABS', brand: '', color_name: '', colors: ['#00aa00'], remaining_g: 0, label_g: 1000, location: '', tag: '', note: '', archived: true },
 ];
-const ctx = { slots: { 2: 'AMS 1-2' }, low: 150 };
+const ctx = { slots: { 2: 'A2' }, low: 150 };
 const ids = (q) => spools.filter((s) => parseFilter(q).test(s, ctx)).map((s) => s.id);
 
 test('words and fields', () => {
@@ -24,7 +24,7 @@ test('words and fields', () => {
   assert.deepEqual(ids('marke:"muster marke" -petg'), [3]);
   assert.deepEqual(ids('"für halter"'), [2]);
   assert.deepEqual(ids('!brand:Beispiel'), [2, 3, 5]);
-  assert.deepEqual(ids('fach:1-2'), [2]);
+  assert.deepEqual(ids('fach:a2'), [2]);
 });
 
 test('numbers, units, dates', () => {

@@ -62,13 +62,17 @@ class Device:
         self.asked = []          # the questions asked
         self.plug = None         # smart plug: {"host", "known", "on", "watts", "after", "block"}
         self.plug_pass = False
-        self.ht = []             # AMS HT with their plugs: {"unit", "name", "host", …}
+        self.ht = []             # AMS with their plugs: {"unit", "name", "host", …}, "same" = shares the plug of that AMS
         self.plan = {"on": False, "ask": False, "days": 127, "from": 1380, "to": 360, "margin": 15}
         self.external = []       # external spools as the printer reports them
         self.history = []        # /api/usage
         self.link = "online"
         self.live = {"version": "0.0.0", "uptime_s": 200000}   # /api/live; plus "update"
         self.gone = False        # does not answer (restart)
+        self.tray_more = {}      # further fields of a tray in /api/status, by its number
+        self.generation = 100    # change counter of the inventory
+        self.spool_reads = 0     # how often the list was fetched
+        self.deleted = set()     # spools missing in the list although a slot still names them
         base = {"material": "PLA", "subtype": "", "brand": "Beispiel", "color_name": "Blau", "colors": ["#203070"], "tag": "", "note": "",
                 "label_g": 1000, "empty_g": -1, "gross_g": -1, "remaining_g": 800, "location": "", "place": 0, "archived": False}
         self.spools = [base | {"id": 1, "out": True}, base | {"id": 2, "out": True, "location": "Regal"},
@@ -90,7 +94,7 @@ class Device:
 
     def status(self):
         online = time.time() >= self.online_at
-        trays = [{"id": i, "slot": i, "name": f"AMS 1-{i + 1}", "loaded": True, "material": "PETG", "color": "#202020"} for i in range(4)]
+        trays = [{"id": i, "slot": i, "name": f"A{i + 1}", "loaded": True, "material": "PETG", "color": "#202020"} | self.tray_more.get(i, {}) for i in range(4)]
         for a in (a for a in self.assigned if a["slot"] < 4):
             sp = next(s for s in self.spools if s["id"] == a["spool_id"])
             trays[a["slot"]] |= {"spool_id": sp["id"], "spool_g": sp["remaining_g"], "spool_full": sp["label_g"], "spool_color": sp["color_name"]}
@@ -108,7 +112,8 @@ class Device:
         if self.plug:
             pr["plug"] = {k: v for k, v in self.plug.items() if k != "host"} | {"control": self.control == "ok"}
             pr["nozzle_c"] = 180
-        ht = [{k: v for k, v in p.items() if k != "host"} | {"control": self.control == "ok"} for p in self.ht if p["host"]]
+        ht = [{k: v for k, v in p.items() if k != "host"} | {"control": self.control == "ok", "units": [x["unit"] for x in self.ht if p["unit"] in (x["unit"], x.get("same"))]}
+              for p in self.ht if p["host"]]
         if ht:
             pr["ht_plugs"] = ht
         pr |= self.printer_more
@@ -131,7 +136,7 @@ class Device:
         if self.gone:
             return route.abort()
         if path == "/api/live":
-            return route.fulfill(json=self.live | {"printers": [p | ({"link": self.link} if p["id"] == 0 else {}) for p in self.brief()]})
+            return route.fulfill(json=self.live | {"inventory": self.generation, "printers": [p | ({"link": self.link} if p["id"] == 0 else {}) for p in self.brief()]})
         if path in ("/api/wifi/reconnect", "/api/reboot"):
             return route.fulfill(json={"ok": True})
         if path == "/api/session":
@@ -160,7 +165,7 @@ class Device:
             return route.fulfill(json={"ok": True})
         if path == "/api/drying":
             return route.fulfill(json={"printers": [{"printer": 0, "name": "Drucker", "on": self.auto["on"], "plug": bool(self.plug), "plan": self.plan, "units": [
-                {"id": 0, "name": "AMS 1", "chosen": self.goal, "suggested": 20, "humidity_pct": 44}] if self.dry else []}]})
+                {"id": 0, "name": "AMS-A", "chosen": self.goal, "suggested": 20, "humidity_pct": 44}] if self.dry else []}]})
         if path == "/api/drying/settings":
             if self.control != "ok" and not self.signed_in:
                 return route.fulfill(status=403, json={"error": "control_locked"})
@@ -210,20 +215,21 @@ class Device:
             self.cfg.update({k: v for k, v in body.items() if k in self.cfg})
             return route.fulfill(json={"ok": True, "restart": False, "logged_out": False})
         if path == "/api/spools":
-            return route.fulfill(json={"spools": self.spools})
+            self.spool_reads += 1
+            return route.fulfill(json={"generation": self.generation, "spools": [s for s in self.spools if s["id"] not in self.deleted]})
         if path == "/api/nfc":
             return route.fulfill(json=self.nfc) if self.nfc else route.fulfill(status=404, json={"error": "not_found"})
         if path == "/api/ams":
-            trays = [{"slot": 0, "name": "AMS 1-1", "loaded": True, "present": True, "material": "PETG", "color": "#202020", "spool": None},
-                     {"slot": 1, "name": "AMS 1-2", "loaded": False, "present": True, "spool": None},
-                     {"slot": 2, "name": "AMS 1-3", "loaded": False, "present": False, "spool": None}]
+            trays = [{"slot": 0, "name": "A1", "loaded": True, "present": True, "material": "PETG", "color": "#202020", "spool": None},
+                     {"slot": 1, "name": "A2", "loaded": False, "present": True, "spool": None},
+                     {"slot": 2, "name": "A3", "loaded": False, "present": False, "spool": None}]
             if nr:
                 for x in trays:
                     x["slot"] += 16 * nr
                 trays[0]["material"] = "ABS"
             for x in trays:
                 x["spool"] = next((s for a in self.assigned if a["slot"] == x["slot"] for s in self.spools if s["id"] == a["spool_id"]), None)
-            return route.fulfill(json={"printer": nr, "printers": self.brief(), "online": True, "units": [{"name": "AMS", "number": 1, "trays": trays}], "external": [], "assigned": self.assigned}
+            return route.fulfill(json={"printer": nr, "printers": self.brief(), "online": True, "units": [{"name": "AMS-A", "number": 1, "trays": trays}], "external": [], "assigned": self.assigned}
                                  | ({"staged": self.staged} if self.staged else {}))
         if path == "/api/nfc/bambu-key":
             if "key" in body and len(body["key"]) != 32:
@@ -235,7 +241,7 @@ class Device:
         if path == "/api/events":
             return route.fulfill(json={"uptime_s": 500, "events": [
                 {"kind": "login_failed", "up": 490, "time": 1767600000, "repeat": 3},
-                {"kind": "assigned", "up": 400, "spool": 7, "slot": "AMS 1-2"}, {"kind": "used", "up": 300, "spool": 7, "value": 123},
+                {"kind": "assigned", "up": 400, "spool": 7, "slot": "A2"}, {"kind": "used", "up": 300, "spool": 7, "value": 123},
                 {"kind": "boot", "up": 1, "text": "crash"}]})
         if path == "/api/cali":
             row = {"extruder": 1, "flow": "S", "diameter": "0.4", "filament": "GFG99"}
@@ -243,7 +249,7 @@ class Device:
             return route.fulfill(json={"signing": True, "age_s": 30 if self.cali_gen > 1 else -1, "generation": self.cali_gen,
                                        "nozzles": [], "rows": rows if self.cali_gen > 1 else [],
                                        "generic": [{"id": "GFL99", "type": "PLA"}, {"id": "GFG99", "type": "PETG"}],
-                                       "seen": [{"id": "P7654321", "type": "PLA", "slot": 1, "name": "AMS 1-2"}]})
+                                       "seen": [{"id": "P7654321", "type": "PLA", "slot": 1, "name": "A2"}]})
         if path == "/api/cali/refresh":
             self.cali_gen += 1
             return route.fulfill(json={"ok": True})
@@ -297,10 +303,14 @@ class Device:
             return route.fulfill(json={"plugs": [{"printer": 0, "name": "Drucker", "host": "", "pass_set": self.plug_pass, "units": self.ht} | (self.plug or {})]
                                        + [{"printer": p["id"], "name": p["name"], "host": "", "pass_set": False, "units": []} for p in self.printers[1:]]})
         if path == "/api/plug":
+            if "same" in body:
+                next(p for p in self.ht if p["unit"] == body["unit"]).update(host="", same=body["same"])
+                return route.fulfill(json={"ok": True})
             if body["host"].startswith("https"):
                 return route.fulfill(status=400, json={"error": "plug_host_bad"})
             if "unit" in body:
                 ht = next(p for p in self.ht if p["unit"] == body["unit"])
+                ht.pop("same", None)
                 ht |= {"host": body["host"], "known": True, "on": True, "watts": 3.2, "gen": 1, "after": "off", "block": ""}
                 return route.fulfill(json={"ok": True})
             self.plug_pass = body.get("pass", "x" if self.plug_pass else "") != ""
@@ -330,7 +340,7 @@ class Device:
         if path == "/api/ams/assign":
             self.assigned = [a for a in self.assigned if a["slot"] != body["slot"] and a["spool_id"] != body["spool_id"]]
             if body["spool_id"]:
-                self.assigned.append(body | {"name": f"AMS 1-{body['slot'] % 16 + 1}"})
+                self.assigned.append(body | {"name": f"A{body['slot'] % 16 + 1}"})
             return route.fulfill(json={"ok": True} | ({"printer": ["sent", "sent", "waiting"][body["slot"] % 16]} if body["spool_id"] else {}))
         if path == "/api/keys" and req.method == "GET":
             return route.fulfill(json={"max": 8, "need_password": not self.signed_in, "keys": self.keys})
@@ -410,7 +420,7 @@ def test_write_access(browser):
     expect(page.get_by_text("Wird aktiviert").first).to_be_visible()
     page.screenshot(path=f"{OUT}/flow-activation.png", full_page=True)
     expect(button).to_be_enabled(timeout=12000)   # without a reload
-    page.get_by_label("Fach", exact=True).select_option(label="AMS 1-3 · PETG")
+    page.get_by_label("Fach", exact=True).select_option(label="A3 · PETG")
     button.click()
     expect(page.get_by_text("Der Drucker hat den Schreibbefehl angenommen.")).to_be_visible(timeout=5000)
     assert dev.posts[-1] == ("/api/printer/ams-filament", {"slot": 2, "echo": True}), dev.posts[-1]
@@ -567,10 +577,15 @@ def test_profile(browser):
     page.get_by_role("button", name="Inventar", exact=True).click()
     page.get_by_role("button", name="Bearbeiten").first.click()
     field = page.get_by_label("Slicer-Profil", exact=True)
-    expect(field.locator("option").first).to_have_text("automatisch: PLA allgemein")
+    expect(field.locator("option").first).to_have_text("automatisch: Generic PLA")
     field.select_option(label="Beispiel PETG")
     page.get_by_text("Weitere Angaben").click()
     expect(page.get_by_label("Profilname (Notiz)")).to_have_value("Beispiel PETG")
+    field.select_option(label="Generic PLA")   # the name goes with the profile, as the slicer calls it
+    expect(page.get_by_label("Profilname (Notiz)")).to_have_value("Generic PLA")
+    field.select_option("")
+    expect(page.get_by_label("Profilname (Notiz)")).to_have_value("")
+    field.select_option(label="Beispiel PETG")
     k = page.get_by_label("K-Wert links, Düse 0,4")
     k.select_option(label="0,031 · PETG zwei")
     k.scroll_into_view_if_needed()
@@ -851,11 +866,45 @@ def test_new_spool(browser):
 
 
 # A changed spool that sits in a slot: the page says what happens at the printer.
+# Added, weighed or given a tag at the display (or in another browser): the open page follows without a reload.
+def test_follow_inventory(browser):
+    dev = Device()
+    dev.nfc = {"scans": 1, "uid": "04aa01", "kind": "NTAG215", "present": False, "age_s": 500, "spool": None, "location": None, "writable": True}
+    page = open_page(browser, dev, "#inventory")
+    rows = page.locator("table tbody tr")
+    expect(rows).to_have_count(3)
+    page.wait_for_timeout(4600)
+    assert dev.spool_reads == 1, f"fetched {dev.spool_reads} times although nothing has changed"
+    dev.nfc = dev.nfc | {"scans": 2, "uid": "04aa02", "present": True, "age_s": 0}
+    expect(page.get_by_text("Unbekannter Tag")).to_be_visible(timeout=4000)
+    dev.spools.append(dev.spools[0] | {"id": 4, "color_name": "Vom Display", "tag": "04aa02"})
+    dev.generation += 1
+    expect(rows).to_have_count(4, timeout=6000)
+    expect(page.get_by_role("cell", name="Vom Display")).to_be_visible()
+    expect(page.locator(".scan")).to_contain_text("4")
+    expect(page.get_by_text("Unbekannter Tag")).to_have_count(0)
+    # While a spool is being edited, the input stays.
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    page.get_by_label("Farbname").fill("Halb getippt")
+    dev.spools.append(dev.spools[0] | {"id": 5, "color_name": "Noch eine"})
+    dev.generation = 7      # the device was restarted: another counter
+    expect(rows).to_have_count(5, timeout=6000)
+    expect(page.get_by_label("Farbname")).to_have_value("Halb getippt")
+    for tab, there in (("#storage", "#6"), ("#overview", "#6")):
+        other = Device()
+        p2 = open_page(browser, other, tab)
+        expect(p2.locator("section").first).to_be_visible()
+        p2.wait_for_timeout(500)
+        other.spools.append(other.spools[1] | {"id": 6, "remaining_g": 50})
+        other.generation += 1
+        expect(p2.get_by_role("link", name=there).first).to_be_visible(timeout=6000)
+
+
 def test_saved_in_slot(browser):
     dev = Device()
-    dev.assigned = [{"spool_id": 1, "slot": 0, "name": "AMS 1-1"}]
+    dev.assigned = [{"spool_id": 1, "slot": 0, "name": "A1"}]
     page = open_page(browser, dev, "#inventory")
-    for result, text in (("sent", "AMS 1-1: Die Werte gehen an den Drucker."), ("printing", "AMS 1-1 druckt gerade."), ("failed", "nicht erreichbar"), ("same", None)):
+    for result, text in (("sent", "A1: Die Werte gehen an den Drucker."), ("printing", "A1 druckt gerade."), ("failed", "nicht erreichbar"), ("same", None)):
         dev.set_result = result
         page.get_by_role("button", name="Bearbeiten").first.click()
         page.get_by_label("Farbname").fill("Neu")
@@ -1105,8 +1154,8 @@ def test_staged(browser):
     page = open_page(browser, dev, "#inventory")
     expect(page.get_by_text("Spule #2 ist bereit")).to_be_visible()
     page.screenshot(path=f"{OUT}/flow-ready.png", full_page=True)
-    dev.staged |= {"slot": 2, "name": "AMS 1-3"}
-    expect(page.get_by_text("Spule #2 steckt in AMS 1-3")).to_be_visible(timeout=8000)   # next poll
+    dev.staged |= {"slot": 2, "name": "A3"}
+    expect(page.get_by_text("Spule #2 steckt in A3")).to_be_visible(timeout=8000)   # next poll
     dev.staged = None
     expect(page.get_by_text("Spule #2 steckt")).to_have_count(0, timeout=8000)
 
@@ -1386,7 +1435,7 @@ def test_printers(browser):
     page.wait_for_timeout(300)
     assert ("/api/ams/assign", {"slot": 16, "spool_id": 1}) in dev.posts, dev.posts
     page.get_by_role("button", name="Bearbeiten").first.click()
-    page.get_by_label("Slicer-Profil", exact=True).select_option(label="PETG allgemein")
+    page.get_by_label("Slicer-Profil", exact=True).select_option(label="Generic PETG")
     k = page.get_by_label("Zweitdrucker · K-Wert links, Düse 0,4")
     k.select_option(label="0,031 · PETG zwei")
     k.scroll_into_view_if_needed()
@@ -1394,6 +1443,7 @@ def test_printers(browser):
     page.get_by_role("button", name="Speichern", exact=True).click()
     page.wait_for_timeout(300)
     body = [b for p, b in dev.posts if p == "/api/spool/save"][0]
+    assert (body["profile_id"], body["slicer_profile"]) == ("GFG99", "Generic PETG"), body
     assert body["k"] == [{"printer": 1, "extruder": 1, "flow": "S", "diameter": "0.4", "k": 0.031, "name": "PETG zwei"}], body["k"]
     page.get_by_role("button", name="Einstellungen").click()
     expect(tabs.get_by_role("link", name="Drucker", exact=True)).to_have_attribute("aria-current", "page")   # still the tab opened last
@@ -1447,25 +1497,53 @@ def test_plug(browser):
     expect(page.get_by_text("Steckdose: an · 22 W")).to_be_visible()
     assert dev.posts[-1] == ("/api/plug/switch", {"printer": 0, "on": True}) and len(asked) == 1, dev.posts[-1]
     # AMS HT with a plug of its own: set up in the menu, switched on the status page, not while it dries.
-    dev.ht = [{"unit": 128, "name": "AMS HT 1", "host": "", "pass_set": False}]
+    dev.ht = [{"unit": 128, "name": "AMS HT-A", "host": "", "pass_set": False}]
     page.get_by_role("button", name="Einstellungen").click()
-    ht = page.locator("form", has=page.get_by_role("heading", name="Steckdose AMS HT 1 (Shelly)"))
+    ht = page.locator("form", has=page.get_by_role("heading", name="Steckdose AMS HT-A (Shelly)"))
     ht.get_by_label("Adresse des Shelly").fill("ht.test")
     ht.get_by_role("button", name="Steckdose speichern").click()
     expect(ht.get_by_text("Shelly der Generation 1, Steckdose an, 3,2 W")).to_be_visible()
     assert dev.posts[-1] == ("/api/plug", {"printer": 0, "unit": 128, "host": "ht.test"}), dev.posts[-1]
     page.screenshot(path=f"{OUT}/flow-plug-ht-setup.png", full_page=True)
     page.get_by_role("button", name="Status", exact=True).click()
-    expect(page.get_by_text("Steckdose AMS HT 1: an · 3,2 W")).to_be_visible()
-    page.get_by_role("button", name="AMS HT 1 ausschalten").click()
-    expect(page.get_by_text("Steckdose AMS HT 1: aus")).to_be_visible()
+    expect(page.get_by_text("Steckdose AMS HT-A: an · 3,2 W")).to_be_visible()
+    page.get_by_role("button", name="AMS HT-A ausschalten").click()
+    expect(page.get_by_text("Steckdose AMS HT-A: aus")).to_be_visible()
     assert dev.posts[-1] == ("/api/plug/switch", {"printer": 0, "unit": 128, "on": False, "confirm": True}), dev.posts[-1]
-    assert asked.pop() == "AMS HT 1 ausschalten? Die Steckdose wird stromlos.", asked
+    assert asked.pop() == "AMS HT-A ausschalten? Die Steckdose wird stromlos.", asked
     page.screenshot(path=f"{OUT}/flow-plug-ht.png")
-    page.get_by_role("button", name="AMS HT 1 einschalten").click()
+    page.get_by_role("button", name="AMS HT-A einschalten").click()
+    # An AMS 2 Pro may have an adapter: nothing to fill in until then. This one hangs on the plug of the AMS HT.
+    dev.ht.insert(0, {"unit": 1, "name": "AMS-B", "host": "", "pass_set": False})
+    page.get_by_role("button", name="Einstellungen").click()
+    two = page.locator("form", has=page.get_by_role("heading", name="Netzteil AMS-B"))
+    expect(two.get_by_label("Hat ein eigenes Netzteil")).not_to_be_checked()
+    expect(two.get_by_role("button")).to_have_count(0)
+    two.get_by_label("Hat ein eigenes Netzteil").check()
+    expect(two.get_by_role("button", name="Steckdose speichern")).to_be_disabled()   # no address yet
+    expect(two.get_by_label("Adresse des Shelly")).to_be_visible()
+    two.get_by_label("Welcher Shelly?").select_option(label="Derselbe wie AMS HT-A")
+    expect(two.get_by_label("Adresse des Shelly")).to_have_count(0)
+    two.get_by_role("button", name="Steckdose speichern").click()
+    expect(two.get_by_text("Gespeichert")).to_be_visible()
+    assert dev.posts[-1] == ("/api/plug", {"printer": 0, "unit": 1, "same": 128}), dev.posts[-1]
+    page.wait_for_timeout(1800)   # the next answers of the device do not reset it
+    expect(two.get_by_label("Welcher Shelly?")).to_have_value("128")
+    page.screenshot(path=f"{OUT}/flow-plug-shared-setup.png", full_page=True)
+    page.get_by_role("button", name="Status", exact=True).click()
+    expect(page.get_by_text("Steckdose AMS-B + AMS HT-A: an · 3,2 W")).to_be_visible()   # one plug, one button
+    expect(page.get_by_role("button", name="AMS-B + AMS HT-A ausschalten")).to_have_count(1)
+    page.screenshot(path=f"{OUT}/flow-plug-shared.png")
+    page.get_by_role("button", name="Einstellungen").click()
+    two.get_by_label("Hat ein eigenes Netzteil").uncheck()
+    two.get_by_role("button", name="Steckdose speichern").click()
+    expect(two.get_by_role("button")).to_have_count(0)
+    assert dev.posts[-1] == ("/api/plug", {"printer": 0, "unit": 1, "host": ""}), dev.posts[-1]
+    dev.ht.pop(0)
+    page.get_by_role("button", name="Status", exact=True).click()
     dev.ht[0]["block"] = "drying"
     expect(page.get_by_text("Das AMS trocknet gerade Filament.")).to_be_visible(timeout=8000)
-    expect(page.get_by_role("button", name="AMS HT 1 ausschalten")).to_have_count(0)
+    expect(page.get_by_role("button", name="AMS HT-A ausschalten")).to_have_count(0)
     # Printing: only "after the print", can be undone.
     dev.job, dev.plug["block"] = "RUNNING", "printing"
     expect(page.get_by_role("button", name="Nach dem Druck ausschalten")).to_be_visible(timeout=8000)
@@ -1500,8 +1578,8 @@ def test_usage(browser):
     # A refill: the spool that ran empty and the one that took over, each with its part.
     dev.history.insert(0, done | {"name": "Nachschub", "time": 1767700000, "items": [{"spool": 4, "g": 23.0, "emptied": True}, {"spool": 5, "g": 31.5, "from_layer": 89}]})
     dev.usage_current = {"active": True, "name": "Laufend", "plate": 1, "percent": 50, "source": "file", "file": "a.3mf", "layers": "ready", "layer": 100, "layer_count": 185,
-                         "lines": [{"slot": 0, "slot_name": "AMS 1-1", "filament": 1, "spool": 4, "grams": 60, "live_g": 23.0, "exact": True},
-                                   {"slot": 256, "slot_name": "AMS 2-1", "filament": 1, "spool": 5, "grams": 60, "live_g": 4.5, "exact": True, "from_layer": 89, "runout": True}],
+                         "lines": [{"slot": 0, "slot_name": "A1", "filament": 1, "spool": 4, "grams": 60, "live_g": 23.0, "exact": True},
+                                   {"slot": 256, "slot_name": "B1", "filament": 1, "spool": 5, "grams": 60, "live_g": 4.5, "exact": True, "from_layer": 89, "runout": True}],
                          "mapping": [0], "switches": []}
     page = open_page(browser, dev, "#status")
     expect(page.get_by_text("Nachschub ab Schicht 89, Spule davor leer gemeldet")).to_be_visible()
@@ -1532,12 +1610,12 @@ def test_usage(browser):
 def test_drying(browser):
     dev = Device()
     page = open_page(browser, dev, "#status")
-    expect(page.get_by_text("AMS 1", exact=True)).to_be_visible()
+    expect(page.get_by_text("AMS-A", exact=True)).to_be_visible()
     expect(page.get_by_role("button", name="Trocknen", exact=True)).to_have_count(0)   # AMS without heater
-    dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "AMS 1-4", "limit_material": "PLA"}
+    dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "A4", "limit_material": "PLA"}
     page.get_by_role("button", name="Trocknen", exact=True).click(timeout=5000)
     dlg = page.get_by_role("dialog")
-    expect(dlg.get_by_text("Höchstens 50 °C, weil in AMS 1-4 PLA steckt.")).to_be_visible()
+    expect(dlg.get_by_text("Höchstens 50 °C, weil in A4 PLA steckt.")).to_be_visible()
     temp = dlg.get_by_label("Temperatur")
     assert (temp.get_attribute("max"), temp.input_value()) == ("50", "45")
     temp.fill("50")
@@ -1582,13 +1660,13 @@ def test_drying(browser):
 def test_autodry_locked(browser):
     # Web access without a password and control not allowed: the drying settings can be read, not changed.
     dev = Device()
-    dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "AMS 1-4", "limit_material": "PLA"}
+    dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "A4", "limit_material": "PLA"}
     dev.control, dev.auto = "locked", {"on": True}
     page = open_page(browser, dev, "#settings/printer/0")
     box = page.get_by_label("Feuchte überwachen und Trocknen vorschlagen")
     expect(box).to_be_checked()
     expect(box).to_be_disabled()
-    expect(page.get_by_label("Ziel für AMS 1")).to_be_disabled()
+    expect(page.get_by_label("Ziel für AMS-A")).to_be_disabled()
     expect(page.get_by_role("button", name="Zeitplan speichern")).to_be_disabled()
     expect(page.get_by_text("Steuern ist gesperrt").first).to_be_visible()
     page.screenshot(path=f"{OUT}/flow-autodry-locked.png", full_page=True)
@@ -1597,13 +1675,13 @@ def test_autodry_locked(browser):
 
 def test_autodry(browser):
     dev = Device()
-    dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "AMS 1-4", "limit_material": "PLA"}
+    dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "A4", "limit_material": "PLA"}
     page = open_page(browser, dev, "#settings/printer/0")
     box = page.get_by_label("Feuchte überwachen und Trocknen vorschlagen")
     expect(box).not_to_be_checked()
     box.check()
     settle(page, lambda: dev.posts[-1] == ("/api/drying/settings", {"printer": 0, "on": True}))
-    goal = page.get_by_label("Ziel für AMS 1")
+    goal = page.get_by_label("Ziel für AMS-A")
     expect(goal.locator("option:checked")).to_have_text("nach Material (20 %)")
     goal.select_option("25")
     settle(page, lambda: dev.posts[-1] == ("/api/drying/settings", {"printer": 0, "unit": 0, "goal": 25}))
@@ -1637,11 +1715,11 @@ def test_autodry(browser):
     dev.auto_unit = {"phase": "idle", "goal": 25}
     expect(page.get_by_text("Überwachung läuft, kein AMS ist zu feucht.")).to_be_visible(timeout=5000)
     dev.auto_unit = {"phase": "idle", "goal": 25, "due_at": 1800000000}
-    expect(page.get_by_text("AMS 1 (44 %, Ziel 25 %): Bleibt es so, kommt der Vorschlag um")).to_be_visible(timeout=5000)
+    expect(page.get_by_text("AMS-A (44 %, Ziel 25 %): Bleibt es so, kommt der Vorschlag um")).to_be_visible(timeout=5000)
     page.screenshot(path=f"{OUT}/flow-autodry-pending.png", full_page=True)
     dev.auto = {"on": True, "due": 1, "queued": 0, "stuck": 0, "cooling": 0, "ready": True}
     dev.auto_unit = {"phase": "due", "goal": 25, "note": "stopped"}
-    expect(page.get_by_text("AMS 1 (44 %, Ziel 25 %)")).to_be_visible(timeout=5000)
+    expect(page.get_by_text("AMS-A (44 %, Ziel 25 %)")).to_be_visible(timeout=5000)
     expect(page.get_by_text("Das letzte Trocknen wurde vorzeitig beendet.")).to_be_visible()
     page.screenshot(path=f"{OUT}/flow-autodry-due.png", full_page=True)
     page.get_by_role("button", name="Trocknen freigeben").click()
@@ -1651,7 +1729,7 @@ def test_autodry(browser):
     window = {"from": int(night.timestamp()), "to": int((night + timedelta(hours=7)).timestamp())}
     dev.auto = {"on": True, "due": 0, "queued": 1, "stuck": 0, "cooling": 0, "ready": False, "plan": "ask", "margin": 15, "wait_window": True} | window
     dev.auto_unit = {"phase": "queued", "goal": 25}
-    expect(page.get_by_text("AMS 1 freigegeben. Es geht im nächsten Zeitfenster los.")).to_be_visible(timeout=5000)
+    expect(page.get_by_text("AMS-A freigegeben. Es geht im nächsten Zeitfenster los.")).to_be_visible(timeout=5000)
     expect(page.get_by_text("Nächstes Zeitfenster morgen von 23:00 bis 06:00 Uhr. Dann trocknet, was du freigegeben hast.")).to_be_visible()
     page.screenshot(path=f"{OUT}/flow-autodry-window.png", full_page=True)
     dev.link = "offline"
@@ -1670,7 +1748,7 @@ def test_autodry(browser):
     dev.auto = {"on": True, "due": 0, "queued": 0, "stuck": 0, "cooling": 0, "ready": True}
     dev.auto_unit = {"phase": "drying", "goal": 25, "heating": True}
     dev.dry |= {"left_min": 719}
-    expect(page.get_by_text("AMS 1 trocknet.")).to_be_visible(timeout=5000)
+    expect(page.get_by_text("AMS-A trocknet.")).to_be_visible(timeout=5000)
     page.get_by_role("button", name="Automatik anhalten").click()
     settle(page, lambda: dev.posts[-1] == ("/api/drying/run", {"printer": 0, "go": False}))
     # Target missed in every stage: advice instead of more heating.
@@ -1742,19 +1820,19 @@ def test_light(browser):
 # Status: weight in the slot, assign a spool, change it, remove the assignment.
 def test_slot_dialog(browser):
     dev = Device()
-    dev.assigned = [{"spool_id": 2, "slot": 1, "name": "AMS 1-2"}]
+    dev.assigned = [{"spool_id": 2, "slot": 1, "name": "A2"}]
     dev.spools[2] |= {"material": "PETG", "color_name": "Schwarz", "colors": ["#202020"], "remaining_g": 455}
     page = open_page(browser, dev, "#status")
     trays = page.locator(".unit .tray")
-    expect(trays.nth(1)).to_contain_text("#2")
+    expect(trays.nth(1)).to_have_attribute("title", re.compile("#2"))
     expect(trays.nth(1)).to_contain_text("800 g")
     trays.nth(0).click()
     dialog = page.locator("dialog")
-    expect(dialog.get_by_role("heading", name="AMS 1-1")).to_be_visible()
+    expect(dialog.get_by_role("heading", name="A1")).to_be_visible()
     picks = dialog.locator(".pick")
     expect(picks).to_have_count(3)
     expect(picks.nth(0)).to_contain_text("#3 PETG")           # matching material first
-    expect(picks.nth(2)).to_contain_text("in AMS 1-2")        # those already in a slot last
+    expect(picks.nth(2)).to_contain_text("in A2")        # those already in a slot last
     expect(dialog.get_by_text("Anderes Material")).to_be_visible()
     page.screenshot(path=f"{OUT}/flow-slot.png")
     dialog.get_by_role("searchbox").fill("blau regal")
@@ -1762,24 +1840,53 @@ def test_slot_dialog(browser):
     dialog.get_by_role("searchbox").fill("")
     picks.nth(0).click()
     expect(page.locator("dialog")).to_have_count(0)
-    expect(page.get_by_text("AMS 1-1: Zugeordnet, die Werte gehen an den Drucker.")).to_be_visible()
+    expect(page.get_by_text("A1: Zugeordnet, die Werte gehen an den Drucker.")).to_be_visible()
     assert dev.posts[-1] == ("/api/ams/assign", {"slot": 0, "spool_id": 3}), dev.posts[-1]
     expect(trays.nth(0)).to_contain_text("455 g")
     page.screenshot(path=f"{OUT}/flow-status-weight.png")
-    trays.nth(0).click()
+    page.get_by_role("button", name="A1: Andere Spule zuweisen").click()
     expect(dialog.locator(".current")).to_contain_text("noch 455 g")
     page.screenshot(path=f"{OUT}/flow-slot-filled.png")
     dialog.get_by_role("button", name="Zuordnung aufheben").click()
     expect(page.locator("dialog")).to_have_count(0)
     assert dev.posts[-1] == ("/api/ams/assign", {"slot": 0, "spool_id": 0}), dev.posts[-1]
-    expect(trays.nth(0)).not_to_contain_text("#3")
+    expect(trays.nth(0)).not_to_contain_text("455 g")
+    # Without a spool there is nothing to exchange: the tile itself opens the list.
+    expect(page.get_by_role("button", name="A1: Andere Spule zuweisen")).to_have_count(0)
+    # Tapping a spool edits it right here; closing or saving leads back to the status.
     trays.nth(1).click()
-    dialog.get_by_role("link", name="Bearbeiten").click()     # opens the spool in the inventory
     expect(page.get_by_label("Farbname")).to_have_value("Blau")
+    expect(dialog.get_by_role("heading", name="Spule 2")).to_contain_text("A2")
+    page.screenshot(path=f"{OUT}/flow-slot-edit.png")
+    dialog.get_by_role("button", name="Schließen").click()
+    expect(page.locator("dialog")).to_have_count(0)
+    expect(trays.nth(1)).to_be_visible()
+    trays.nth(1).click()
+    page.get_by_label("Farbname").fill("Nachtblau")
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    expect(page.locator("dialog")).to_have_count(0)
+    expect(page.get_by_text("A2: Die Werte gehen an den Drucker.")).to_be_visible()
+    assert dev.posts[-1][0] == "/api/spool/save" and dev.posts[-1][1]["id"] == 2 and dev.posts[-1][1]["color_name"] == "Nachtblau", dev.posts[-1]
+    expect(page.get_by_role("button", name="Status")).to_have_class(re.compile("active"))
+    assert page.url.endswith("#status"), page.url
+    # Deleted elsewhere in the meantime: a message instead of an empty dialog.
+    dev.deleted = {2}
+    trays.nth(1).click()
+    expect(page.get_by_text("Spule nicht gefunden.")).to_be_visible()
+    dev.deleted = set()
     # Phone with many spools: header and close button stay visible, the list scrolls.
     dev.spools += [dev.spools[2] | {"id": i, "color_name": "Dunkelgrau mit langem Namen", "note": "Test"} for i in range(4, 24)]
     phone = open_page(browser, dev, "#status", viewport={"width": 390, "height": 780})
-    phone.locator(".unit .tray").nth(1).click()
+    # The weight and its unit share one line inside the spool, long values too.
+    dev.tray_more = {0: {"spool_g": 1000, "spool_full": 1000}, 2: {"spool_g": 1000, "spool_full": 1000, "spool_est": True}, 3: {"remain_pct": 100}}
+    for nr, text in enumerate(("1000 g", "800 g", "≈1000 g", "100 %")):
+        inside = phone.locator(".unit .tray .inside").nth(nr)
+        expect(inside).to_have_text(text, timeout=6000)
+        w, h = inside.evaluate("e => { const r = document.createRange(); r.selectNodeContents(e); const b = r.getBoundingClientRect(); return [b.width, b.height]; }")
+        assert w <= 46 and h < 24, f"{text}: {w} x {h}"
+    phone.locator(".units").scroll_into_view_if_needed()
+    phone.locator(".units").screenshot(path=f"{OUT}/flow-slot-tiles-phone.png")
+    phone.get_by_role("button", name="A2: Andere Spule zuweisen").click()
     expect(phone.locator(".pick")).to_have_count(22)
     phone.locator(".pick").last.scroll_into_view_if_needed()
     expect(phone.locator("dialog").get_by_role("button", name="Schließen")).to_be_in_viewport()
@@ -1916,9 +2023,9 @@ def test_status(browser):
     # Two nozzles and a spool that will not last.
     expect(page.get_by_text("Filament reicht nicht")).to_have_count(0)
     dev.printer_more = {"loaded": {"right": 2, "left": 0}, "short": [
-        {"spool": 7, "slot": 2, "where": "AMS 1-3", "missing_g": 85, "reserve_g": 20, "refill": False},
-        {"spool": 9, "slot": 0, "where": "AMS 1-1", "missing_g": 12, "reserve_g": 640, "refill": True}]}
-    expect(page.get_by_text("Spule #7 (AMS 1-3) reicht nicht: Es fehlen etwa 85 g.")).to_be_visible(timeout=6000)
+        {"spool": 7, "slot": 2, "where": "A3", "missing_g": 85, "reserve_g": 20, "refill": False},
+        {"spool": 9, "slot": 0, "where": "A1", "missing_g": 12, "reserve_g": 640, "refill": True}]}
+    expect(page.get_by_text("Spule #7 (A3) reicht nicht: Es fehlen etwa 85 g.")).to_be_visible(timeout=6000)
     expect(page.get_by_text("Gleiches Filament im AMS: 20 g, das reicht nicht. Der Drucker hält an")).to_be_visible()
     expect(page.get_by_text("Der Drucker wechselt von selbst")).to_be_visible()
     expect(page.get_by_title("Düse rechts")).to_have_text("R")
@@ -1928,10 +2035,11 @@ def test_status(browser):
     expect(page.locator(".head .state")).to_have_text("bereit")
     expect(page.locator(".job")).to_have_count(0)
     # Slots: how full, number and weight, name of the color; without a spool the way to assign one.
-    dev.assigned = [{"spool_id": 2, "slot": 1, "name": "AMS 1-2"}]
+    dev.assigned = [{"spool_id": 2, "slot": 1, "name": "A2"}]
     tray = page.locator(".unit .tray").nth(1)
-    expect(tray).to_contain_text(re.compile(r"#2 · 800 g\s*Blau"), timeout=6000)
-    expect(tray).to_have_attribute("title", re.compile("80 %"))
+    expect(tray).to_contain_text(re.compile(r"800 g\s*PETG\s*Blau"), timeout=6000)
+    expect(tray).to_have_attribute("title", re.compile(r"Spule bearbeiten \(#2\).*80 %"))
+    expect(tray).not_to_contain_text("#")      # the number is only in the tooltip and in the dialog
     expect(page.locator(".unit .tray").first).to_contain_text("zuweisen")
     dev.job, dev.printer_more = "RUNNING", dev.printer_more | {"job_name": "Halterung", "percent": 42, "layer": 12, "total_layers": 80, "remaining_min": 72}
     expect(page.locator(".job")).to_contain_text("Schicht 12 / 80 · Rest 1 h 12 min", timeout=6000)
@@ -2006,8 +2114,8 @@ def test_price(browser):
     assert dev.posts[-1][1]["price"] == 19.9, dev.posts[-1]
     # What a print costs
     dev.usage_current = {"active": True, "name": "Teil", "source": "file", "percent": 40, "layers": "none", "lines": [
-        {"slot": 0, "slot_name": "AMS 1-1", "spool": 2, "grams": 100.0, "live_g": 40.0, "cost": 2.45},
-        {"slot": 1, "slot_name": "AMS 1-2", "spool": 1, "grams": 10.0, "live_g": 4.0}]}
+        {"slot": 0, "slot_name": "A1", "spool": 2, "grams": 100.0, "live_g": 40.0, "cost": 2.45},
+        {"slot": 1, "slot_name": "A2", "spool": 1, "grams": 10.0, "live_g": 4.0}]}
     dev.history = [{"time": 1767600000, "name": "Altes Teil", "outcome": "finished", "source": "layers", "percent": 100, "items": [
         {"spool": 2, "g": 50.0, "cost": 1.23}, {"spool": 3, "g": 10.0, "cost": 0.4}]}]
     page.get_by_role("button", name="Status").click()
@@ -2073,7 +2181,7 @@ def test_labels(browser):
     assert pdf_pages(page) == [(25, 40)], pdf_pages(page)
 
 
-TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_info, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_safe_mode, test_theme, test_price, test_labels)
+TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_follow_inventory, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_info, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_safe_mode, test_theme, test_price, test_labels)
 
 
 def run(test):

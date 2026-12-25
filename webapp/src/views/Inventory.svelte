@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api, today } from '../lib/api.svelte.js';
+  import { followInventory } from '../lib/live.svelte.js';
   import { t, fmt, ui } from '../lib/i18n.svelte.js';
   import SpoolDialog from './SpoolDialog.svelte';
   import LabelDialog from './LabelDialog.svelte';
@@ -15,6 +16,7 @@
   import { COLUMNS, sortSpools } from '../lib/columns.js';
   import { filterOf } from '../lib/route.js';
   import { money, views, loadViews, saveViews, MAX_VIEWS } from '../lib/views.svelte.js';
+  import { editedInSlot } from '../lib/slots.js';
   import { allTags, fillGroups, isStock, toCsv, spoolFromTag, MAX_TAGS } from '../lib/spools.js';
 
   let spools = $state([]);
@@ -28,7 +30,7 @@
   let slots = $state({});   // spool -> slot (from AmsPanel)
   let slotKeys = $state({});   // spool -> identifier of the slot
 
-  async function load() {
+  const load = followInventory(async () => {
     const r = await api('/api/spools');
     if (r.ok) spools = r.data.spools;
     loaded = true;
@@ -39,7 +41,8 @@
       const s = spools.find((x) => x.id === Number(m[1]));
       if (s) editing = s; else error = t('not_found');
     }
-  }
+    return r.data.generation;
+  });
 
   // Weighed spools without an empty weight that the user's other spools of the brand know by now.
   // "Not now" is remembered in this browser, until the brand has a different value.
@@ -62,7 +65,6 @@
   async function point(s) { error = await show({ spool: s.id }); }
 
   const materials = $derived([...new Set(spools.map((s) => s.material))].sort());
-  const brands = $derived([...new Set(spools.map((s) => s.brand).filter(Boolean))].sort());
 
   const filter = $derived(parseFilter(query));
   const ctx = $derived({ slots, low: views.low, care: views.care });
@@ -114,10 +116,9 @@
   }
   const arrow = (key) => (sort.key === key ? (sort.dir > 0 ? ' ▲' : ' ▼') : '');
 
-  let printerMsg = $state({ ok: true, text: '' });   // what happened at the printer if the spool is in a slot
+  let printerMsg = $state({ kind: '', text: '' });   // what happened at the printer if the spool is in a slot
   function saved({ printer, ...s }) {
-    const text = ['sent', 'waiting', 'printing', 'no_profile', 'failed', 'bambu'].includes(printer) ? t('edit_set_' + printer, { slot: slots[s.id] ?? '' }) : '';
-    printerMsg = { ok: !['no_profile', 'failed'].includes(printer), text };
+    printerMsg = editedInSlot(printer, slots[s.id] ?? '');
     const i = spools.findIndex((x) => x.id === s.id);
     if (i >= 0) spools[i] = s; else spools.push(s);
     editing = null;
@@ -176,6 +177,8 @@
   // Tag newly placed on the reader: note above the table (known: open, otherwise create).
   let seenScans = null;
   let scanned = $state(null);
+  // Unknown when it was scanned, but meanwhile it was given to a spool, for example at the display.
+  const scannedSpool = $derived(scanned && (scanned.spool ?? spools.find((s) => allTags(s).includes(scanned.uid)) ?? null));
   $effect(() => {
     const d = nfc.data;
     if (!d) return;
@@ -192,7 +195,6 @@
       query = q;
       history.replaceState(null, '', '#inventory');
     }
-    load();
     loadViews();
     api('/api/locations').then((r) => { if (r.ok) setLight(r.data); });
     return watchNfc();
@@ -248,15 +250,15 @@
   </div>
   {#each filter.errors as e, i (i)}<div class="hint flt-err">{t(e.key, { w: e.word })}</div>{/each}
   {#if error}<div class="msg err">{error}</div>{/if}
-  {#if printerMsg.text}<div class={['msg', printerMsg.ok ? 'ok' : 'err']} role="status">{printerMsg.text}</div>{/if}
+  {#if printerMsg.text}<div class={['msg', printerMsg.kind]} role="status">{printerMsg.text}</div>{/if}
   {#if scanned}
     <div class="callout ok row scan">
       {#if scanned.location}
         <span>{t('loc_tag_seen', { name: scanned.location })}</span>
         <a class="small" href="#storage" onclick={() => (scanned = null)}>{t('loc_open')}</a>
-      {:else if scanned.spool}
-        <span>{t('tag_seen_known', { id: scanned.spool.id })}: {scanned.spool.material} {scanned.spool.brand} {scanned.spool.color_name}</span>
-        <button class="small" onclick={() => { editing = spools.find((x) => x.id === scanned.spool.id) || scanned.spool; scanned = null; }}>{t('edit')}</button>
+      {:else if scannedSpool}
+        <span>{t('tag_seen_known', { id: scannedSpool.id })}: {scannedSpool.material} {scannedSpool.brand} {scannedSpool.color_name}</span>
+        <button class="small" onclick={() => { editing = spools.find((x) => x.id === scannedSpool.id) || scannedSpool; scanned = null; }}>{t('edit')}</button>
       {:else}
         <span>{t('tag_seen_unknown', { uid: scanned.uid, kind: scanned.kind })}</span>
         {#if tagText(scanned.ndef)}
@@ -356,7 +358,7 @@
 </section>
 
 {#if editing}
-  <SpoolDialog spool={editing} {materials} {brands} {spools} slot={slotKeys[editing.id] ?? null} slotName={slots[editing.id] ?? ''} onsaved={saved} onclose={() => (editing = null)} />
+  <SpoolDialog spool={editing} {spools} slot={slotKeys[editing.id] ?? null} slotName={slots[editing.id] ?? ''} onsaved={saved} onclose={() => (editing = null)} />
 {/if}
 
 {#if labels}<LabelDialog spools={shown} onclose={() => (labels = false)} />{/if}

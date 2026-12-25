@@ -6,6 +6,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "ams.hpp"
 #include "autodry.hpp"
 #include "core/light.hpp"
 #include "esp_attr.h"
@@ -40,11 +41,13 @@ constexpr int kTries = 4;
 constexpr int64_t kAgainUs = 3'000'000;  // … with this pause between them
 constexpr const char *kNoAnswer = "plug_connect";
 constexpr int64_t kSettleUs = 3'000'000; // after switching: the power reading takes a moment to be correct
+constexpr const char *kSame = "=";       // in the settings, instead of an address: "=128" shares the plug of that AMS
 
 enum class Want : uint8_t { None, On, Off, AutoOff };   // AutoOff: after the print
 
 struct Plug {
-    int printer = -1, unit = kPrinterPlug;   // whom it supplies; printer -1 = free (AMS HT only)
+    int printer = -1, unit = kPrinterPlug;   // whom it supplies; printer -1 = free (AMS only)
+    int same = -1;             // AMS whose plug it shares; then without an address of its own
     std::string host, password;
     uint32_t version = 0;      // increases with every change of the settings
     Info info;
@@ -86,8 +89,8 @@ void keep_after()
     g_rtc_after.check = checksum(g_rtc_after);
 }
 
-// Index of a plug, -1 = none. Call with g_mutex held.
-int find(int printer, int unit)
+// Place of a printer or an AMS, -1 = none. Call with g_mutex held.
+int place(int printer, int unit)
 {
     if (!state::valid_printer(printer)) return -1;
     if (unit == kPrinterPlug) return printer;
@@ -95,6 +98,13 @@ int find(int printer, int unit)
         if (g_plugs[i].printer == printer && g_plugs[i].unit == unit) return i;
     }
     return -1;
+}
+
+// Place of the plug itself: with a shared one that of the other AMS. -1 = none. Call with g_mutex held.
+int find(int printer, int unit)
+{
+    const int i = place(printer, unit);
+    return i < 0 || g_plugs[i].same < 0 ? i : place(printer, g_plugs[i].same);
 }
 
 struct Access {
@@ -161,6 +171,15 @@ const char *read_status(Access &a, cp::Reading &r)
         return "plug_answer";
     }
     return "";
+}
+
+// Whose plug it is, for the log: "Printer 1" or "Printer 1, AMS-B".
+void owner(int printer, int unit, char *out, size_t cap)
+{
+    const int n = snprintf(out, cap, "Printer %d", printer + 1);
+    if (unit == kPrinterPlug || n < 0 || static_cast<size_t>(n) + 2 >= cap) return;
+    out[n] = ',', out[n + 1] = ' ';
+    ams::unit_name(unit, out + n + 2, cap - n - 2);
 }
 
 // One round for one plug: optionally switch, then read the state.
@@ -240,20 +259,22 @@ void serve(int i, Want want, const char *by)
         if (due && ok && want == Want::None && p.want == Want::None) p.want = Want::AutoOff;   // right away, with a new check
         keep_after();
     }
-    if (lost) ESP_LOGW(TAG, "Printer %d, AMS %d: smart plug: %s", printer + 1, unit, error);
-    if (back) ESP_LOGI(TAG, "Printer %d, AMS %d: smart plug answers again", printer + 1, unit);
+    char whose[32];
+    owner(printer, unit, whose, sizeof(whose));
+    if (lost) ESP_LOGW(TAG, "%s: smart plug: %s", whose, error);
+    if (back) ESP_LOGI(TAG, "%s: smart plug answers again", whose);
     const bool changed = ok && was_known && was_on != r.on;
     if (switched || changed) {
         const bool on = ok ? r.on : want == Want::On;
         if (!switched) by = "extern";
         else if (want == Want::AutoOff) by = "auto";
-        ESP_LOGI(TAG, "Printer %d, AMS %d: smart plug %s %s", printer + 1, unit, on ? "on" : "off", by);
+        ESP_LOGI(TAG, "%s: smart plug %s %s", whose, on ? "on" : "off", by);
         events::add(on ? events::Kind::PlugOn : events::Kind::PlugOff,
-                    {.value = unit == kPrinterPlug ? 0 : unit, .printer = printer, .text = by});
+                    {.value = unit == kPrinterPlug ? 0 : unit < 128 ? unit + 1 : unit, .printer = printer, .text = by});
         if (unit == kPrinterPlug) printer::power_changed(printer, on);
     }
-    // An AMS HT is of no use without its printer (decided by the user, 0.37.3): when the printer's plug is
-    // switched off from here, by hand or by itself, the plugs of its AMS HT follow, whoever switched
+    // An AMS is of no use without its printer (decided by the user, 0.37.3): when the printer's plug is
+    // switched off from here, by hand or by itself, the plugs of its AMS follow, whoever switched
     // them on. Not when the printer was switched off elsewhere: the reason is unknown then. The
     // printer's plug only goes off while nothing dries, so nothing is cut short.
     if (switched && unit == kPrinterPlug && ok && !r.on) {
@@ -345,6 +366,7 @@ void start()
         for (int i = 0; i < kPlugs; i++) {
             Plug &p = g_plugs[i];
             p.host = settings::get_str(host_key(i).c_str());
+            p.same = -1;
             if (i >= state::kMaxPrinters && !p.host.empty()) {
                 int printer = -1, unit = -1, n = 0;
                 const bool ok = sscanf(p.host.c_str(), "%d:%d:%n", &printer, &unit, &n) == 2 && n > 0 &&
@@ -352,6 +374,14 @@ void start()
                 p.host = ok ? p.host.substr(n) : "";
                 p.printer = p.host.empty() ? -1 : printer;
                 p.unit = p.host.empty() ? kPrinterPlug : unit;
+                if (p.host.starts_with(kSame)) {
+                    if (sscanf(p.host.c_str() + 1, "%d", &p.same) != 1) p.same = -1, p.printer = -1;
+                    p.host.clear();
+                }
+                // Up to 0.42.1 the same address could be entered for two AMS: they share the plug from now on.
+                for (int k = state::kMaxPrinters; k < i && !p.host.empty(); k++) {
+                    if (g_plugs[k].printer == printer && g_plugs[k].host == p.host) p.same = g_plugs[k].unit, p.host.clear();
+                }
             }
             if (!valid_host(p.host)) p.host.clear();
             p.info.configured = !p.host.empty();
@@ -361,6 +391,12 @@ void start()
             if (i < state::kMaxPrinters && kept && g_rtc_after.state[i] <= static_cast<uint8_t>(After::WaitCool)) {
                 p.after.restore(static_cast<After>(g_rtc_after.state[i]));
             }
+        }
+        // Refers to an AMS without a plug: forget it.
+        for (int i = state::kMaxPrinters; i < kPlugs; i++) {
+            Plug &p = g_plugs[i];
+            const int k = p.same < 0 ? i : place(p.printer, p.same);
+            if (k < 0 || g_plugs[k].host.empty()) p.printer = -1, p.unit = kPrinterPlug, p.same = -1;
         }
         keep_after();
     }
@@ -381,69 +417,140 @@ bool password_set(int printer, int unit)
     return i >= 0 && !g_plugs[i].password.empty();
 }
 
-bool configure(int printer, const std::string &host, const std::string *password, int unit)
+namespace {
+
+// Fills a place: first the settings, then the memory. Neither an address nor "same": it becomes free.
+void put(int i, int printer, int unit, int same, const std::string &host, const std::string &password)
 {
-    if (!state::valid_printer(printer) || !valid_host(host)) return false;
-    int i;
-    {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        i = find(printer, unit);
-        for (int k = state::kMaxPrinters; k < kPlugs && i < 0 && !host.empty(); k++) {
-            if (g_plugs[k].printer < 0) i = k;
-        }
-        if (i >= state::kMaxPrinters && !host.empty()) g_plugs[i].printer = printer, g_plugs[i].unit = unit;   // taken
-    }
-    if (i < 0) return host.empty();
-    const auto store = [&](const std::string &k, const std::string &v) {
+    const auto store = [](const std::string &k, const std::string &v) {
         if (v.empty()) settings::erase(k.c_str());
         else settings::set_str(k.c_str(), v);
     };
-    // The password belongs to the plug: it is forgotten together with it.
-    const std::string none;
-    if (host.empty()) password = &none;
-    const bool extra = i >= state::kMaxPrinters;
-    store(host_key(i), extra && !host.empty() ? std::to_string(printer) + ":" + std::to_string(unit) + ":" + host : host);
-    if (password != nullptr) store(pass_key(i), *password);
+    const bool extra = i >= state::kMaxPrinters, empty = host.empty() && same < 0;
+    const std::string what = same < 0 ? host : kSame + std::to_string(same);
+    store(host_key(i), extra && !empty ? std::to_string(printer) + ":" + std::to_string(unit) + ":" + what : what);
+    store(pass_key(i), password);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    Plug &p = g_plugs[i];
+    if (extra) p.printer = empty ? -1 : printer, p.unit = empty ? kPrinterPlug : unit;
+    if (p.host != host) p.after.disarm();
+    p.host = host;
+    p.password = password;
+    p.same = same;
+    p.version++;
+    p.info = {};
+    p.info.configured = !host.empty();
+    p.device = {};
+    p.want = Want::None;
+    p.next_us = 0;
+    p.missed = kTries - 1;   // just entered: say at once if nobody answers at this address
+    keep_after();
+}
+
+// The AMS gives up its plug. Those that share it go to the plug of "to"; without one, the first of them keeps it.
+void hand_over(int printer, int unit, int to)
+{
+    for (int k = state::kMaxPrinters; k < kPlugs; k++) {
+        int who;
+        std::string host, password;
+        {
+            std::lock_guard<std::mutex> lock(g_mutex);
+            const Plug &p = g_plugs[k];
+            if (p.printer != printer || p.same != unit) continue;
+            who = p.unit;
+            if (const int old = place(printer, unit); to < 0 && old >= 0) host = g_plugs[old].host, password = g_plugs[old].password;
+        }
+        put(k, printer, who, to, host, password);
+        if (to < 0) to = who;
+    }
+}
+
+// The place of this AMS, or a free one; -1 = all taken. Call with g_mutex held.
+int place_or_free(int printer, int unit)
+{
+    int i = place(printer, unit);
+    for (int k = state::kMaxPrinters; k < kPlugs && i < 0; k++) {
+        if (g_plugs[k].printer < 0) i = k;
+    }
+    return i;
+}
+
+}  // namespace
+
+Set configure(int printer, const std::string &host, const std::string *password, int unit)
+{
+    if (!state::valid_printer(printer) || !valid_host(host)) return Set::Invalid;
+    int i, twin = -1;
+    std::string pass;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        Plug &p = g_plugs[i];
-        if (p.host != host) p.after.disarm();
-        p.host = host;
-        if (password != nullptr) p.password = *password;
-        p.version++;
-        p.info = {};
-        p.info.configured = !host.empty();
-        p.device = {};
-        p.want = Want::None;
-        p.next_us = 0;
-        p.missed = kTries - 1;   // just entered: say at once if nobody answers at this address
-        if (extra && host.empty()) p.printer = -1, p.unit = kPrinterPlug;
-        keep_after();
+        i = host.empty() ? place(printer, unit) : place_or_free(printer, unit);
+        for (int k = 0; k < kPlugs && !host.empty(); k++) {
+            if (k == i || g_plugs[k].host != host) continue;
+            if (unit == kPrinterPlug || k < state::kMaxPrinters || g_plugs[k].printer != printer) return Set::Taken;
+            twin = g_plugs[k].unit;
+        }
+        if (i >= 0) pass = g_plugs[i].password;
     }
-    if (!host.empty()) wake();
-    return true;
+    if (twin >= 0) return share(printer, unit, twin);
+    if (i < 0) return host.empty() ? Set::Ok : Set::Full;
+    // The password belongs to the plug: it is forgotten together with it.
+    if (host.empty()) pass.clear();
+    else if (password != nullptr) pass = *password;
+    if (host.empty() && unit != kPrinterPlug) hand_over(printer, unit, -1);
+    put(i, printer, unit, -1, host, pass);
+    if (!host.empty() || g_task != nullptr) wake();
+    return Set::Ok;
+}
+
+Set share(int printer, int unit, int with)
+{
+    if (!state::valid_printer(printer) || unit < 0 || with < 0 || with == unit) return Set::Invalid;
+    int i;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        const int k = find(printer, with);   // the other one may share a plug itself
+        if (k < 0 || g_plugs[k].unit == unit) return Set::Invalid;
+        with = g_plugs[k].unit;
+        i = place_or_free(printer, unit);
+    }
+    if (i < 0) return Set::Full;
+    hand_over(printer, unit, with);
+    put(i, printer, unit, with, "", "");
+    return Set::Ok;
 }
 
 void forget_printer(int printer)
 {
     configure(printer, "", nullptr);
     for (int i = state::kMaxPrinters; i < kPlugs; i++) {
-        int unit;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
             if (g_plugs[i].printer != printer) continue;
-            unit = g_plugs[i].unit;
         }
-        configure(printer, "", nullptr, unit);
+        put(i, -1, kPrinterPlug, -1, "", "");
     }
+}
+
+std::vector<int> sharing(int printer, int unit)
+{
+    std::vector<int> out;
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const int plug = unit < 0 ? -1 : find(printer, unit);
+    for (int i = state::kMaxPrinters; i < kPlugs && plug >= 0; i++) {
+        if (g_plugs[i].printer == printer && find(printer, g_plugs[i].unit) == plug) out.push_back(g_plugs[i].unit);
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 Block block(int printer, int unit)
 {
-    return state::read_printer(printer, [unit](const state::Printer &p) {
+    const std::vector<int> on_it = sharing(printer, unit);
+    return state::read_printer(printer, [&](const state::Printer &p) {
         if (unit == kPrinterPlug) return cp::off_block(view_of(p));
         for (int i = 0; i < p.unit_count && p.link == state::PrinterLink::Online; i++) {
-            if (p.units[i].id == unit && p.units[i].dry_min > 0) return Block::Drying;
+            if (p.units[i].dry_min > 0 && std::find(on_it.begin(), on_it.end(), p.units[i].id) != on_it.end()) return Block::Drying;
         }
         return Block::None;
     });
@@ -464,7 +571,10 @@ Info info(int printer, int unit)
 {
     std::lock_guard<std::mutex> lock(g_mutex);
     const int i = find(printer, unit);
-    return i < 0 ? Info{} : g_plugs[i].info;
+    if (i < 0) return {};
+    Info out = g_plugs[i].info;
+    out.unit = g_plugs[i].unit;
+    return out;
 }
 
 bool cut_off(int printer)

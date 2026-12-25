@@ -1,5 +1,5 @@
 <script>
-  // Header of the printer view: state, temperatures and the smart plugs (the printer's and those of its AMS HT,
+  // Header of the printer view: state, temperatures and the smart plugs (the printer's and those of its AMS,
   // printer.ht_plugs) with small buttons. The device decides whether switching off is allowed.
   import { api } from '../lib/api.svelte.js';
   import { t, tJob, tLink, fmt } from '../lib/i18n.svelte.js';
@@ -17,7 +17,7 @@
   // A finished print keeps its name; while printing it is in the box below.
   const last = $derived(online && printer.job_state === 'FINISH' ? printer.job_name : '');
   const plugs = $derived([
-    ...(printer.ht_plugs ?? []).map((p) => ({ p, ht: true, name: unitName(p.unit) })),
+    ...(printer.ht_plugs ?? []).map((p) => ({ p, ht: true, name: (p.units ?? [p.unit]).map(unitName).join(' + ') })),
     ...(printer.plug ? [{ p: printer.plug, ht: false, name: '' }] : []),
   ].map((x) => ({ ...x, actions: plugActions(x.p), note: noteOf(x.p) })));
   const locked = $derived(plugs.some((x) => !x.p.control && x.actions.length));

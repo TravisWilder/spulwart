@@ -423,7 +423,11 @@ void sync_printer_configs(esp_mqtt_client_handle_t client, const Config &c)
 
 void slot_entity(const Config &c, uint16_t slot, core::ha::Entity &e, char *obj, char *topic, char *name)
 {
-    ams::slot_name(slot, name, 16);
+    // Among the other sensors of a house "B4" alone says nothing: "AMS B4", with several printers "P2 AMS B4".
+    char s[12], p[8] = "";
+    ams::short_name(slot, s, sizeof(s));
+    if (state::several()) snprintf(p, sizeof(p), "P%d ", core::slot::printer_of(slot) + 1);
+    snprintf(name, 24, "%s%s%s", p, core::slot::external(slot) ? "" : "AMS ", s);
     e = core::ha::slot_entity(slot, name, obj, 16, topic, 16);
     (void)c;
 }
@@ -439,7 +443,7 @@ void publish_all_configs(esp_mqtt_client_handle_t client, const Config &c, const
     g_configured_slots.clear();
     for (const SlotInfo &si : slots) {
         core::ha::Entity e;
-        char obj[16], topic[16], name[16];
+        char obj[16], topic[16], name[24];
         slot_entity(c, si.slot, e, obj, topic, name);
         publish_config(client, c, e);
         g_configured_slots.push_back(si.slot);
@@ -455,7 +459,7 @@ void sync_slot_configs(esp_mqtt_client_handle_t client, const Config &c, const s
         for (uint16_t s : g_configured_slots) known |= s == si.slot;
         if (known) continue;
         core::ha::Entity e;
-        char obj[16], topic[16], name[16];
+        char obj[16], topic[16], name[24];
         slot_entity(c, si.slot, e, obj, topic, name);
         publish_config(client, c, e);
         g_configured_slots.push_back(si.slot);
@@ -471,7 +475,7 @@ void sync_slot_configs(esp_mqtt_client_handle_t client, const Config &c, const s
             continue;
         }
         core::ha::Entity e;
-        char obj[16], topic[16], name[16];
+        char obj[16], topic[16], name[24];
         slot_entity(c, *it, e, obj, topic, name);
         publish(client, core::ha::config_topic(c.prefix.c_str(), d, e), "", true, 1);
         publish(client, core::ha::state_topic(d, e), "", true, 0);
@@ -540,7 +544,7 @@ void unpublish(esp_mqtt_client_handle_t client, const Config &c)
     for (size_t i = 0; i < n; i++) publish(client, core::ha::config_topic(c.prefix.c_str(), d, list[i]), "", true, 1);
     for (uint16_t slot : g_configured_slots) {
         core::ha::Entity e;
-        char obj[16], topic[16], name[16];
+        char obj[16], topic[16], name[24];
         slot_entity(c, slot, e, obj, topic, name);
         publish(client, core::ha::config_topic(c.prefix.c_str(), d, e), "", true, 1);
         publish(client, core::ha::state_topic(d, e), "", true, 0);

@@ -77,6 +77,7 @@ struct Unit {                    // an AMS as the printer last reported it
     bool blocked = false;        // the printer reports an obstacle (dry::why)
     bool power = false;          // the obstacle is only the power: goes away when others are done
     bool in_use = false;         // the running print takes filament from it
+    bool dark = false;           // its own power adapter is off and about to be switched on: no start before that
     static constexpr int kNoTemp = -1000;
 };
 struct View {

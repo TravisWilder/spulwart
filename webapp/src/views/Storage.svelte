@@ -2,6 +2,7 @@
   import Swatches from './Swatches.svelte';
   import { onMount, tick } from 'svelte';
   import { api } from '../lib/api.svelte.js';
+  import { followInventory } from '../lib/live.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
   import { watchNfc } from '../lib/nfc.svelte.js';
   import { sameName, spoolsAt, freePlaces, ranges, slotMap, whereIs } from '../lib/storage.js';
@@ -20,7 +21,7 @@
   let marked = $state('');     // location from the address of a location tag
   let target = $state({});     // spool -> location chosen for storing ('' = suggestion)
 
-  async function load() {
+  const load = followInventory(async () => {
     const [l, s, a] = await Promise.all([api('/api/locations'), api('/api/spools'), api('/api/ams')]);
     if (l.ok) { locations = l.data.locations; setLight(l.data); }
     if (s.ok) spools = s.data.spools;
@@ -28,14 +29,15 @@
     loaded = true;
     // Address from a location tag (…/#location=Regal%20A): highlight this location.
     const name = locationOf(location.hash);
-    if (name === null) return;
+    if (name === null) return s.data.generation;
     history.replaceState(null, '', '#storage');
     const hit = locations.find((x) => sameName(x.name, name));
-    if (!hit) { msg = { ok: false, text: t('loc_unknown', { name }) }; return; }
+    if (!hit) { msg = { ok: false, text: t('loc_unknown', { name }) }; return s.data.generation; }
     marked = hit.name;
     await tick();
     document.querySelector('.loc.marked')?.scrollIntoView({ block: 'center' });
-  }
+    return s.data.generation;
+  });
 
   const active = $derived(spools.filter((s) => !s.archived));
   const view = $derived(locations.map((l) => ({ l, here: spoolsAt(spools, l.name), free: freePlaces(l, spools) })));
@@ -68,10 +70,7 @@
 
   const describe = (s) => (isStock(s) ? `${s.count} × ` : '') + [s.material, s.subtype, s.brand, s.color_name].filter(Boolean).join(' · ');
 
-  onMount(() => {
-    load();
-    return watchNfc();   // for "use scanned tag" in the dialog
-  });
+  onMount(watchNfc);   // for "use scanned tag" in the dialog
 </script>
 
 <section>

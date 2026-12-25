@@ -88,7 +88,7 @@ def demo_status(route):
     pr = data.setdefault("printer", {})
     wiki = "https://e.bambulab.com/index.php?s=device_hms&lang=de&e="
     pr["hms"] = [
-        {"code": "0700_2300_0002_0025", "level": "serious", "url": wiki + "0700230000020025", "where": "AMS 1-4"},
+        {"code": "0700_2300_0002_0025", "level": "serious", "url": wiki + "0700230000020025", "where": "A4"},
         {"code": "0300_0100_0004_0002", "level": "info", "url": wiki + "0300010000040002"},
     ]
     pr["print_error"] = "0700_8010"

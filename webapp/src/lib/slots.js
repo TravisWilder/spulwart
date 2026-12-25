@@ -13,6 +13,13 @@ export async function assignSlot(slot, spool) {
   return { kind: '', text: '' };
 }
 
+// A spool that is in a slot was edited: what the device did at the printer (printer from /api/spool/save),
+// as a message like the one above.
+export function editedInSlot(printer, slot) {
+  const text = ['sent', 'waiting', 'printing', 'no_profile', 'failed', 'bambu'].includes(printer) ? t('edit_set_' + printer, { slot }) : '';
+  return { kind: !text ? '' : ['no_profile', 'failed'].includes(printer) ? 'err' : 'ok', text };
+}
+
 // Create a spool from the tag data of an unknown Bambu spool.
 export async function createBambu(slot) {
   const r = await api('/api/bambu/create', { slot });

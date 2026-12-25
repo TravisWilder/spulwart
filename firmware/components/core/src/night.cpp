@@ -121,6 +121,14 @@ bool Power::owns(int unit) const
     return false;
 }
 
+bool Power::declined(int unit) const
+{
+    for (const Extra &e : extra_) {
+        if (e.id == unit && unit >= 0) return e.declined;
+    }
+    return false;
+}
+
 void Power::set_own(int id, bool on)
 {
     for (int32_t &x : own_.units) {
@@ -180,41 +188,50 @@ Step Power::step(const View &v, int64_t now)
         approved = approved || u.wants;
     }
 
-    // Plugs of the AMS HT, one change per step.
+    // Plugs of the AMS, one change per step.
     for (int i = 0; i < v.count; i++) {
         const Unit &u = v.units[i];
         if (!u.socket.set) {
             if (owns(u.id)) set_own(u.id, false), out.changed = true;
             continue;
         }
-        Extra *e = extra(u.id);
+        // All AMS on this plug together, when the first of them comes up.
+        const int id = u.plug_id();
+        bool first = true, start = false, need = false, cold = true;
+        for (int k = 0; k < v.count; k++) {
+            const Unit &w = v.units[k];
+            if (!w.socket.set || w.plug_id() != id) continue;
+            first = first && k >= i;
+            // After a drying started here the humidity is measured once the AMS has cooled down: it needs its
+            // power for that, like the printer. An AMS that is not reported at all may need it to be seen.
+            start = start || w.wants || (worth && w.cooling) || (!w.reported && w.damp && v.online && v.automatic && worth);
+            need = need || start || w.active;
+            cold = cold && (!w.reported || w.temp <= kCoolC);
+        }
+        Extra *e = first ? extra(id) : nullptr;
         if (e == nullptr) continue;
         const Socket &s = u.socket;
-        // After a drying started here the humidity is measured once the AMS has cooled down: it needs its
-        // power for that, like the printer. An AMS that is not reported at all may need it to be seen.
-        const bool need = u.wants || u.active || (worth && u.cooling) ||
-                          (!u.reported && u.damp && v.online && v.automatic && worth);
         if (e->leaving && s.known && s.on && now - e->leave_at >= kLeaveS) e->leaving = false;   // refused, see above
-        if (owns(u.id)) {
+        if (owns(id)) {
             if (s.known && !s.busy && !s.on && (e->seen_on || e->leaving)) {
                 e->declined = !e->leaving;
-                set_own(u.id, false);
+                set_own(id, false);
                 out.changed = true;
             }
             e->seen_on = e->seen_on || (s.known && s.on);
         }
         if (need) e->idle_since = 0;
         else if (e->idle_since == 0) e->idle_since = now;
-        const bool ours = owns(u.id);
+        const bool ours = owns(id);
         extra_on = extra_on || (ours && s.known && s.on);
         if (!s.known || s.busy || out.unit >= 0) continue;
-        if (need && !s.on && v.online && !e->declined) {
-            out.unit = u.id;
+        if (start && !s.on && v.online && !e->declined) {
+            out.unit = id;
             out.unit_on = out.changed = true;
             e->seen_on = e->leaving = false;
-            set_own(u.id, true);
-        } else if (ours && s.on && !need && now - e->idle_since >= kIdleS && (!u.reported || u.temp <= kCoolC)) {
-            out.unit = u.id;             // again with every step until it is off
+            set_own(id, true);
+        } else if (ours && s.on && !need && now - e->idle_since >= kIdleS && cold) {
+            out.unit = id;               // again with every step until it is off
             e->leaving = true;
             e->leave_at = now;
         }

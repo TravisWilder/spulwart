@@ -39,7 +39,7 @@ test('ranges', () => {
 });
 
 test('where is the spool', () => {
-  assert.deepEqual(whereIs({ location: 'X', out: true }, 'AMS 1-2'), { kind: 'ams', slot: 'AMS 1-2' });
+  assert.deepEqual(whereIs({ location: 'X', out: true }, 'A2'), { kind: 'ams', slot: 'A2' });
   assert.equal(whereIs({ location: 'X', out: true }).kind, 'out');
   assert.equal(whereIs({ location: '', out: true }).kind, 'none');   // without a location there is nowhere to return to
   assert.equal(whereIs({ location: 'X' }).kind, 'stored');
@@ -49,8 +49,8 @@ test('where is the spool', () => {
 test('slots from /api/ams', () => {
   const ams = {
     units: [], external: [],
-    assigned: [{ slot: 0, name: 'P1 AMS 1-1', spool_id: 7 }, { slot: 16, name: 'P2 AMS 1-1', spool_id: 9 }],
+    assigned: [{ slot: 0, name: 'P1 A1', spool_id: 7 }, { slot: 16, name: 'P2 A1', spool_id: 9 }],
   };
-  assert.deepEqual(slotMap(ams), { 7: 'P1 AMS 1-1', 9: 'P2 AMS 1-1' });
+  assert.deepEqual(slotMap(ams), { 7: 'P1 A1', 9: 'P2 A1' });
   assert.deepEqual(slotMap(null), {});
 });

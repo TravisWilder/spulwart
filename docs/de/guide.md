@@ -223,7 +223,7 @@ Stecke die alte SD-Karte ein und öffne **Einstellungen → Sicherung → Von Sp
 1. Halte die Spule an den Leser.
 2. Stecke sie innerhalb von zwei Minuten in ein leeres Fach. Mehr ist nicht zu tun: Spulwart erkennt das Fach und stellt es mit Schreibzugriff auch am Drucker ein.
 
-Andersherum geht es auch: erst das Fach antippen, dann die Spule scannen. Ohne Tag wählst du sie über **Spule wählen** oder im Browser durch Antippen des Fachs auf der Seite **Status**.
+Andersherum geht es auch: erst das Fach antippen, dann die Spule scannen. Ohne Tag wählst du sie über **Spule wählen** oder im Browser auf der Seite **Status**: Ein Fach ohne Spule tippst du an, bei einem belegten nimmst du den kleinen Knopf rechts oben an der Spule.
 
 ### Spule herausnehmen
 
@@ -285,7 +285,7 @@ Tippe am Display auf **Nr.** und gib ihre Nummer ein.
 
 Das können nur AMS 2 Pro und AMS HT, je nach Modell mit eigenem Netzteil. Es braucht den Schreibzugriff aus Schritt 4.
 
-![AMS 1 trocknen: 45 °C, 12 Stunden, höchstens 50 °C wegen PLA.](img/d-drying.png)
+![AMS-A trocknen: 45 °C, 12 Stunden, höchstens 50 °C wegen PLA.](img/d-drying.png)
 
 > [!WARNING]
 > **Sicherheit:** Drucker und AMS heizen. Lass Drucken und Trocknen nicht unbeaufsichtigt laufen, auch wenn du beides aus der Ferne starten, beenden oder über die Steckdose abschalten kannst. Spulwart ersetzt keine Schutzeinrichtung und kommt ohne Gewähr.
@@ -296,7 +296,7 @@ Spulwart kann die Luftfeuchte in den AMS beobachten und trocknen, was zu feucht 
 
 1. Schalte unter **Einstellungen → Drucker** im Tab deines Druckers bei **Automatisch trocknen** die Überwachung ein. Das Ziel richtet sich nach dem Material: 30 % für PLA, ABS und ASA, 20 % für alles andere. Du kannst es je AMS ändern oder ein AMS ausnehmen.
 2. Beim Einschalten urteilt Spulwart sofort: Jedes AMS, das mindestens 10 Prozentpunkte über dem Ziel liegt, steht am Display und auf der Seite **Status** als zu feucht. Danach muss es eine Stunde lang so bleiben, damit ein kurz geöffneter Deckel nichts auslöst. **Status** nennt die Uhrzeit, zu der der Vorschlag kommt.
-3. Tippe auf den Hinweis und dann auf **Freigeben**. Spulwart startet ein AMS nach dem anderen und lässt mehrere gleichzeitig trocknen, wenn der Drucker genug Strom dafür meldet. Das AMS HT hat immer sein eigenes Netzteil; ein AMS 2 Pro versorgt der Drucker, jedes weitere braucht laut Bambu Lab einen eigenen Adapter.
+3. Tippe auf den Hinweis und dann auf **Freigeben**. Spulwart startet ein AMS nach dem anderen und lässt mehrere gleichzeitig trocknen, wenn der Drucker genug Strom dafür meldet. Das AMS HT hat immer sein eigenes Netzteil; ein AMS 2 Pro versorgt der Drucker, jedes weitere braucht laut Bambu Lab einen eigenen Adapter. Hängen Netzteile an einem Shelly, [schaltet Spulwart ihn mit](#netzteile-der-ams-schalten).
 4. Getrocknet wird in Etappen, damit kein AMS unnötig lange heizt: Eine Etappe dauert halb so lang wie das Trocknen von Hand vorschlägt, also meist 6 statt 12 Stunden. Danach kühlt das AMS mindestens zwei Stunden ab, und Spulwart misst. Nur wenn das Ziel noch nicht erreicht ist, folgt die nächste Etappe. Währenddessen ist schon das nächste AMS an der Reihe, falls der Strom nicht für alle reicht.
 5. Ist das Ziel nach vier Etappen nicht erreicht, hilft weiteres Heizen nicht: Tausche das Trockenmittel und prüfe den Deckel.
 
@@ -362,7 +362,15 @@ Findet Spulwart keine Datei, markiert es die beteiligten Spulen mit „bitte wie
 
 Hängt der Drucker an einem Shelly-Zwischenstecker, trägst du dessen Adresse unter **Einstellungen → Drucker** im Tab des Druckers bei **Steckdose (Shelly)** ein. Ausschalten geht nur, wenn nichts druckt, die Düse unter 50 °C ist und kein AMS trocknet. **Nach Druck aus** auf der Karte des Auftrags gilt nur für diesen einen Druck. Trocknet dann noch ein AMS, wartet das Ausschalten darauf, beim automatischen Trocknen auch auf die Messung nach der letzten Etappe (zwei bis sechs Stunden).
 
-Das AMS HT hat ein eigenes Netzteil. Hängt es an einem zweiten Shelly, trägst du dessen Adresse direkt darunter ein, für jedes AMS HT eine. Du schaltest es dann auf der Seite **Status**, und das automatische Trocknen schaltet es bei Bedarf selbst. _(am Gerät noch nicht geprüft)_
+### Netzteile der AMS schalten
+
+Jedes AMS HT hat ein eigenes Netzteil, ein AMS 2 Pro kann eines haben. Hängt es an einem Shelly, schaltet Spulwart ihn zum automatischen Trocknen ein und danach wieder aus. Von Hand schaltest du ihn auf der Seite **Status**. Eingerichtet wird das direkt unter der Steckdose des Druckers: _(am Gerät noch nicht geprüft)_
+
+1. **AMS HT:** Trage bei **Steckdose AMS HT** die Adresse des Shelly ein.
+2. **AMS 2 Pro:** Setze bei seinem Netzteil den Haken **Hat ein eigenes Netzteil** und trage die Adresse ein. Ist das Netzteil immer an, brauchst du nichts einzutragen: Der Drucker meldet selbst, ob der Strom reicht.
+3. **Mehrere Netzteile an einem Shelly:** Trage die Adresse nur bei einem AMS ein. Bei den anderen wählst du unter **Welcher Shelly?** zum Beispiel **Derselbe wie AMS HT-A**.
+
+Ein gemeinsamer Shelly bleibt an, bis alle AMS daran fertig und abgekühlt sind. Ausschalten von Hand geht nicht, solange eines davon trocknet. Hängen Netzteile am Shelly des Druckers, trägst du für sie nichts ein.
 
 ### Mehrere Drucker, externe Spulen
 

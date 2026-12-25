@@ -6,7 +6,7 @@ export function plugActions(plug) {
   if (!plug?.known || plug.busy) return [];
   if (!plug.on) return ['on'];
   const a = plug.block ? [] : ['off'];
-  if (plug.unit !== undefined) return a;   // an AMS HT can always go off, except while it is drying
+  if (plug.unit !== undefined) return a;   // that of an AMS can always go off, except while one on it is drying
   if (plug.after !== 'off') a.push('keep');
   else if (plug.block === 'printing') a.push('after');
   else if (['hot', 'drying'].includes(plug.block)) a.push('cool');

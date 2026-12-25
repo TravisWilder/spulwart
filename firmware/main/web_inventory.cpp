@@ -1,5 +1,5 @@
 // REST API of the inventory.
-//   GET  /api/spools                 all spools
+//   GET  /api/spools                 all spools; generation = change counter, as inventory in /api/live
 //   POST /api/spool/save             create (without id) or change (with id)
 //   POST /api/spool/delete           {"id":N}
 //   POST /api/spool/duplicate        {"id":N} -> new spool
@@ -110,11 +110,12 @@ esp_err_t get_spools(httpd_req_t *req)
 {
     if (!authorized(req)) return deny(req);
     uint32_t next_id = 0;
+    const uint32_t generation = inv::generation();   // before the copy: a change in between is fetched with the next one
     const core::Inventory::List list = inv::snapshot(&next_id);
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     ChunkWriter w(req);
-    bool ok = w.add("{\"next_id\":" + std::to_string(next_id) + ",\"spools\":[");
+    bool ok = w.add("{\"next_id\":" + std::to_string(next_id) + ",\"generation\":" + std::to_string(generation) + ",\"spools\":[");
     bool first = true;
     for (const core::Spool &s : list) {
         if (!ok) break;

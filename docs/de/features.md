@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.42.1. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.44.5. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -23,7 +23,7 @@ Stand Version 0.42.1. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet i
 
 Alles, was du mit der Spule in der Hand brauchst.
 
-- **Druckeransicht:** Drucker, Fortschritt, Schicht, Restzeit und Uhrzeit des Endes. Darunter alle AMS mit Nummer und Restgewicht jeder Spule, Temperatur und Feuchte. Das Fach, dessen Filament im Extruder steckt, hat einen hellen Rahmen.
+- **Druckeransicht:** Drucker, Fortschritt, Schicht, Restzeit und Uhrzeit des Endes. Darunter alle AMS mit Material und Restgewicht jeder Spule, Temperatur und Feuchte. Das Fach, dessen Filament im Extruder steckt, hat einen hellen Rahmen.
 - **Karten:** Ein Scan oder ein Tipp öffnet die Karte einer Spule, eines Fachs, eines Lagerorts oder des Auftrags mit den Knöpfen, die gerade passen.
 - **Karte der Spule:** Ein Balken zeigt den Rest, darunter stehen Düsentemperatur, letzte Trocknung und letzte Benutzung. _(am Gerät noch nicht geprüft)_
 - **Links oder rechts:** Bei Druckern mit zwei Düsen zeigen **L** und **R** am Fach, in welcher Düse das Filament steckt. _(am Gerät noch nicht geprüft)_
@@ -49,6 +49,7 @@ Im Browser unter **Inventar**.
 - **Zuletzt benutzt:** Der letzte gezählte Druck jeder Spule. `benutzt>180t` findet, was lange liegt. _(am Gerät noch nicht geprüft)_
 - **Vorrat:** Mehrere gleiche, unbenutzte Spulen stehen in einer Zeile. **Abteilen** macht daraus eine einzelne Spule.
 - **Tabelle:** Die gezeigte Liste als CSV herunterladen, passend für Excel und LibreOffice.
+- **Immer aktuell:** Was am Display oder in einem anderen Browser geschieht, erscheint nach wenigen Sekunden von selbst in **Inventar**, **Lager** und **Statistik**: neue Spulen, Gewichte, Tags. _(am Gerät noch nicht geprüft)_
 - **Etiketten:** Drucke Etiketten mit QR-Code, Nummer, Material, Farbe und mehr, für eine Spule oder für die ganze gezeigte Liste. Auf Rollen von 30 × 20 bis 62 × 29 mm, in eigener Größe oder auf A4-Bögen. Der QR-Code öffnet die Spule im Browser wie ihr NFC-Tag. _(am Gerät noch nicht geprüft)_
 - **Preis:** Trage ein, was die volle Spule kostet. Daraus ergeben sich der Wert des Bestands und die Kosten jedes Drucks. Die Währung wählst du selbst. _(am Gerät noch nicht geprüft)_
 - **Duplizieren und Aufbrauchen:** Eine Spule als Vorlage nehmen; leere Spulen als aufgebraucht markieren und auf Wunsch wieder einblenden.
@@ -72,7 +73,7 @@ Kennzahlen und Diagramme über alle Spulen.
 Für NTAG213, 215 und 216.
 
 - **Erkennen:** Tag an den Leser halten, die Karte der Spule öffnet sich. Eine Spule kann bis zu drei Tags haben, zum Beispiel auf jeder Seite einen.
-- **Unbekannter Tag:** Neue Spule damit anlegen (Angaben vom Tag, aus einem AMS-Fach oder nur das Material) oder einer bestehenden geben.
+- **Unbekannter Tag:** Neue Spule damit anlegen (Angaben vom Tag, aus einem AMS-Fach oder nur das Material) oder einer bestehenden geben. Spulen, die du in den letzten 24 Stunden angelegt hast, stehen in der Auswahl oben und sind mit „neu“ gekennzeichnet. _(am Gerät noch nicht geprüft)_
 - **Zweiter Tag:** Nach dem Verknüpfen fragt das Display nach dem Tag auf der anderen Seite. Lässt sich abschalten. _(am Gerät noch nicht geprüft)_
 - **Wie eine vorhandene Spule:** Eine neue Spule übernimmt alle Angaben einer anderen, auch einer aufgebrauchten. Was zum Tag oder Gewicht passt, steht oben. _(am Gerät noch nicht geprüft)_
 - **Tag ansehen:** Zeigt, was auf dem Tag steht und worin es sich von der gespeicherten Spule unterscheidet. _(am Gerät noch nicht geprüft)_
@@ -121,20 +122,21 @@ Im Browser unter **Lager**.
 
 Erprobt mit dem Bambu Lab H2C.
 
+- **Namen wie am Drucker:** Die AMS heißen AMS-A, AMS-B und so weiter, ihre Fächer A1 bis A4, B1 bis B4. Ein AMS HT ist AMS HT-A, sein einziges Fach HT-A.
 - **Status:** Zustand, Fortschritt, Schicht, Restzeit und voraussichtliches Ende, dazu die Temperaturen von Düsen, Bett und Kammer, soweit der Drucker sie meldet.
-- **Spulen auf einen Blick:** Im Browser zeigt ein Ring um jede Spule im AMS, wie voll sie ist; er wird gelb, wenn sie zur Neige geht. Darunter stehen Material, Nummer, Gewicht und Farbname.
+- **Spulen auf einen Blick:** Im Browser zeigt ein Ring um jede Spule im AMS, wie voll sie ist; er wird gelb, wenn sie zur Neige geht. In der Mitte steht, wie viel noch darauf ist, darunter Material und Farbname. Ein Klick auf die Spule öffnet sie zum Bearbeiten, der kleine Knopf rechts oben daran weist dem Fach eine andere zu. _(am Gerät noch nicht geprüft)_
 - **Einlegen ohne Tippen:** Spule scannen, einstecken: Spulwart erkennt das neu belegte Fach und ordnet sie zu.
-- **Spule von Hand zuordnen:** Am Display oder im Browser. Passendes Material und ähnliche Farbe stehen oben, die zuletzt hier benutzte Spule zuerst.
+- **Spule von Hand zuordnen:** Am Display oder im Browser. Passendes Material und ähnliche Farbe stehen oben, am Display die zuletzt hier benutzte Spule zuerst, danach neu angelegte.
 - **Entnehmen:** Die Karte der Spule erscheint von selbst, mit Wiegen und Einlagern. Steckst du sie gleich wieder ein, bleibt alles, wie es war.
 - **Fach am Drucker einstellen:** Material, Farbe, Temperaturen und Profil gehen beim Zuordnen an den Drucker, ebenso wenn du eine eingelegte Spule änderst. Steht im Fach schon dasselbe Material, bleibt sein genaueres Profil, die Bezeichnung richtet sich nach der Spule. Druckt das Fach gerade, geschieht es danach. Braucht [Schreibzugriff](guide.md#schreibzugriff-wenn-du-ihn-möchtest).
 - **Schreibzugriff:** Im Entwicklermodus des Druckers ohne weiteres Zutun, Spulwart erkennt ihn selbst. _(am Gerät noch nicht geprüft)_ Sonst mit dem Zertifikat aus deinem eigenen Bambu Studio.
-- **Slicer-Profil:** Je Spule ein allgemeines, ein am Drucker gesehenes oder ein eigenes Profil aus Bambu Studio.
+- **Slicer-Profil:** Je Spule ein generisches wie „Generic PLA“, ein am Drucker gesehenes oder ein eigenes Profil aus Bambu Studio.
 - **K-Wert:** Je Spule, Düse und Extruder aus der Tabelle des Druckers gewählt. _(am Gerät noch nicht geprüft)_
 - **Bambu-Spulen im AMS:** Das AMS liest ihren Tag, Spulwart ordnet sie zu oder bietet an, sie anzulegen. _(am Gerät noch nicht geprüft)_
 - **Pause, Fortsetzen, Stopp:** Am Display und im Browser, Stopp mit Rückfrage. Braucht Schreibzugriff.
 - **Filament trocknen:** Im AMS 2 Pro und AMS HT: Temperatur und Dauer wählen, starten, beenden, Restzeit sehen. Der Vorschlag richtet sich nach dem empfindlichsten Material im AMS. Braucht Schreibzugriff.
 - **Automatisch trocknen:** Beobachtet die Luftfeuchte je AMS und schlägt vor, was zu feucht ist. Nach deiner Freigabe trocknet Spulwart in Etappen von meist 6 Stunden, misst nach jeder und hört auf, sobald das Ziel erreicht ist. Mehrere AMS gleichzeitig, wenn der Strom reicht; während eines Drucks nur AMS, die er nicht braucht. Mit Verlauf der letzten sieben Tage; ab Werk aus. _(am Gerät noch nicht geprüft)_
-- **Nach Zeitplan trocknen:** In einem festen Zeitfenster, zum Beispiel nachts: von allein an gewählten Wochentagen, wenn ein AMS deutlich zu feucht ist, oder nach deiner Freigabe. Schaltet Drucker und AMS HT dafür über ihre Steckdosen ein und danach wieder aus. _(am Gerät noch nicht geprüft)_
+- **Nach Zeitplan trocknen:** In einem festen Zeitfenster, zum Beispiel nachts: von allein an gewählten Wochentagen, wenn ein AMS deutlich zu feucht ist, oder nach deiner Freigabe. Schaltet Drucker und AMS dafür über ihre Steckdosen ein und danach wieder aus. _(am Gerät noch nicht geprüft)_
 - **Meldungen des Druckers:** Code, Stufe und betroffenes Fach. Ein QR-Code oder Link führt zur Beschreibung des Herstellers.
 - **Mehrere Drucker:** Bis zu drei. Ein Tipp auf den Namen schaltet um; Fehler oder Pause holen den betroffenen nach vorn. _(am Gerät noch nicht geprüft)_
 - **Anderer Drucker unter derselben Nummer:** Trägst du eine andere Seriennummer ein, fragt Spulwart nach und vergisst dann Fachzuordnungen, Verlauf und das automatische Trocknen mit Zeitplan. Spulen und Steckdosen bleiben. _(am Gerät noch nicht geprüft)_
@@ -155,14 +157,15 @@ Woher die Zahlen kommen, steht in der [Anleitung](guide.md#9-verbrauch-zählen).
 
 ## Steckdose
 
-Für Shelly-Zwischenstecker, an denen der Drucker und das AMS HT hängen.
+Für Shelly-Zwischenstecker, an denen der Drucker und die Netzteile der AMS hängen.
 
 - **Einschalten:** Mit einem Tipp am Display oder im Browser. Spulwart verbindet sich danach von selbst mit dem Drucker.
 - **Ausschalten:** Mit Rückfrage und nur, wenn nichts druckt, die Düse unter 50 °C ist, kein AMS trocknet und keine Firmware eingespielt wird.
 - **Nach dem Druck ausschalten:** Je Druck wählbar. Wartet, bis alles abgekühlt ist. Ein neuer Druck hebt es auf. _(am Gerät noch nicht geprüft)_
 - **Solange sie aus ist:** Spulwart versucht nicht, den Drucker zu erreichen. Es verbindet sich wieder, sobald die Steckdose an ist.
 - **Kurze Aussetzer im WLAN:** Antwortet die Steckdose einmal nicht, bleibt der letzte Stand stehen. Erst nach vier vergeblichen Versuchen, etwa 20 Sekunden, gilt sie als nicht erreichbar.
-- **AMS HT:** Eine eigene Steckdose je AMS HT, auf der Seite **Status** schaltbar. Solange es trocknet, bleibt sie an; das automatische Trocknen schaltet sie bei Bedarf selbst. Schaltet Spulwart den Drucker aus, von Hand oder nach dem Druck, gehen die Steckdosen seiner AMS HT mit aus. _(am Gerät noch nicht geprüft)_
+- **Netzteile der AMS:** Eine Steckdose für jedes AMS HT und jedes AMS 2 Pro mit eigenem Netzteil, auf der Seite **Status** schaltbar. Das automatische Trocknen schaltet sie bei Bedarf selbst. Schaltet Spulwart den Drucker aus, von Hand oder nach dem Druck, gehen die Steckdosen seiner AMS mit aus. _(am Gerät noch nicht geprüft)_
+- **Eine Steckdose für mehrere AMS:** Hängen mehrere Netzteile an einem Shelly, geht er an, sobald eines davon Strom zum Trocknen braucht, und erst aus, wenn alle fertig und abgekühlt sind. _(am Gerät noch nicht geprüft)_
 - **Unterstützte Geräte:** Shelly der ersten Generation und ab der zweiten, mit und ohne Passwort. Der Verbrauch in Watt wird angezeigt, wenn der Shelly ihn misst.
 
 ## Anbindung

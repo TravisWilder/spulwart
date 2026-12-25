@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { deflateRawSync } from 'node:zlib';
-import { genericFor, kChoices, kToSpool, mergeProfiles, readPreset, readProfileFile } from '../src/lib/profiles.js';
+import { genericFor, genericName, kChoices, kToSpool, mergeProfiles, readPreset, readProfileFile } from '../src/lib/profiles.js';
 
 const preset = (id, name, type = 'PETG') => ({ filament_id: id, name, filament_type: [type], from: 'User' });
 const bytes = (s) => new TextEncoder().encode(s);
@@ -62,6 +62,7 @@ test('generic profile as on the device', () => {
   assert.equal(genericFor(g, 'pla', 'CF')?.id, 'GFL98');
   assert.equal(genericFor(g, 'PLA-GF'), null);
   assert.equal(genericFor(g, ''), null);
+  assert.deepEqual(g.map(genericName), ['Generic PLA', 'Generic PLA-CF', 'Generic PETG']);   // as in the slicer, in every language
 });
 
 test('K values: one choice per nozzle, find the saved choice again', () => {

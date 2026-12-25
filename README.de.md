@@ -14,7 +14,7 @@ Spulwart führt Buch über dein Filament: ein kleines Display mit NFC-Leser und 
 
 | 1. Spule an den Leser halten | 2. Ins AMS stecken |
 |---|---|
-| ![Karte einer gescannten Spule: PLA Silk, Rest 640 Gramm, Regal, Platz 5.](docs/de/img/d-scanned.png) | ![Karte des Fachs AMS 1-4: Spule 7 zugeordnet, Fach am Drucker eingestellt.](docs/de/img/d-loaded.png) |
+| ![Karte einer gescannten Spule: PLA Silk, Rest 640 Gramm, Regal, Platz 5.](docs/de/img/d-scanned.png) | ![Karte des Fachs A4: Spule 7 zugeordnet, Fach am Drucker eingestellt.](docs/de/img/d-loaded.png) |
 | Das Display zeigt Material, Farbe, Rest und Platz im Regal. | Spulwart erkennt das Fach und stellt Material, Farbe und Temperatur am Drucker ein. |
 | **3. Drucken** | **4. Herausnehmen und wiegen** |
 | ![Karte des laufenden Drucks mit Restzeit, Pause, Stopp und Nach Druck aus.](docs/de/img/d-job.png) | ![Karte einer entnommenen Spule: Gewicht 1041 Gramm übernommen, Rest neu berechnet.](docs/de/img/d-weighed.png) |

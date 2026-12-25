@@ -1,11 +1,14 @@
 // Schedule for automatic drying: a daily time window, and the power for it. Within the window the
-// printer and the AMS HT are switched on if there is something to dry, and switched off afterwards.
+// printer and the AMS with a plug of their own are switched on if there is something to dry, and switched
+// off afterwards.
 // Plain C++, testable on the PC. What is dried and when a drying starts is decided in autodry.hpp.
 //
 // Rules for the power:
 //  - Only what was switched on here is switched off here. If someone prints in the meantime, the
 //    printer stays on; if someone switches a plug off, it stays off until the window is over
-//    (AMS HT: or until it is no longer needed).
+//    (AMS: or until it is no longer needed).
+//  - Several AMS can share a plug: it goes on as soon as one of them needs it, and off when none does any more
+//    and all of them have cooled down. An AMS that already dries without its adapter does not switch it on.
 //  - Without an approval, the printer is switched on once per window at most.
 //  - While an AMS cools down after a drying that was started here, its power stays on: the humidity
 //    measured afterwards decides whether another stage follows.
@@ -58,7 +61,9 @@ struct Unit {                    // an AMS, from the last report if the printer 
     bool active = false;         // is starting or drying
     bool cooling = false;        // dried here, result still open
     int temp = autodry::Unit::kNoTemp;
-    Socket socket = {};          // AMS HT only
+    Socket socket = {};          // of its own power adapter, if there is one
+    int plug = -1;               // the AMS under which that plug is kept, -1 = this one
+    int plug_id() const { return plug >= 0 ? plug : id; }
 };
 struct View {
     Window window;
@@ -98,13 +103,14 @@ public:
     struct Memo {
         int64_t used = 0;        // end of the window in which the printer was switched on by itself
         int64_t window = 0;      // end of the window the two "declined" belong to
-        int32_t declined_units[autodry::kMaxUnits] = {-1, -1, -1, -1, -1, -1, -1, -1};   // AMS HT switched off by someone
+        int32_t declined_units[autodry::kMaxUnits] = {-1, -1, -1, -1, -1, -1, -1, -1};   // AMS switched off by someone
         uint8_t declined = 0;    // the printer was switched off by someone during the window
     };
     Memo memo() const;
     void restore(const Own &o);
     void restore(const Own &o, const Memo &m);
     bool owns(int unit) const;
+    bool declined(int unit) const;   // someone switched its plug off: goes on without it
 
 private:
     Own own_;

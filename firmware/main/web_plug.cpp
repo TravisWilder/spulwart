@@ -1,12 +1,14 @@
-// Smart plugs of the printers and their AMS HT (Shelly on the user's network, plug.cpp):
+// Smart plugs of the printers and their AMS (Shelly on the user's network, plug.cpp):
 //   GET  /api/plug          {"plugs":[…]}: address and state for each printer that is set up, and in "units"
-//                           for each AMS HT
+//                           for each AMS that can have a power adapter of its own (AMS HT, AMS 2 Pro).
+//                           "same": n = it hangs on the plug of AMS n
 //   POST /api/plug          {"printer":n,"host":"..","pass":".."}; empty address = remove,
 //                           without pass the password is kept, "" deletes it. It is never returned.
+//                           For an AMS also {"printer":n,"unit":m,"same":k}: the same plug as AMS k
 //   POST /api/plug/switch   {"printer":n,"on":bool}; if the printer is not reachable, turning
 //                           it off additionally requires "confirm":true
 //   POST /api/plug/after    {"printer":n,"on":bool}: turn off after the print
-// With "unit":128 to 135 the first two POST commands apply to that AMS HT.
+// With "unit" the first two POST commands apply to that AMS (0 to 3, AMS HT: 128 to 135).
 // Only those who may control the job may switch it (may_control).
 #include <algorithm>
 #include <string>
@@ -30,24 +32,38 @@ bool read_json(httpd_req_t *req, JsonDocument &in)
     return ok;
 }
 
-bool valid_unit(int unit) { return unit == plug::kPrinterPlug || (unit >= 128 && unit < 136); }
+bool is_ht(int unit) { return unit >= 128 && unit < 136; }
 
-// The AMS HT of a printer: those in the last report and those that have a plug.
-std::vector<int> ht_units(int printer)
+// The AMS of a printer that can have a power adapter of their own: those in the last report and those that have a plug.
+std::vector<int> adapter_units(int printer)
 {
     std::vector<int> out = plug::units(printer);
     state::read_printer(printer, [&](const state::Printer &p) {
         for (int i = 0; i < p.unit_count; i++) {
             const int id = p.units[i].id;
-            if (id >= 128 && valid_unit(id) && std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
+            if (!is_ht(id) && p.units[i].kind != core::dry::Kind::Ams2Pro) continue;
+            if (std::find(out.begin(), out.end(), id) == out.end()) out.push_back(id);
         }
     });
     std::sort(out.begin(), out.end());
     return out;
 }
 
+bool valid_unit(int printer, int unit)
+{
+    if (unit == plug::kPrinterPlug || is_ht(unit)) return true;
+    const std::vector<int> all = adapter_units(printer);
+    return std::find(all.begin(), all.end(), unit) != all.end();
+}
+
 void put_address(JsonObject o, int printer, int unit)
 {
+    if (const plug::Info p = plug::info(printer, unit); p.configured && p.unit != unit) {
+        o["host"] = "";
+        o["pass_set"] = false;
+        o["same"] = p.unit;
+        return;
+    }
     o["host"] = plug::host(printer, unit);
     o["pass_set"] = plug::password_set(printer, unit);
     put_plug(o, printer, unit);
@@ -65,7 +81,7 @@ esp_err_t get_plug(httpd_req_t *req)
         o["name"] = state::read_printer(i, [](const state::Printer &p) { return std::string(p.name); });
         put_address(o, i, plug::kPrinterPlug);
         JsonArray units = o["units"].to<JsonArray>();
-        for (const int unit : ht_units(i)) {
+        for (const int unit : adapter_units(i)) {
             char name[16];
             ams::unit_name(unit, name, sizeof(name));
             JsonObject u = units.add<JsonObject>();
@@ -82,18 +98,24 @@ esp_err_t post_plug(httpd_req_t *req)
     if (!same_origin_post(req)) return send_error(req, "403 Forbidden", "forbidden");
     if (!authorized(req)) return deny(req);
     JsonDocument in(json_alloc());
-    if (!read_json(req, in) || !in["host"].is<const char *>()) return send_error(req, "400 Bad Request", "bad_request");
+    if (!read_json(req, in) || in["host"].is<const char *>() == in["same"].is<int>()) return send_error(req, "400 Bad Request", "bad_request");
     const int id = in["printer"] | 0;
     if (!state::configured(id)) return send_error(req, "404 Not Found", "no_printer");
     const int unit = in["unit"] | plug::kPrinterPlug;
-    if (!valid_unit(unit)) return send_error(req, "400 Bad Request", "invalid_value");
-    const std::string host = core::plug::clean_host(in["host"]);
+    if (!valid_unit(id, unit)) return send_error(req, "400 Bad Request", "invalid_value");
+    const std::string host = core::plug::clean_host(in["host"] | "");
     if (!plug::valid_host(host)) return send_error(req, "400 Bad Request", "plug_host_bad");
     std::string pass;
     const bool change = in["pass"].is<const char *>();
     if (change) pass = in["pass"].as<const char *>();
     if (pass.size() > 63) return send_error(req, "400 Bad Request", "invalid_value");
-    if (!plug::configure(id, host, change ? &pass : nullptr, unit)) return send_error(req, "409 Conflict", "plug_full");
+    const bool shared = in["same"].is<int>();
+    switch (shared ? plug::share(id, unit, in["same"]) : plug::configure(id, host, change ? &pass : nullptr, unit)) {
+    case plug::Set::Ok: break;
+    case plug::Set::Invalid: return send_error(req, "400 Bad Request", "invalid_value");
+    case plug::Set::Full: return send_error(req, "409 Conflict", "plug_full");
+    case plug::Set::Taken: return send_error(req, "409 Conflict", "plug_taken");
+    }
     events::add(events::Kind::Settings, {.printer = id});
     return send_ok(req);
 }

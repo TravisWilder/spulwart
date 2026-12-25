@@ -16,9 +16,11 @@
   import LabelDialog from './LabelDialog.svelte';
   import RulerPanel from './RulerPanel.svelte';
 
-  let { spool, materials, brands, spools = [], slot = null, slotName = '', onsaved, onclose } = $props();
+  let { spool, spools = [], slot = null, slotName = '', onsaved, onclose } = $props();
 
   const COMMON = ['PLA', 'PLA+', 'PETG', 'ABS', 'ASA', 'TPU', 'PA', 'PC', 'PVA', 'HIPS', 'PLA-CF', 'PETG-CF', 'PA-CF', 'PET-CF'];
+  const materials = $derived([...new Set([...spools.map((s) => s.material).sort(), ...COMMON])]);
+  const brands = $derived([...new Set(spools.map((s) => s.brand).filter(Boolean))].sort());
   const textFields = ['material', 'subtype', 'brand', 'color_name', 'slicer_profile', 'profile_id', 'location', 'note', 'tag'];
   const numFields = ['nozzle_min_c', 'nozzle_max_c', 'label_g', 'empty_g', 'gross_g'];
   // The dialog works on a copy of the spool made when it was opened.
@@ -315,7 +317,7 @@
         <div>
           <label for="material">{t('material')} *</label>
           <input id="material" list="mat-list" maxlength="15" required bind:value={f.material}>
-          <datalist id="mat-list">{#each [...new Set([...materials, ...COMMON])] as m (m)}<option value={m}></option>{/each}</datalist>
+          <datalist id="mat-list">{#each materials as m (m)}<option value={m}></option>{/each}</datalist>
         </div>
         <div><label for="subtype">{t('subtype_short')}</label><input id="subtype" maxlength="23" placeholder={t('subtype_example')} bind:value={f.subtype}></div>
         <div>

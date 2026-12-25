@@ -95,8 +95,14 @@ test('choice for a slot: same order as on the display', () => {
   const tray = { loaded: true, material: 'ABS', color: '#ffdd00', spool: { id: 7 } };
   const ids = (t, slots = {}) => choicesForSlot(spools, t, slots).map((c) => c.spool.id);
   assert.deepEqual(ids(tray), [3, 4, 2, 8, 1]);
-  assert.deepEqual(ids(tray, { 3: 'AMS 1-1' }), [4, 2, 8, 3, 1]);
+  assert.deepEqual(ids(tray, { 3: 'A1' }), [4, 2, 8, 3, 1]);
   assert.deepEqual(ids({ ...tray, bambu: { offer: true, candidates: [2] } }), [2, 3, 4, 8, 1]);
-  assert.deepEqual(ids({ loaded: false, spool: null }), [1, 2, 3, 4, 7, 8]);
+  assert.deepEqual(ids({ loaded: false, spool: null }), [8, 7, 4, 3, 2, 1]);   // nothing to compare with: the newest first
+  // Just added: at the top, unless the material differs or it is in a slot already.
+  const at = (created, id = 2, slots = {}) => choicesForSlot(spools.map((x) => (x.id === id ? { ...x, created } : x)), tray, slots, 2000000).map((c) => c.spool.id);
+  assert.deepEqual(at(2000000 - 60), [2, 3, 4, 8, 1]);
+  assert.deepEqual(at(2000000 - 86400), [3, 4, 2, 8, 1]);
+  assert.deepEqual(at(2000000 - 60, 1), [3, 4, 2, 8, 1]);
+  assert.deepEqual(at(2000000 - 60, 2, { 2: 'A1' }), [3, 4, 8, 2, 1]);
   assert.equal(choicesForSlot(spools, tray, {}).find((c) => c.spool.id === 1).fits, false);
 });

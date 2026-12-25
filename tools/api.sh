@@ -5,6 +5,8 @@
 #   tools/api.sh restart     restart the device (with the next one the only exception to "GET only")
 #   tools/api.sh printer-on | printer-off   switch the smart plug of the first printer; only when the owner
 #                            asks for it. The device refuses to switch off while printing, drying or hot
+#   tools/api.sh spool-profile GFL99 'Generic PLA' 9 11   give these spools this filament profile and its name;
+#                            changes the inventory (and the slot, if a spool is in one): only when the owner asks
 #   tools/api.sh watch 50    for 50 s, show the header state (/api/live) every second
 #                            with its response time, using a single sign-in
 #   tools/api.sh drying 600  for 600 s, read drying state and printer replies every 3 s
@@ -30,7 +32,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 PATH_ARG=${1:?path missing, e.g. /api/ams}
-case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|job|load|export|open|printer-on|printer-off) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
+case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|job|load|export|open|printer-on|printer-off|spool-profile) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
 ENV_FILE=$ROOT/.env; [ -f "$ENV_FILE" ] || ENV_FILE=$(dirname "$ROOT")/.env   # in the project or one level above
 [ -f "$ENV_FILE" ] || { echo ".env is missing" >&2; exit 1; }
 
@@ -66,6 +68,18 @@ if [ "$PATH_ARG" = printer-on ] || [ "$PATH_ARG" = printer-off ]; then
   on=true; [ "$PATH_ARG" = printer-on ] || on=false
   curl -sS --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' --data "{\"printer\":0,\"on\":$on}" \
        -w '\nHTTP %{http_code}\n' "$BASE/api/plug/switch"
+  exit
+fi
+if [ "$PATH_ARG" = spool-profile ]; then
+  [[ ${2:-} =~ ^[A-Za-z0-9]{4,11}$ && ${3:-} =~ ^[A-Za-z][A-Za-z0-9\ +-]{2,46}$ ]] && [ $# -ge 4 ] ||
+    { echo "usage: spool-profile <profile id> <its name> <spool number> ..." >&2; exit 2; }
+  profile=$2; name=$3; shift 3
+  for id in "$@"; do
+    [[ $id =~ ^[1-9][0-9]*$ ]] || { echo "not a spool number: $id" >&2; exit 2; }
+    printf 'spool %s: ' "$id"
+    curl -sS --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' -o /dev/null -w 'HTTP %{http_code}\n' \
+         --data "{\"id\":$id,\"profile_id\":\"$profile\",\"slicer_profile\":\"$name\"}" "$BASE/api/spool/save"
+  done
   exit
 fi
 if [ "$PATH_ARG" = export ]; then

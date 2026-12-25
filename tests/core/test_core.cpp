@@ -758,7 +758,7 @@ static void test_stock()
     CHECK(inv.add(s, 1) == Result::Ok);
     inv.adopt_locations();
     CHECK(inv.count_at("Regal") == 3);
-    CHECK(pick::for_slot(inv, "PLA", 0, false, 0, 0, [](uint32_t) { return false; }).empty());
+    CHECK(pick::for_slot(inv, "PLA", 0, false, 0, 0, 0, [](uint32_t) { return false; }).empty());
     CHECK(pick::for_tag(inv, "PLA").size() == 1);
     Spool bad = *inv.find(s.id);
     strcpy(bad.tag, "04aabb");
@@ -2112,15 +2112,15 @@ static void test_extruder()
     // Older printers: tray_now
     CHECK(active(-1, nullptr, 0, -1) == kNone);
     CHECK(active(-1, nullptr, 0, 255) == kNone);
-    CHECK(active(-1, nullptr, 0, 5) == 0x0101);      // AMS 2, slot 2
+    CHECK(active(-1, nullptr, 0, 5) == 0x0101);      // AMS-B, slot 2
     CHECK(active(-1, nullptr, 0, 0) == 0x0000);
     CHECK(active(-1, nullptr, 0, 254) == 0xFE00);    // external spool
-    CHECK(active(-1, nullptr, 0, 128) == 0x8000);    // AMS HT 1
+    CHECK(active(-1, nullptr, 0, 128) == 0x8000);    // AMS HT-A
     // H2: current extruder from state, slot from snow, loaded according to info bit 1
     Info ex[2];
     ex[0].id = 0; ex[0].snow = 0x0301; ex[0].info = 0x4B;
     ex[1].id = 1; ex[1].snow = 0xFEFF; ex[1].info = 0x58;
-    CHECK(active(2, ex, 2, 3) == 0x0301);            // extruder 0: AMS 4, slot 2 (tray_now not used)
+    CHECK(active(2, ex, 2, 3) == 0x0301);            // extruder 0: AMS-D, slot 2 (tray_now not used)
     CHECK(active(0x12, ex, 2, 3) == kNone);          // extruder 1: nothing loaded
     ex[1].snow = 0xFF00; ex[1].info = 0x02;
     CHECK(active(0x12, ex, 2, -1) == 0xFF00);        // extruder 1: external spool 255
@@ -2129,7 +2129,7 @@ static void test_extruder()
     ex[0].info = 0x4B; ex[0].snow = 0x80FF;          // slot 0xFF: none
     CHECK(active(2, ex, 2, -1) == kNone);
     ex[0].snow = 0x8000;
-    CHECK(active(2, ex, 2, -1) == 0x8000);           // AMS HT 1
+    CHECK(active(2, ex, 2, -1) == 0x8000);           // AMS HT-A
     CHECK(active(0x22, ex, 2, -1) == kNone);         // extruder 2 not reported
     // Both nozzles at once: what is loaded in each, whichever is active.
     const extruder::Info both[] = {{0, 0x0102, 0x2}, {1, 0x8000, 0x2}};
@@ -2185,12 +2185,12 @@ static void test_ha()
     }
     // Slot entity
     char obj[16], topic[16];
-    Entity se = slot_entity(0x0103, "AMS 2-4", obj, sizeof(obj), topic, sizeof(topic));
+    Entity se = slot_entity(0x0103, "AMS B4", obj, sizeof(obj), topic, sizeof(topic));
     CHECK(strcmp(obj, "slot_0103") == 0 && strcmp(topic, "slot/0103") == 0);
     CHECK(state_topic(d, se) == "spulwart/1a2b3c/slot/0103");
     JsonDocument sd;
     config_payload(d, se, false, sd.to<JsonObject>());
-    CHECK(strcmp(sd["name"] | "", "AMS 2-4") == 0);
+    CHECK(strcmp(sd["name"] | "", "AMS B4") == 0);
     CHECK(strcmp(sd["unit_of_measurement"] | "", "g") == 0);
     CHECK(strcmp(sd["json_attributes_topic"] | "", "spulwart/1a2b3c/slot/0103") == 0);
     CHECK(sd["json_attributes_template"].isNull());
@@ -2372,27 +2372,27 @@ static void test_pick()
     const uint32_t f = add("pla", 0xFF0000);              // 6 PLA red, in a different slot
     const uint32_t g = add("PLA", 0x00FF00);              // 7 PLA green, in this very slot
     // Slot with red PLA; spool 7 is in it, spool 6 elsewhere
-    pick::List l = pick::for_slot(inv, "PLA", 0xFFFF0000u, true, g, 0, [&](uint32_t id) { return id == f; });
+    pick::List l = pick::for_slot(inv, "PLA", 0xFFFF0000u, true, g, 0, 0, [&](uint32_t id) { return id == f; });
     std::vector<uint32_t> ids;
     for (const pick::Entry &x : l) ids.push_back(x.id);
     CHECK((ids == std::vector<uint32_t>{c, b, d, f, a}));   // red before green before no color; assigned ones last
     CHECK(l.back().id == a && !l.back().material_ok);
     for (const pick::Entry &x : l) CHECK(x.id != e && x.id != g);
-    // Slot without material and color: all match, by number, assigned ones last
-    l = pick::for_slot(inv, "", 0, false, 0, 0, [&](uint32_t id) { return id == f; });
+    // Slot without material and color: all match, the newest first, assigned ones last
+    l = pick::for_slot(inv, "", 0, false, 0, 0, 0, [&](uint32_t id) { return id == f; });
     ids.clear();
     for (const pick::Entry &x : l) ids.push_back(x.id);
-    CHECK((ids == std::vector<uint32_t>{a, b, c, d, g, f}));
+    CHECK((ids == std::vector<uint32_t>{g, d, c, b, a, f}));
     // The slot's previous spool comes first, even with a different material; not if it is assigned
-    l = pick::for_slot(inv, "PLA", 0xFFFF0000u, true, g, a, [&](uint32_t id) { return id == f; });
+    l = pick::for_slot(inv, "PLA", 0xFFFF0000u, true, g, a, 0, [&](uint32_t id) { return id == f; });
     CHECK(l.front().id == a && l.front().previous && l[1].id == c && !l[1].previous);
-    l = pick::for_slot(inv, "PLA", 0xFFFF0000u, true, g, f, [&](uint32_t id) { return id == f; });
+    l = pick::for_slot(inv, "PLA", 0xFFFF0000u, true, g, f, 0, [&](uint32_t id) { return id == f; });
     CHECK(l.front().id == c);
     // Unknown tag with PLA: PLA without a tag first, then PLA with a tag, then the rest
     l = pick::for_tag(inv, "PLA");
     ids.clear();
     for (const pick::Entry &x : l) ids.push_back(x.id);
-    CHECK((ids == std::vector<uint32_t>{b, d, f, g, c, a}));
+    CHECK((ids == std::vector<uint32_t>{g, f, d, b, c, a}));
     CHECK(l[4].taken && !l[0].taken);
     l = pick::for_tag(inv, "");
     CHECK(l.size() == 6 && l.back().id == c);
@@ -2789,6 +2789,11 @@ static void test_slot()
     CHECK(s == 0x0123 && printer_of(s) == 2 && unit_of(s) == 1 && tray_of(s) == 3 && !external(s));
     CHECK(external(make(1, kExternal, 0)) && !external(kNone));
     CHECK(from_printer(259, 0) == 259 && from_printer(259, 1) == 0x0113 && from_printer(kNone, 1) == kNone);
+    // Names as on the printer's display.
+    const auto called = [](uint16_t slot) { char n[12]; core::slot::name(slot, n, sizeof(n)); return std::string(n); };
+    const auto unit = [](int id) { char n[12]; core::slot::unit_name(id, n, sizeof(n)); return std::string(n); };
+    CHECK(called(0x0000) == "A1" && called(0x0103) == "B4" && called(make(1, 2, 2)) == "C3" && called(0x8000) == "HT-A" && called(0x8100) == "HT-B" && called(0xFF01) == "Ext 2");
+    CHECK(unit(0) == "AMS-A" && unit(2) == "AMS-C" && unit(128) == "AMS HT-A" && unit(129) == "AMS HT-B");
     CHECK(valid(s) && valid(0) && !valid(kNone) && !valid(0x0130) && !valid(0x0104));
     // All slots of all printers differ
     std::set<uint16_t> all;
@@ -3895,7 +3900,7 @@ void test_autodry()
         CHECK(p.step(v, now += 30).start < 0);         // the first one has not reported yet
         v.units[0].left_min = 360;
         CHECK(p.step(reported(), now += 30).start < 0 && p.step(reported(), now += 60).start < 0);
-        CHECK(p.step(reported(), now += 60).start == 128);   // AMS 2 has no power, the AMS HT has its own
+        CHECK(p.step(reported(), now += 60).start == 128);   // AMS-B has no power, the AMS HT has its own
         v.units[2].left_min = 240;
         CHECK(run(p, hour).start < 0 && phase(p, 1) == Phase::Queued && phase(p, 128) == Phase::Drying);
         CHECK(p.halt(stop) == 2 && stop[0] + stop[1] == 128);
@@ -3914,6 +3919,17 @@ void test_autodry()
         CHECK(phase(p, 1) == Phase::Drying && p.find(1)->own);
         adapters = false;
     }
+    // The plug of its power adapter is still off: wanted, so that it is switched on, but not started yet.
+    {
+        fill();
+        v.units[0].rh = v.units[2].rh = 20;
+        v.units[1].dark = true;
+        Auto p;
+        run(p, 2 * hour);
+        CHECK(p.approve(now) == 1 && run(p, 600).start < 0 && p.wants(v, 1, now) && p.more(v, now));
+        v.units[1].dark = false;
+        CHECK(run(p, 60).start == 1);
+    }
     // During a print: only AMS the print does not need, and only once that is known for certain.
     {
         fill();
@@ -3929,7 +3945,7 @@ void test_autodry()
         CHECK(run(p, 600).start == 128);
         v.units[2].left_min = 240;
         run(p, 60);
-        // The next print needs AMS 2: its drying is stopped, once; no AMS loses its approval.
+        // The next print needs AMS-B: its drying is stopped, once; no AMS loses its approval.
         v.busy = v.units[0].in_use = false;
         v.units[0].blocked = true;
         run(p, 60);
@@ -4064,7 +4080,7 @@ void test_night()
             if (s.unit >= 0) {
                 log += s.unit_on ? "H+" : "H-";
                 for (Unit &u : v.units) {
-                    if (u.id == s.unit) u.socket.on = s.unit_on;
+                    if (u.plug_id() == s.unit) u.socket.on = s.unit_on;
                 }
             }
         }
@@ -4088,7 +4104,7 @@ void test_night()
     CHECK(run(pw, 1800).empty());                       // still hot
     v.units[1].temp = 40;
     CHECK(run(pw, 60) == "H-");
-    CHECK(run(pw, 1200).empty() && !pw.owns(128));      // AMS 1 is still drying: the printer stays on
+    CHECK(run(pw, 1200).empty() && !pw.owns(128));      // AMS-A is still drying: the printer stays on
     v.units[0].active = false;
     v.units[0].temp = 60;
     CHECK(run(pw, 1800).empty());
@@ -4338,6 +4354,43 @@ void test_night()
     CHECK(run(ht, 2 * 3600).empty() && ht.owns(128) && v.units[1].socket.on);
     v.units[1].cooling = false;                                             // measured: nothing left to do
     CHECK(run(ht, 900) == "H-P-");
+
+    // AMS-B (id 1) hangs on the plug of the AMS HT: on when one of them needs it, off when both are done and cold.
+    now = night.start;
+    v = {};
+    v.window = night;
+    v.automatic = v.online = true;
+    v.printer = {.set = true, .known = true, .on = true};
+    v.count = 3;
+    v.units[0] = {.id = 0, .reported = true, .temp = 25};
+    v.units[1] = {.id = 1, .reported = true, .temp = 25, .socket = {.set = true, .known = true}, .plug = 128};
+    v.units[2] = {.id = 128, .reported = true, .temp = 25, .socket = {.set = true, .known = true}};
+    Power both;
+    v.units[0].wants = v.units[0].active = true;
+    CHECK(run(both, 600).empty());                                          // AMS-A has no plug
+    v.units[1].active = true;
+    CHECK(run(both, 600).empty());                                          // dries already, without its adapter
+    v.units[1].active = false;
+    v.units[1].wants = true;
+    CHECK(run(both, 60) == "H+" && both.owns(128) && !both.owns(1) && v.units[1].socket.on && v.units[2].socket.on);
+    v.units[2].wants = true;
+    CHECK(run(both, 600).empty());
+    v.units[1].wants = v.units[2].wants = false;
+    v.units[1].active = v.units[2].active = true;
+    v.units[2].temp = 80;
+    CHECK(run(both, 3600).empty());
+    v.units[2].active = false;                                              // the AMS HT is done and cold, AMS-B is not
+    v.units[2].temp = 25;
+    CHECK(run(both, 3600).empty() && v.units[1].socket.on);
+    v.units[1].active = false;
+    v.units[1].temp = 60;
+    CHECK(run(both, 1800).empty());                                         // still warm
+    v.units[1].temp = 30;
+    CHECK(run(both, 900) == "H-" && !v.units[2].socket.on);
+    v.units[1].wants = true;
+    CHECK(run(both, 60) == "H+" && !both.declined(128));
+    v.units[1].socket.on = v.units[2].socket.on = false;                    // by hand: AMS-B goes on without it
+    CHECK(run(both, 600).empty() && both.declined(128) && !both.declined(1) && !both.owns(128));
 
     // Told to switch off, but the plug refuses (hot nozzle), then there is work again. Whoever switches the
     // printer off later did that by hand: it stays off for this window, also after a restart of the device.
@@ -4653,7 +4706,41 @@ void test_pick_new_spool()
     CHECK((ids(pick::for_tag(inv, "PLA", 548)) == std::vector<uint32_t>{b, a, c, d, e}));
     CHECK((ids(pick::for_tag(inv, "PLA", 1150)) == std::vector<uint32_t>{c, a, b, d, e}));
     CHECK((ids(pick::for_tag(inv, "", 548)) == std::vector<uint32_t>{e, b, a, c, d}));
-    CHECK((ids(pick::for_tag(inv, "PLA")) == std::vector<uint32_t>{a, b, c, d, e}));   // empty scale: by number
+    CHECK((ids(pick::for_tag(inv, "PLA")) == std::vector<uint32_t>{d, c, b, a, e}));   // empty scale: the newest first
+
+    // Just added in the browser and then scanned: at the top, whatever the scale says; two of them by weight.
+    {
+        const int64_t now = 2000000;
+        const auto at = [&](uint32_t id, int64_t t, const char *tag = "") {
+            Spool s = *inv.find(id);
+            s.created = t;
+            strcpy(s.tag, tag);
+            CHECK(inv.put_raw(s) == Result::Ok);
+        };
+        const uint32_t n1 = add("PLA", "X", 0x666666, [](Spool &) {}), n2 = add("PLA", "X", 0x777777, weighed(560));
+        at(n1, now - 60);
+        CHECK((ids(pick::for_tag(inv, "", 548, now)) == std::vector<uint32_t>{n1, e, b, n2, a, c, d}));
+        CHECK(pick::for_tag(inv, "", 548, now)[0].fresh && !pick::for_tag(inv, "", 548, now)[1].fresh);
+        at(n2, now - pick::kFreshS + 1);
+        CHECK((ids(pick::for_tag(inv, "", 548, now)) == std::vector<uint32_t>{n2, n1, e, b, a, c, d}));
+        CHECK((ids(pick::for_tag(inv, "PETG", 548, now)).front() == e));   // the tag names another material: that counts more
+        at(n2, now - pick::kFreshS);                                       // a day later it is one of many
+        at(n1, now - 60, "04aa01");                                        // has its tag already
+        CHECK((ids(pick::for_tag(inv, "", 548, now)) == std::vector<uint32_t>{e, b, n2, a, c, d, n1}));
+        CHECK(!pick::for_tag(inv, "", 548, now).back().fresh);
+        CHECK((ids(pick::for_tag(inv, "", 548)).front() == e));            // no time: as before
+        at(n1, now + 60);                                                  // clock was wrong when it was added
+        CHECK((ids(pick::for_tag(inv, "", 548, now)).front() == e));
+        // The same for a slot: after its previous spool, before the closest color.
+        at(n1, now - 60);
+        const auto slot = [&](uint32_t elsewhere, uint32_t previous) {
+            return ids(pick::for_slot(inv, "PLA", 0xFF333333u, true, 0, previous, now, [&](uint32_t id) { return id == elsewhere; }));
+        };
+        CHECK(slot(0, 0)[0] == n1 && slot(0, 0)[1] == c);
+        CHECK(slot(0, a)[0] == a && slot(0, a)[1] == n1);
+        CHECK(slot(n1, 0)[0] == c);
+        CHECK(inv.remove(n1) == Result::Ok && inv.remove(n2) == Result::Ok);
+    }
 
     // Templates: every filament once, used-up ones first, the most recent of them at the top.
     const auto change = [&](uint32_t id, auto fn) { Spool s = *inv.find(id); fn(s); CHECK(inv.put_raw(s) == Result::Ok); };

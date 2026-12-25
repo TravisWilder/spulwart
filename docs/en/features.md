@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.42.1. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.44.5. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -23,7 +23,7 @@ As of version 0.42.1. Anything marked _(not yet tested on the device)_ is finish
 
 Everything you need with a spool in your hand.
 
-- **Printer view:** Printer, progress, layer, remaining time and the time it will be done. Below that, all AMS units with the number and remaining weight of each spool, temperature and humidity. The slot whose filament is in the extruder has a bright frame.
+- **Printer view:** Printer, progress, layer, remaining time and the time it will be done. Below that, all AMS units with the material and remaining weight of each spool, temperature and humidity. The slot whose filament is in the extruder has a bright frame.
 - **Cards:** A scan or a tap opens the card of a spool, a slot, a storage location or the print job, with just the buttons that make sense right now.
 - **Card of a spool:** A bar shows what is left; below it are the nozzle temperature, the last drying and the last use. _(not yet tested on the device)_
 - **Left or right:** On printers with two nozzles, **L** and **R** at the slot show which nozzle holds the filament. _(not yet tested on the device)_
@@ -49,6 +49,7 @@ In the browser under **Inventory**.
 - **Last used:** The last counted print of every spool. `lastused>180d` finds what has been lying around for long. _(not yet tested on the device)_
 - **Stock:** Several identical, unused spools share one row. **Split off** turns one of them into a single spool.
 - **Table:** Download the list as shown as a CSV file for Excel and LibreOffice.
+- **Always up to date:** What happens on the display or in another browser shows up by itself within a few seconds in **Inventory**, **Storage** and **Statistics**: new spools, weights, tags. _(not yet tested on the device)_
 - **Labels:** Print labels with a QR code, number, material, color and more, for one spool or for the whole list as shown. On rolls from 30 × 20 to 62 × 29 mm, in a size of your own or on A4 sheets. The QR code opens the spool in the browser like its NFC tag. _(not yet tested on the device)_
 - **Price:** Enter what the full spool costs. This gives the value of your stock and the cost of every print. You choose the currency. _(not yet tested on the device)_
 - **Duplicate and use up:** Use a spool as a template; mark empty spools as used up and show them again if you want to.
@@ -72,7 +73,7 @@ Key figures and charts across all spools.
 For NTAG213, 215 and 216.
 
 - **Recognize:** Hold a tag to the reader and the spool's card opens. A spool can have up to three tags, for example one on each side.
-- **Unknown tag:** Add a new spool with it (details from the tag, from an AMS slot or just the material) or give it to an existing one.
+- **Unknown tag:** Add a new spool with it (details from the tag, from an AMS slot or just the material) or give it to an existing one. Spools you have added in the last 24 hours are at the top of the list, marked “new”. _(not yet tested on the device)_
 - **Second tag:** After linking, the display asks for the tag on the other side. Can be turned off. _(not yet tested on the device)_
 - **Like an existing spool:** A new spool takes over all details of another one, even of one that is used up. Whatever matches the tag or the weight is at the top. _(not yet tested on the device)_
 - **View tag:** Shows what is on the tag and how it differs from the saved spool. _(not yet tested on the device)_
@@ -121,20 +122,21 @@ In the browser under **Storage**.
 
 Tested with the Bambu Lab H2C.
 
+- **Names as on the printer:** The AMS units are AMS-A, AMS-B and so on, their slots A1 to A4, B1 to B4. An AMS HT is AMS HT-A, its only slot HT-A.
 - **Status:** State, progress, layer, remaining time and expected end, plus the temperatures of nozzles, bed and chamber as far as the printer reports them.
-- **Spools at a glance:** In the browser a ring around every spool in the AMS shows how full it is; it turns yellow when the spool is running low. Below it are material, number, weight and color name.
+- **Spools at a glance:** In the browser a ring around every spool in the AMS shows how full it is; it turns yellow when the spool is running low. In the middle is how much is left, below it are material and color name. Clicking the spool opens it for editing; the small button at its top right assigns another one to the slot. _(not yet tested on the device)_
 - **Loading without tapping:** Scan the spool, put it in: Spulwart notices the newly filled slot and assigns the spool to it.
-- **Assigning a spool by hand:** On the display or in the browser. Matching material and similar colors are at the top, the spool last used here comes first.
+- **Assigning a spool by hand:** On the display or in the browser. Matching material and similar colors are at the top; on the display the spool last used here comes first, then newly added ones.
 - **Taking out:** The spool's card appears by itself, with weighing and putting away. If you put the spool straight back in, everything stays as it was.
 - **Setting the slot on the printer:** Material, color, temperatures and profile are sent to the printer when you assign a spool, and also when you edit a loaded one. If the slot already has the same material, its more specific profile stays, while the name follows the spool. If the slot is printing, this happens afterwards. Needs [write access](guide.md#write-access-if-you-want-it).
 - **Write access:** With the printer in Developer Mode there is nothing else to do; Spulwart detects it by itself. _(not yet tested on the device)_ Otherwise with the certificate from your own Bambu Studio.
-- **Slicer profile:** For each spool a generic one, one seen on the printer, or your own from Bambu Studio.
+- **Slicer profile:** For each spool a generic one such as "Generic PLA", one seen on the printer, or your own from Bambu Studio.
 - **K value:** Chosen per spool, nozzle and extruder from the printer's table. _(not yet tested on the device)_
 - **Bambu spools in the AMS:** The AMS reads their tag; Spulwart assigns them or offers to add them. _(not yet tested on the device)_
 - **Pause, resume, stop:** On the display and in the browser; stop asks for confirmation. Needs write access.
 - **Drying filament:** In the AMS 2 Pro and AMS HT: choose temperature and duration, start, stop, see the time left. The suggestion follows the most sensitive material in the AMS. Needs write access.
 - **Automatic drying:** Watches the humidity of each AMS and suggests what is too damp. Once you approve, Spulwart dries in stages of usually 6 hours, measures after each one and stops as soon as the target is reached. Several AMS units at the same time if there is enough power; during a print only those it does not need. With the last seven days as a chart; off by default. _(not yet tested on the device)_
-- **Drying on a schedule:** Within a fixed time window, for example at night: by itself on chosen days of the week if an AMS is clearly too damp, or after your approval. Switches the printer and the AMS HT on through their plugs and off again afterwards. _(not yet tested on the device)_
+- **Drying on a schedule:** Within a fixed time window, for example at night: by itself on chosen days of the week if an AMS is clearly too damp, or after your approval. Switches the printer and the AMS on through their plugs and off again afterwards. _(not yet tested on the device)_
 - **Printer messages:** Code, severity and the slot concerned. A QR code or link leads to the manufacturer's explanation.
 - **Several printers:** Up to three. Tapping the name switches between them; an error or a pause brings the printer concerned to the front. _(not yet tested on the device)_
 - **Another printer under the same number:** If you enter a different serial number, Spulwart asks and then forgets slot assignments, history and automatic drying with its schedule. Spools and smart plugs stay. _(not yet tested on the device)_
@@ -155,14 +157,15 @@ The [guide](guide.md#9-track-consumption) explains where the numbers come from.
 
 ## Smart plug
 
-For Shelly plugs that power the printer and the AMS HT.
+For Shelly plugs that power the printer and the power adapters of the AMS.
 
 - **Switching on:** With one tap on the display or in the browser. Spulwart then connects to the printer by itself.
 - **Switching off:** Asks for confirmation, and only works when nothing is printing, the nozzle is below 50 °C, no AMS is drying and no firmware is being installed.
 - **Switching off after the print:** Can be chosen for each print. Waits until everything has cooled down. A new print cancels it. _(not yet tested on the device)_
 - **While it is off:** Spulwart does not try to reach the printer. It connects again as soon as the plug is on.
 - **Short Wi-Fi dropouts:** If the plug does not answer once, the last state stays. Only after four failed attempts, about 20 seconds, does it count as not reachable.
-- **AMS HT:** A plug of its own for each AMS HT, switched on the **Status** page. It stays on while the AMS HT is drying; automatic drying switches it by itself when needed. When Spulwart switches the printer off, by hand or after the print, the plugs of its AMS HT go off with it. _(not yet tested on the device)_
+- **Power adapters of the AMS:** A plug for each AMS HT and each AMS 2 Pro with a power adapter of its own, switched on the **Status** page. Automatic drying switches it by itself when needed. When Spulwart switches the printer off, by hand or after the print, the plugs of its AMS go off with it. _(not yet tested on the device)_
+- **One plug for several AMS:** If several adapters are on one Shelly, it goes on as soon as one of them needs power for drying, and off only when all of them are done and have cooled down. _(not yet tested on the device)_
 - **Supported devices:** Shelly generation 1, and generation 2 and later, with or without a password. The power in watts is shown if the Shelly measures it.
 
 ## Integration

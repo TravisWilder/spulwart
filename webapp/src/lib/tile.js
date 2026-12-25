@@ -1,6 +1,7 @@
 // Printer view (status page): what a slot, an AMS and the header show. Pure functions (tests/tile.test.mjs).
 
-export const unitName = (id) => (id >= 128 ? `AMS HT ${id - 127}` : `AMS ${id + 1}`);
+// Names as on the printer's display, the same as core/slot.hpp in the firmware: AMS-A, AMS HT-A.
+export const unitName = (id) => `${id >= 128 ? 'AMS HT' : 'AMS'}-${String.fromCharCode(65 + (id % 128) % 26)}`;
 
 const percent = (v) => Math.min(100, Math.max(0, Math.round(v)));
 

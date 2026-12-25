@@ -1536,7 +1536,9 @@ bool send_tray(const TrayWrite &w)
     p["nozzle_temp_min"] = w.temp_min;
     p["nozzle_temp_max"] = w.temp_max;
     p["tray_type"] = w.type;
-    ESP_LOGI(TAG, "AMS %d-%d <- %s", ams_id, tray_id, w.type);
+    char name[16];
+    ams::slot_name(slot, name, sizeof(name));
+    ESP_LOGI(TAG, "%s <- %s", name, w.type);
     return send_print(core::slot::printer_of(slot), p, core::signing::Repeat::kTray + slot);
 }
 
@@ -1559,7 +1561,9 @@ bool send_dry(int printer, const DryWrite &w)
     p["humidity"] = 0;
     p["rotate_tray"] = false;          // rotate only with retracted filament: not tested
     p["close_power_conflict"] = false;
-    ESP_LOGI(TAG, "AMS %d: drying at %d degrees, %d h", w.unit, w.temp, w.hours);
+    char name[16];
+    ams::unit_name(w.unit, name, sizeof(name));
+    ESP_LOGI(TAG, "%s: drying at %d degrees, %d h", name, w.temp, w.hours);
     return send_print(printer, p, core::signing::Repeat::kDry);
 }
 

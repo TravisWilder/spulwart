@@ -97,7 +97,7 @@ void watch_heat(int printer, Seen (&seen)[state::kMaxUnits], int count)
         const int known = inv::mark_dried(done, n);
         char name[16];
         ams::unit_name(s.id, name, sizeof(name));
-        ESP_LOGI(TAG, "Printer %d, AMS %d: %d spools entered as dried", printer + 1, s.id, known);
+        ESP_LOGI(TAG, "Printer %d, %s: %d spools entered as dried", printer + 1, name, known);
         if (known > 0) events::add(core::events::Kind::SpoolsDried, {.value = known, .printer = printer, .text = name});
     }
 }

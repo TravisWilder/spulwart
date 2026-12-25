@@ -4,7 +4,9 @@
 // printer stay valid. External spool holders: unit 255, slot = index in the printer's list.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 
 namespace core::slot {
 
@@ -29,5 +31,21 @@ constexpr uint16_t from_printer(uint16_t raw, int printer)
 
 // If the key comes from outside (web): are printer and slot possible?
 constexpr bool valid(uint16_t slot) { return slot != kNone && printer_of(slot) < kMaxPrinters && tray_of(slot) < 4; }
+
+// Names as on the printer's own display (user, 2026-12-25): the units are AMS-A, AMS-B, … and AMS HT-A, …,
+// their slots A1 to A4, B1, …; an AMS HT has only one slot, HT-A. The external spool holders are Ext 1 and Ext 2.
+// Everything that names a unit or a slot takes it from here, the web app has a copy of unit_name (lib/tile.js).
+inline void unit_name(int unit, char *out, size_t cap)
+{
+    const int u = unit & 0xFF;
+    snprintf(out, cap, u >= 128 ? "AMS HT-%c" : "AMS-%c", 'A' + (u & 0x7F) % 26);
+}
+inline void name(uint16_t slot, char *out, size_t cap)
+{
+    const int unit = unit_of(slot), tray = tray_of(slot);
+    if (unit == kExternal) snprintf(out, cap, "Ext %d", tray + 1);
+    else if (unit >= 128) snprintf(out, cap, "HT-%c", 'A' + (unit - 128) % 26);
+    else snprintf(out, cap, "%c%d", 'A' + unit % 26, tray + 1);
+}
 
 }  // namespace core::slot

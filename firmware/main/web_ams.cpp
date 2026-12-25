@@ -120,7 +120,9 @@ esp_err_t get_ams(httpd_req_t *req)
             const state::Unit &unit = p.units[u];
             JsonObject uo = units.add<JsonObject>();
             uo["id"] = unit.id;
-            uo["name"] = unit.id >= 128 ? "AMS HT" : "AMS";
+            char title[16];
+            ams::unit_name(unit.id, title, sizeof(title));
+            uo["name"] = title;
             uo["number"] = unit.id >= 128 ? unit.id - 127 : unit.id + 1;
             JsonArray trays = uo["trays"].to<JsonArray>();
             for (int t = 0; t < unit.tray_count; t++) {

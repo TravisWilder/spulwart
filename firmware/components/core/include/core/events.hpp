@@ -32,7 +32,8 @@ enum class Kind : uint8_t {
     UpdateFailed, // text: reason
     Crash,        // text: task, value: uptime in seconds (recorded after the restart)
     WifiRoam,     // switch to a stronger access point; value: signal before, text: after
-    PlugOn,       // the printer's smart plug; text: auto (after the print), extern (switched elsewhere)
+    PlugOn,       // smart plug; text: auto (after the print), extern (switched elsewhere). value: 0 = of the printer,
+                  // otherwise of an AMS: 1, 2, … or 128, 129, … (AMS HT)
     PlugOff,
     DryStart,     // AMS is drying; text: AMS, value: temperature (0 = not reported)
     DryEnd,       // text: AMS

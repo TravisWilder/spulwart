@@ -51,9 +51,8 @@
     link = p.link || '';
     const list = [];
     for (const u of p.units || []) {
-      const unit = u.id >= 128 ? `AMS HT ${u.id - 127}` : `AMS ${u.id + 1}`;
       for (const tr of u.trays || []) {
-        if (tr.loaded) list.push({ slot: tr.slot, label: `${u.id >= 128 ? unit : `${unit}-${tr.id + 1}`} · ${tr.material}` });
+        if (tr.loaded) list.push({ slot: tr.slot, label: `${tr.name} · ${tr.material}` });
       }
     }
     (p.external || []).forEach((tr, i) => { if (tr.loaded) list.push({ slot: tr.slot, label: `${t('ext')} ${i + 1} · ${tr.material}` }); });

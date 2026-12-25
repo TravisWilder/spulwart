@@ -107,6 +107,7 @@ lv_obj_t *plain(lv_obj_t *parent)
 
 // Children may stick out a little: LVGL draws them only as far as the object announces.
 constexpr int kOverhang = 4;
+constexpr int kUnitWidth = 78;   // name of an AMS in front of its slot buttons: "AMS HT-A" and wider letters
 constexpr int kCardRadius = 12;
 void overhang(lv_obj_t *o)
 {
@@ -238,7 +239,7 @@ uint32_t hms_level_color(core::hms::Level l)
     return l == core::hms::Level::Serious ? kWarn : kDim;
 }
 
-// "AMS 1-4" or "AMS 2" if the code names an AMS; otherwise empty.
+// "A4" or "AMS-B" if the code names an AMS; otherwise empty.
 void hms_where(const core::hms::Entry &e, char *out, size_t cap)
 {
     out[0] = '\0';
@@ -251,7 +252,7 @@ void hms_where(const core::hms::Entry &e, char *out, size_t cap)
     }
 }
 
-// "0700_2300_0002_0025  ·  AMS 1-4  ·  Warning"
+// "0700_2300_0002_0025  ·  A4  ·  Warning"
 void hms_line(const core::hms::Entry &e, bool with_code, char *out, size_t cap)
 {
     char code[20], where[16];
@@ -371,22 +372,15 @@ void tray_box(lv_obj_t *parent, const state::Tray &t, uint16_t slot)
         const float lum = ((c >> 16) & 0xFF) * 0.299f + ((c >> 8) & 0xFF) * 0.587f + (c & 0xFF) * 0.114f;
         lv_obj_set_style_bg_color(face, lv_color_hex(c), 0);
         lv_obj_set_style_bg_opa(face, LV_OPA_COVER, 0);
-        char text[32], material[16];
+        // Material on top, below it what is left: the weight, without one the printer's percentage.
+        char text[32], left[16] = "";
         const int32_t rest = assigned ? sp.remaining_g() : -1;
         const int32_t width = active ? 42 : 48;   // inside the frame
-        if (assigned && rest >= 0) {
-            snprintf(text, sizeof(text), "#%u\n%ld g", static_cast<unsigned>(sp.id), static_cast<long>(rest));
-        } else if (assigned) {
-            slot_material(material, sizeof(material), sp.material, width, true);
-            snprintf(text, sizeof(text), "#%u\n%s", static_cast<unsigned>(sp.id), material);
-        } else {
-            slot_material(text, sizeof(text), t.material, width, false);
-            // The printer's percentage needs the second line; a name in two lines is worth more (the card has both).
-            if (t.remain_pct >= 0 && strchr(text, '\n') == nullptr) {
-                const size_t used = strlen(text);
-                snprintf(text + used, sizeof(text) - used, "\n%d%%", t.remain_pct);
-            }
-        }
+        if (rest >= 0) snprintf(left, sizeof(left), "\n%ld g", static_cast<long>(rest));
+        else if (t.loaded && t.remain_pct >= 0) snprintf(left, sizeof(left), "\n%d%%", t.remain_pct);
+        slot_material(text, sizeof(text), assigned ? sp.material : t.material, width, rest >= 0);
+        // A name in two lines is worth more than the percentage (the card has both).
+        if (strchr(text, '\n') == nullptr) strlcat(text, left, sizeof(text));
         lv_obj_t *l = label(face, text, &sw_font_14, lum > 140 ? 0x000000 : 0xFFFFFF);
         lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_center(l);
@@ -397,7 +391,7 @@ void tray_box(lv_obj_t *parent, const state::Tray &t, uint16_t slot)
         lv_obj_t *l = label(face, t.filled() ? "?" : tr(i18n::kEmptySlot), &sw_font_14, t.filled() ? kFg : kDim);
         lv_obj_center(l);
     }
-    // Two nozzles: which one has this slot loaded. In the corner and a little over the edge, so that number
+    // Two nozzles: which one has this slot loaded. In the corner and a little over the edge, so that material
     // and weight stay readable.
     for (int e = 0; e < state::kMaxExtruders; e++) {
         if (g_nozzle_slot[e] != slot) continue;
@@ -838,8 +832,8 @@ void build_printer(const state::Snapshot &s)
     for (int i = 0; i < p.unit_count; i++) {
         const state::Unit &u = p.units[i];
         char title[48];
-        int n = u.id >= 128 ? snprintf(title, sizeof(title), "AMS HT %d", u.id - 127)
-                            : snprintf(title, sizeof(title), "AMS %d", u.id + 1);
+        ams::unit_name(u.id, title, sizeof(title));
+        int n = static_cast<int>(strlen(title));
         if (!std::isnan(u.temp_c)) n += snprintf(title + n, sizeof(title) - n, "  %.0f °C", u.temp_c);
         if (u.humidity_pct >= 0) snprintf(title + n, sizeof(title) - n, "  %d %%", u.humidity_pct);
         unit_block(units, title, u.trays, u.tray_count, u.id, online ? &u : nullptr);
@@ -2200,10 +2194,10 @@ void pick_rows(lv_obj_t *c, int printer)
         char name[16];
         ams::unit_name(unit.id, name, sizeof(name));
         lv_obj_t *l = label(row, name, &sw_font_14, kDim);
-        lv_obj_set_width(l, 70);
+        lv_obj_set_width(l, kUnitWidth);
         for (int t = 0; t < unit.tray_count; t++) {
             char n[12];
-            snprintf(n, sizeof(n), "%d", unit.trays[t].id + 1);
+            ams::short_name(ams::key(printer, unit.id, unit.trays[t].id), n, sizeof(n));
             slot_button(row, unit.trays[t], ams::key(printer, unit.id, unit.trays[t].id), n);
         }
     }
@@ -2211,7 +2205,7 @@ void pick_rows(lv_obj_t *c, int printer)
         lv_obj_t *row = button_row(c);
         lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_t *l = label(row, tr(i18n::kExternal), &sw_font_14, kDim);
-        lv_obj_set_width(l, 70);
+        lv_obj_set_width(l, kUnitWidth);
         for (int i = 0; i < p.external_shown(); i++) {
             char n[12];
             snprintf(n, sizeof(n), "%d", i + 1);
@@ -2762,7 +2756,7 @@ void pick_row(lv_obj_t *c, const core::Spool &sp, const core::pick::Entry &e)
     lv_obj_t *l = label(row, buf, &sw_font_20, e.material_ok ? kFg : kDim);
     one_line(l);
     lv_obj_set_flex_grow(l, 1);
-    char info[48] = "";
+    char info[64] = "";
     const int32_t rest = sp.remaining_g();
     if (g_pick_for == PickFor::Template) strlcpy(info, sp.archived || rest == 0 ? tr(i18n::kPickUsedUp) : "", sizeof(info));
     else if (sp.stock()) snprintf(info, sizeof(info), tr(i18n::kStockN), static_cast<unsigned>(sp.count));
@@ -2788,7 +2782,12 @@ void pick_row(lv_obj_t *c, const core::Spool &sp, const core::pick::Entry &e)
     }
     const bool fits = !e.taken && e.weight_dist <= kFitsG;   // what lies on the scale could be this one
     if (fits) strlcpy(info, tr(i18n::kPickFits), sizeof(info));
-    if (info[0] != '\0') label(row, info, &sw_font_14, e.taken ? kWarn : (e.previous || fits ? kAccent : kDim));
+    if (e.fresh && !e.previous) {
+        char more[48];
+        strlcpy(more, info, sizeof(more));
+        snprintf(info, sizeof(info), "%s%s%s", tr(i18n::kPickNew), more[0] != '\0' ? "  ·  " : "", more);
+    }
+    if (info[0] != '\0') label(row, info, &sw_font_14, e.taken ? kWarn : (e.previous || fits || e.fresh ? kAccent : kDim));
     passive(row);
 }
 
@@ -2838,10 +2837,11 @@ void open_slot_spool_picker(lv_event_t *)
     static state::Tray t;
     if (!ams::tray(slot, t)) t = state::Tray{};
     const uint32_t current = ams::spool_in(slot), previous = ams::previous(slot);
+    const int64_t now = time(nullptr);
     // Get the slot assignments first (not under the inventory lock).
     const std::vector<ams::Entry> map = ams::all();
     inv::read([&](const core::Inventory &inv) {
-        g_pick = core::pick::for_slot(inv, t.loaded ? t.material : "", t.rgb, t.loaded, current, previous, [&](uint32_t id) {
+        g_pick = core::pick::for_slot(inv, t.loaded ? t.material : "", t.rgb, t.loaded, current, previous, now, [&](uint32_t id) {
             for (const ams::Entry &e : map) {
                 if (e.spool == id && e.slot != slot) return true;
             }
@@ -2860,7 +2860,8 @@ void open_tag_spool_picker(lv_event_t *)
     const int32_t gross = state::read([](const state::Common &s) {
         return s.scale.connected && s.scale.calibrated && s.scale.stable && s.scale.grams >= 100 ? static_cast<int32_t>(std::lround(s.scale.grams)) : 0;
     });
-    inv::read([&](const core::Inventory &inv) { g_pick = core::pick::for_tag(inv, d.material, gross); });
+    const int64_t now = time(nullptr);
+    inv::read([&](const core::Inventory &inv) { g_pick = core::pick::for_tag(inv, d.material, gross, now); });
     g_pick_for = PickFor::Tag;
     g_pick_first = 0;
     show_spool_picker();
@@ -3008,11 +3009,11 @@ void open_new_spool(lv_event_t *)
             char name[16];
             ams::unit_name(unit.id, name, sizeof(name));
             lv_obj_t *l = label(row, name, &sw_font_14, kDim);
-            lv_obj_set_width(l, 70);
+            lv_obj_set_width(l, kUnitWidth);
             for (int t = 0; t < unit.tray_count; t++) {
                 const uint16_t slot = ams::key(g_shown_printer, unit.id, unit.trays[t].id);
                 char n[12];
-                snprintf(n, sizeof(n), "%d", unit.trays[t].id + 1);
+                ams::short_name(slot, n, sizeof(n));
                 slot_button(row, unit.trays[t], slot, n, tells_spool(unit.trays[t], slot) ? on_new_from_slot : nullptr);
             }
         }
@@ -3022,7 +3023,7 @@ void open_new_spool(lv_event_t *)
             lv_obj_t *row = button_row(c);
             lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
             lv_obj_t *l = label(row, tr(i18n::kExternal), &sw_font_14, kDim);
-            lv_obj_set_width(l, 70);
+            lv_obj_set_width(l, kUnitWidth);
             for (int i = 0; i < p.external_shown(); i++) {
                 const uint16_t slot = ams::key(g_shown_printer, ams::kExternalUnit, i);
                 char n[12];
@@ -5405,7 +5406,7 @@ const char *auto_phase(const autodry::UnitInfo &u, uint32_t &color)
     return nullptr;
 }
 
-// Names of the AMS in this phase, or of those being dried (heating): "AMS 1, AMS HT 1".
+// Names of the AMS in this phase, or of those being dried (heating): "AMS-A, AMS HT-A".
 void auto_names(const autodry::Info &a, autodry::Phase phase, char *out, size_t cap, bool heating = false)
 {
     size_t n = 0;

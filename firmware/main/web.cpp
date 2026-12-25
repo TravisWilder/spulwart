@@ -583,11 +583,14 @@ esp_err_t get_status(httpd_req_t *req)
         internal::put_plug(pr["plug"].to<JsonObject>(), s.index);
         pr["plug"]["control"] = may_control(req);
     }
-    if (const std::vector<int> units = plug::units(s.index); !units.empty()) {   // AMS HT with a plug of their own
+    if (const std::vector<int> units = plug::units(s.index); !units.empty()) {   // AMS with a plug of their own
         JsonArray list = pr["ht_plugs"].to<JsonArray>();
         for (const int unit : units) {
+            if (plug::info(s.index, unit).unit != unit) continue;   // shares the plug of another one
             JsonObject o = list.add<JsonObject>();
             internal::put_plug(o, s.index, unit);
+            JsonArray on_it = o["units"].to<JsonArray>();
+            for (const int u : plug::sharing(s.index, unit)) on_it.add(u);
             o["control"] = may_control(req);
         }
     }
@@ -1204,6 +1207,7 @@ esp_err_t get_live(httpd_req_t *req)
     JsonDocument doc(json_alloc());
     doc["version"] = esp_app_get_description()->version;
     doc["uptime_s"] = esp_timer_get_time() / 1000000;
+    doc["inventory"] = inv::generation();   // changed: the open page fetches the spools again
     internal::put_printers(doc["printers"].to<JsonArray>());
     if (safemode::active()) doc["safe"] = true;
     char found[24];

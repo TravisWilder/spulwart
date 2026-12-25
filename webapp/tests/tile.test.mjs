@@ -34,6 +34,6 @@ test('temperatures and names', () => {
   assert.deepEqual(tempsOf({ chamber: 27, bed: 0, nozzle_right: 30, nozzle_left: 31 }), [['nozzle_left', 31], ['nozzle_right', 30], ['bed', 0], ['chamber', 27]]);
   assert.deepEqual(tempsOf({ nozzle: 220 }), [['nozzle', 220]]);
   assert.deepEqual(tempsOf(undefined), []);
-  assert.equal(unitName(0), 'AMS 1');
-  assert.equal(unitName(128), 'AMS HT 1');
+  assert.equal(unitName(0), 'AMS-A');
+  assert.equal(unitName(128), 'AMS HT-A');
 });

@@ -306,27 +306,8 @@ void slot_name(uint16_t slot, char *out, size_t cap)
     }
 }
 
-void short_name(uint16_t slot, char *out, size_t cap)
-{
-    const int unit = core::slot::unit_of(slot), tray = core::slot::tray_of(slot);
-    if (unit == kExternalUnit) {
-        snprintf(out, cap, "Ext %d", tray + 1);
-    } else if (unit >= 128) {
-        snprintf(out, cap, "AMS HT %d", unit - 127);
-    } else {
-        snprintf(out, cap, "AMS %d-%d", unit + 1, tray + 1);
-    }
-}
-
-void unit_name(int unit, char *out, size_t cap)
-{
-    const unsigned u = static_cast<unsigned>(unit) & 0xFF;
-    if (u >= 128) {
-        snprintf(out, cap, "AMS HT %u", u - 127);
-    } else {
-        snprintf(out, cap, "AMS %u", u + 1);
-    }
-}
+void short_name(uint16_t slot, char *out, size_t cap) { core::slot::name(slot, out, cap); }
+void unit_name(int unit, char *out, size_t cap) { core::slot::unit_name(unit, out, cap); }
 
 std::vector<Entry> all()
 {

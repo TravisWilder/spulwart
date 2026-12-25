@@ -35,7 +35,7 @@
   const others = (tr) => { const c = suggested(tr); return c.length ? choices.filter((s) => !c.includes(s.id)) : choices; };
   const label = (s) => `#${s.id} ${s.material} ${s.brand} ${s.color_name}`.trim();
   const groups = $derived(ams ? [
-    ...ams.units.map((u) => ({ title: `${u.name} ${u.number}`, trays: u.trays })),
+    ...ams.units.map((u) => ({ title: u.name, trays: u.trays })),
     ...(ams.external.length ? [{ title: t('external'), trays: ams.external }] : []),
   ] : []);
 

@@ -1,5 +1,5 @@
 <script>
-  // One slot of the printer: view or change the assigned spool, or clear the slot.
+  // One slot of the printer: assign a spool or another one, or clear the slot.
   import { onMount } from 'svelte';
   import { api } from '../lib/api.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
@@ -71,7 +71,6 @@
             <Swatches spool={tray.spool} />
             <div class="what"><b>#{tray.spool.id} {label(tray.spool)}</b>
               <span class="hint">{tray.spool.remaining_g >= 0 ? t('slot_left', { g: tray.spool.remaining_g }) : t('slot_unweighed')}</span></div>
-            <a class="btn sec small" href="#spool={tray.spool.id}">{t('edit')}</a>
             <button type="button" class="sec small" disabled={busy} onclick={() => run(assignSlot(slot, 0))}>{t('slot_clear')}</button>
           </div>
           {#if tray.mismatch}<p class="msg err">{t('ams_mismatch', { m: tray.material })}</p>{/if}
@@ -107,8 +106,6 @@
   .current { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
   .what { display: flex; flex-direction: column; flex: 1; min-width: 140px; text-align: left; overflow-wrap: anywhere; line-height: 1.35; }
   .callout { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
-  a.btn.sec { background: transparent; color: var(--fg); }
-  a.btn.small { padding: 4px 8px; font-size: 13px; }
   .dlg-section { margin: 18px 0 6px; }
   ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
   .sep { margin: 10px 0 2px; }

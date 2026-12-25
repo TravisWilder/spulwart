@@ -223,7 +223,7 @@ Insert the old SD card and open **Settings → Backup → Import from SpoolEase*
 1. Hold the spool to the reader.
 2. Put it in an empty slot within two minutes. That is all: Spulwart notices the slot and, with write access, also sets it on the printer.
 
-It also works the other way round: tap the slot first, then scan the spool. Without a tag, choose it with **Choose spool**, or in the browser by clicking the slot on the **Status** page.
+It also works the other way round: tap the slot first, then scan the spool. Without a tag, choose it with **Choose spool**, or in the browser on the **Status** page: click a slot without a spool, or use the small button at the top right of the spool if the slot has one.
 
 ### Taking a spool out
 
@@ -285,7 +285,7 @@ Tap **No.** on the display and enter its number.
 
 Only the AMS 2 Pro and AMS HT can do this, some models only with their own power adapter. It needs the write access from step 4.
 
-![Drying in AMS 1: 45 °C, 12 hours, at most 50 °C because of PLA.](img/d-drying.png)
+![Drying in AMS-A: 45 °C, 12 hours, at most 50 °C because of PLA.](img/d-drying.png)
 
 > [!WARNING]
 > **Safety:** printer and AMS heat up. Do not leave printing or drying unattended, even though you can start and stop both remotely or cut the power with the smart plug. Spulwart does not replace any safety device and comes without warranty.
@@ -296,7 +296,7 @@ Spulwart can watch the humidity in the AMS units and dry the damp ones. Without 
 
 1. Under **Settings → Printer**, open your printer's tab and switch on the monitoring at **Automatic drying**. The target depends on the material: 30 % for PLA, ABS and ASA, 20 % for everything else. You can change it for each AMS or leave an AMS out.
 2. Spulwart judges right away when you switch this on: every AMS at least 10 percentage points above its target is shown as too damp on the display and on the **Status** page. After that, it has to stay that way for an hour, so that a briefly opened lid triggers nothing. **Status** names the time at which the suggestion will come.
-3. Tap the notice, then **Approve**. Spulwart starts one AMS after another and lets several dry at the same time if the printer reports enough power. The AMS HT always has its own power supply; the printer powers one AMS 2 Pro, and according to Bambu Lab every further one needs its own adapter.
+3. Tap the notice, then **Approve**. Spulwart starts one AMS after another and lets several dry at the same time if the printer reports enough power. The AMS HT always has its own power supply; the printer powers one AMS 2 Pro, and according to Bambu Lab every further one needs its own adapter. If adapters are on a Shelly, [Spulwart switches it as well](#switching-the-power-adapters-of-the-ams).
 4. Drying goes in stages, so that no AMS heats longer than needed: a stage takes half as long as manual drying suggests, usually 6 hours instead of 12. Then the AMS cools down for at least two hours, and Spulwart measures. Only if the target is not reached yet does the next stage follow. Meanwhile it is already the next AMS's turn if there is not enough power for all of them.
 5. If the target is not reached after four stages, more heating does not help: replace the desiccant and check the lid.
 
@@ -362,7 +362,15 @@ If Spulwart finds no file, it marks the spools involved with “please weigh”.
 
 If the printer is powered through a Shelly plug, enter the plug's address under **Settings → Printer** in the printer's tab at **Socket (Shelly)**. Switching off only works when nothing is printing, the nozzle is below 50 °C and no AMS is drying. **Off after print** on the card of the print job only applies to that one print. If an AMS is still drying, switching off waits for it; with automatic drying also for the measurement after the last stage (two to six hours).
 
-The AMS HT has its own power adapter. If that is on a second Shelly, enter its address right below, one for each AMS HT. You can then switch it on the **Status** page, and automatic drying switches it by itself when needed. _(not yet tested on the device)_
+### Switching the power adapters of the AMS
+
+Every AMS HT has a power adapter of its own, an AMS 2 Pro can have one. If it is on a Shelly, Spulwart switches it on for automatic drying and off again afterwards. You switch it by hand on the **Status** page. It is set up right below the socket of the printer: _(not yet tested on the device)_
+
+1. **AMS HT:** Enter the address of the Shelly at **Socket AMS HT**.
+2. **AMS 2 Pro:** At its power adapter, check **Has a power adapter of its own** and enter the address. If the adapter is always on, there is nothing to enter: the printer reports by itself whether there is enough power.
+3. **Several adapters on one Shelly:** Enter the address at one AMS only. At the others, choose for example **The same as AMS HT-A** under **Which Shelly?**.
+
+A shared Shelly stays on until all AMS on it are done and have cooled down. It cannot be switched off by hand while one of them is drying. If adapters are on the printer's Shelly, there is nothing to enter for them.
 
 ### Several printers, external spools
 

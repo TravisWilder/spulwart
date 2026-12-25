@@ -13,6 +13,7 @@
 #include "esp_heap_caps.h"
 #include "esp_littlefs.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -181,6 +182,9 @@ void adopt_locked()
 
 esp_err_t start()
 {
+    // Not from 0: an open browser page would take the counter of the last start for the present one.
+    g_generation = esp_random() >> 1;
+
     void *mem = heap_caps_malloc(sizeof(core::Inventory), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     g_inv = new (mem) core::Inventory();
 

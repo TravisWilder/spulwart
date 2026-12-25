@@ -1,4 +1,5 @@
 // Events of the device as a readable line. Pure functions (tests/events.test.mjs).
+import { unitName } from './tile.js';
 
 // Time of day; before the device clock was set, calculated back from the uptime.
 export function eventTime(e, uptime, nowMs) {
@@ -20,7 +21,8 @@ export function eventText(e, t, fmt) {
   if (e.kind === 'job_end') text = known(`ev_job_${text}`, text);
   if (e.kind === 'command' && text === 'success') text = t('ev_command_ok');
   if (e.kind.startsWith('plug_') && text) text = ` ${known(`ev_plug_by_${text}`, text)}`;
-  const ht = e.kind.startsWith('plug_') && v >= 128;   // plug of an AMS HT
-  const line = t(`ev_${e.kind}${ht ? '_ht' : ''}`, { id: e.spool ?? 0, slot: e.slot ?? '', v: ht ? v - 127 : v, text });
+  const ams = e.kind.startsWith('plug_') && v > 0;   // plug of an AMS: 1, 2, … or 128, 129, … (AMS HT)
+  const u = ams ? unitName(v < 128 ? v - 1 : v) : '';
+  const line = t(`ev_${e.kind}${ams ? '_ht' : ''}`, { id: e.spool ?? 0, slot: e.slot ?? '', v, u, text });
   return finish(line);
 }

@@ -44,12 +44,12 @@ void forget_printer(int printer);
 // Slot according to the last report; false = not reported by the printer.
 bool tray(uint16_t slot, state::Tray &out);
 
-// Short name of a slot for display and web, e.g. "AMS 1-2", "AMS HT 1", "Ext 1";
-// with several printers prefixed with the printer number: "P2 AMS 1-2" (at most 15 characters).
+// Short name of a slot for display and web, as on the printer: "A2", "HT-A", "Ext 1" (core/slot.hpp);
+// with several printers prefixed with the printer number: "P2 A2" (at most 15 characters).
 void slot_name(uint16_t slot, char *out, size_t cap);
 // Without the printer, for views of a single printer.
 void short_name(uint16_t slot, char *out, size_t cap);
-// Name of a unit by its identifier in the report: "AMS 1", "AMS HT 1".
+// Name of a unit by its identifier in the report: "AMS-A", "AMS HT-A".
 void unit_name(int unit, char *out, size_t cap);
 
 struct Entry {

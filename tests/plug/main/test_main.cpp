@@ -9,8 +9,11 @@
 #include <string>
 #include <vector>
 
+#include "ams.hpp"
 #include "autodry.hpp"
+#include "core/slot.hpp"
 #include "esp_event.h"
+#include "esp_log.h"
 #include "events.hpp"
 #include "freertos/idf_additions.h"
 #include "net.hpp"
@@ -38,8 +41,26 @@ std::string joined()
     g_log.clear();
     return s;
 }
+std::string g_console;               // what the plug module logs
+int record(const char *fmt, va_list args)
+{
+    char line[200];
+    va_list copy;
+    va_copy(copy, args);
+    vsnprintf(line, sizeof(line), fmt, copy);
+    va_end(copy);
+    {
+        std::lock_guard<std::mutex> lock(g_mu);
+        g_console += line;
+    }
+    return vprintf(fmt, args);
+}
+bool logged(const char *text)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    return g_console.find(text) != std::string::npos;
+}
 }  // namespace
-
 namespace settings {
 std::string printer_key(const char *k, int i) { return i == 0 ? std::string(k) : k + std::to_string(i + 1); }
 std::string get_str(const char *k, const char *f) { return g_nvs.count(k) ? g_nvs[k] : f; }
@@ -61,6 +82,9 @@ Info info(int)
     return i;
 }
 }
+namespace ams {   // as in ams.cpp
+void unit_name(int unit, char *out, size_t cap) { core::slot::unit_name(unit, out, cap); }
+}  // namespace ams
 namespace net { bool connected() { return g_online; } }
 namespace printer { void power_changed(int, bool on) { note(on ? "strom" : "stromlos"); } }
 
@@ -92,6 +116,8 @@ void set_printer(const char *job, int nozzle, bool online = true)
 extern "C" void app_main()
 {
     esp_event_loop_create_default();   // the HTTP client reports its steps there
+    esp_log_set_vprintf(record);
+    esp_log_level_set("plug", ESP_LOG_INFO);
     const std::string pass = "dummy-pass-1", wrong = "falsch", none;
     state::set_configured(0, true);
     set_printer("IDLE", 25);
@@ -230,7 +256,7 @@ extern "C" void app_main()
     joined();
     CHECK(plug::turn(0, true, nullptr, 128) == plug::Result::NotConfigured && plug::units(0).empty());
     plug::configure(0, "127.0.0.1:8001", nullptr);
-    CHECK(plug::configure(0, "127.0.0.1:8002", &pass, 128) && plug::units(0) == std::vector<int>{128});
+    CHECK(plug::configure(0, "127.0.0.1:8002", &pass, 128) == plug::Set::Ok && plug::units(0) == std::vector<int>{128});
     CHECK(shows(true) && ht_shows(true) && plug::password_set(0, 128) && !plug::password_set(0));
     CHECK(g_nvs["ht_plug1"] == "0:128:127.0.0.1:8002");
     set_printer("RUNNING", 220);   // the AMS HT may go off during a print
@@ -259,16 +285,74 @@ extern "C" void app_main()
     // Restart: read from the settings again. Every place taken: no further one, but an existing one can change.
     plug::start();
     CHECK(ht_shows(true) && plug::host(0, 128) == "127.0.0.1:8002");
-    for (int i = 1; i < plug::kMaxUnitPlugs; i++) CHECK(plug::configure(1 + i % 2, "127.0.0.1:8003", nullptr, 128 + i));
-    CHECK(!plug::configure(1, "127.0.0.1:8003", nullptr, 128) && plug::configure(0, "127.0.0.1:8003", nullptr, 128));
+    for (int i = 1; i < plug::kMaxUnitPlugs; i++) CHECK(plug::configure(1 + i % 2, "127.0.0.1:81" + std::to_string(10 + i), nullptr, 128 + i) == plug::Set::Ok);
+    CHECK(plug::configure(1, "127.0.0.1:8003", nullptr, 128) == plug::Set::Full && plug::share(1, 128, 130) == plug::Set::Full);
+    CHECK(plug::configure(0, "127.0.0.1:8003", nullptr, 128) == plug::Set::Ok);
     CHECK(ht_shows(true) && plug::info(0, 128).gen == 2);
     CHECK((plug::units(1) == std::vector<int>{130, 132, 134}));
+    // An address of another printer's AMS, or of a printer: refused, switching would cut off somebody else.
+    CHECK(plug::configure(0, "127.0.0.1:8112", nullptr, 128) == plug::Set::Taken && plug::configure(0, "127.0.0.1:8112", nullptr) == plug::Set::Taken);
+    CHECK(plug::configure(0, "127.0.0.1:8001", nullptr, 128) == plug::Set::Taken && plug::host(0, 128) == "127.0.0.1:8003");
     // Removing a printer takes its AMS HT along, the others stay.
     plug::forget_printer(0);
     CHECK(!plug::info(0).configured && plug::units(0).empty() && !g_nvs.count("ht_plug1") && !g_nvs.count("ht_pass1") && plug::units(1).size() == 3);
     plug::forget_printer(1);
     plug::forget_printer(2);
     CHECK(g_nvs.empty());
+
+    // Two AMS on one plug: AMS-B (1) shares that of the AMS HT. Asked once, same state, one event, and neither can
+    // cut off the other while it dries.
+    const std::vector<int> both{1, 128};
+    const auto shared = [](bool on) {
+        return until([&] { const auto a = plug::info(0, 1), b = plug::info(0, 128); return a.known && b.known && !a.busy && a.on == on && b.on == on; });
+    };
+    CHECK(plug::share(0, 1, 128) == plug::Set::Invalid);   // the AMS HT has none yet
+    CHECK(plug::configure(0, "127.0.0.1:8002", &pass, 128) == plug::Set::Ok && plug::share(0, 1, 128) == plug::Set::Ok);
+    CHECK(shared(true) && plug::units(0) == both && plug::sharing(0, 1) == both && plug::sharing(0, 128) == both);
+    CHECK(plug::info(0, 1).unit == 128 && plug::info(0, 128).unit == 128 && g_nvs["ht_plug2"] == "0:1:=128" && !g_nvs.count("ht_pass2"));
+    CHECK(plug::share(0, 128, 1) == plug::Set::Invalid && plug::share(0, 1, 1) == plug::Set::Invalid);   // not in a circle
+    joined();
+    CHECK(plug::turn(0, false, nullptr, 1) == plug::Result::Sent && shared(false) && joined() == "plug_off@128");
+    CHECK(plug::turn(0, true, nullptr, 1, "dry") == plug::Result::Sent && shared(true) && joined() == "plug_on@128:dry");
+    state::update_printer(0, [](state::Printer &p) {
+        p.unit_count = 3;
+        p.units[0].id = 0, p.units[0].dry_min = 60;
+        p.units[1].id = 1, p.units[1].dry_min = 0;
+        p.units[2].id = 128, p.units[2].dry_min = 0;
+    });
+    CHECK(plug::block(0, 1) == plug::Block::None && plug::block(0, 128) == plug::Block::None);   // AMS-A is not on it
+    state::update_printer(0, [](state::Printer &p) { p.units[1].dry_min = 60; });
+    CHECK(plug::turn(0, false, &b, 128) == plug::Result::Blocked && b == plug::Block::Drying);
+    state::update_printer(0, [](state::Printer &p) { p.units[1].dry_min = 0, p.units[2].dry_min = 60; });
+    CHECK(plug::turn(0, false, &b, 1) == plug::Result::Blocked && b == plug::Block::Drying);
+    state::update_printer(0, [](state::Printer &p) { p.unit_count = 0; });
+    // Restart, and the same address typed in instead of chosen.
+    plug::start();
+    CHECK(shared(true) && plug::info(0, 1).unit == 128);
+    CHECK(plug::configure(0, "127.0.0.1:8002", nullptr, 1) == plug::Set::Ok && plug::info(0, 1).unit == 128 && g_nvs["ht_plug2"] == "0:1:=128");
+    // A third one joins through AMS-B. The AMS HT gives up the plug: AMS-B keeps it with address and password.
+    CHECK(plug::share(0, 2, 1) == plug::Set::Ok && plug::info(0, 2).unit == 128);
+    CHECK(plug::configure(0, "", nullptr, 128) == plug::Set::Ok);
+    CHECK((plug::units(0) == std::vector<int>{1, 2}) && plug::info(0, 2).unit == 1 && plug::host(0, 2) == "127.0.0.1:8002" && plug::password_set(0, 1));
+    CHECK(until([] { return plug::info(0, 1).known && plug::info(0, 2).known; }) && !plug::info(0, 128).configured);
+    // It moves to the plug of another one: whoever shared it goes along. An address of its own ends the sharing.
+    CHECK(plug::configure(0, "127.0.0.1:8003", nullptr, 128) == plug::Set::Ok && plug::share(0, 1, 128) == plug::Set::Ok);
+    CHECK((plug::sharing(0, 2) == std::vector<int>{1, 2, 128}) && plug::host(0, 2) == "127.0.0.1:8003");
+    CHECK(plug::configure(0, "127.0.0.1:8001", nullptr, 2) == plug::Set::Ok && plug::sharing(0, 2) == std::vector<int>{2} && plug::sharing(0, 1) == both);
+    // An AMS 2 Pro with a plug of its own: its number in the event, 0 stays the printer.
+    CHECK(until([] { return plug::info(0, 2).known; }));
+    joined();
+    CHECK(plug::turn(0, false, nullptr, 2) == plug::Result::Sent && until([] { return !plug::info(0, 2).on && !plug::info(0, 2).busy; }));
+    CHECK(joined() == "plug_off@3");
+    // The log names the AMS as display and web app do, and the printer's own plug without an AMS.
+    CHECK(until([] { return logged("Printer 1, AMS-C: smart plug off"); }) && logged("Printer 1, AMS HT-A: smart plug on dry"));
+    CHECK(logged("Printer 1: smart plug o") && !logged("AMS -1") && !logged("AMS 128"));
+    plug::forget_printer(0);
+    CHECK(g_nvs.empty() && plug::units(0).empty());
+    // Settings of 0.42.1 with the same address twice: shared from now on. One that refers to nothing is dropped.
+    g_nvs = {{"ht_plug1", "0:128:127.0.0.1:8003"}, {"ht_plug2", "0:129:127.0.0.1:8003"}, {"ht_plug3", "0:1:=130"}};
+    plug::start();
+    CHECK((plug::units(0) == std::vector<int>{128, 129}) && plug::info(0, 129).unit == 128);
 
     printf("%d checks, %d failed\n", g_checks, g_fail);
     fflush(stdout);

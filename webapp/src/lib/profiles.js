@@ -78,6 +78,9 @@ export async function readProfileFile(name, buf) {
   return { found: mergeProfiles([], found), skipped };
 }
 
+// Name of a generic profile in Bambu Studio and at the printer, never translated (user, 2026-12-25): "Generic PLA".
+export const genericName = (g) => `Generic ${g.type}`;
+
 // Generic profile for the material, as on the device (core/filament.cpp): "PLA+" belongs to PLA, "PLA-GF" does not.
 export function genericFor(generic, material, subtype = '') {
   const find = (m) => generic.find((g) => {

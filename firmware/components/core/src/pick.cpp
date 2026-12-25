@@ -12,9 +12,10 @@ void sort(List &list)
         if (a.previous != b.previous) return a.previous;
         if (a.material_ok != b.material_ok) return a.material_ok;
         if (a.taken != b.taken) return !a.taken;
+        if (a.fresh != b.fresh) return a.fresh;
         if (a.weight_dist != b.weight_dist) return a.weight_dist < b.weight_dist;
         if (a.color_dist != b.color_dist) return a.color_dist < b.color_dist;
-        return a.id < b.id;
+        return a.id > b.id;
     });
 }
 
@@ -72,7 +73,7 @@ List templates(const Inventory &inv, const char *material)
     return list;
 }
 
-List for_tag(const Inventory &inv, const char *material, int32_t gross_g)
+List for_tag(const Inventory &inv, const char *material, int32_t gross_g, int64_t now)
 {
     List list;
     list.reserve(inv.all().size());
@@ -82,6 +83,7 @@ List for_tag(const Inventory &inv, const char *material, int32_t gross_g)
         e.id = s.id;
         e.material_ok = bambu::material_matches(material, s.material);
         e.taken = s.tag[0] != '\0';
+        e.fresh = !e.taken && is_fresh(s, now);
         if (const int32_t g = expected_gross(s); gross_g > 0 && g != kUnknown && !s.stock()) e.weight_dist = static_cast<uint32_t>(std::abs(g - gross_g));
         list.push_back(e);
     }

@@ -168,9 +168,10 @@ function colorDistance(a, b) {
 }
 
 // Choices for a slot, in the same order as on the display (core/pick.cpp): suggestions
-// recognized from the tag, matching material, free before assigned, nearest color, number.
-// tray: { material, color, spool } from /api/ams; slots: spool -> slot name.
-export function choicesForSlot(spools, tray, slots) {
+// recognized from the tag, matching material, free before assigned, added in the last day, nearest color,
+// the newest. tray: { material, color, spool } from /api/ams; slots: spool -> slot name; now: Unix time.
+const FRESH_S = 24 * 3600;
+export function choicesForSlot(spools, tray, slots, now = Date.now() / 1000) {
   const offered = tray.bambu?.offer ? tray.bambu.candidates : [];
   return spools
     .filter((s) => !s.archived && !isStock(s) && s.id !== tray.spool?.id)
@@ -179,8 +180,9 @@ export function choicesForSlot(spools, tray, slots) {
       offered: offered.includes(spool.id),
       fits: !tray.loaded || materialFits(tray.material, spool.material),
       where: slots[spool.id] ?? '',
+      fresh: !slots[spool.id] && spool.created > 0 && now - spool.created < FRESH_S,
       dist: tray.loaded && tray.color && spool.colors?.length ? colorDistance(tray.color, spool.colors[0]) : Infinity,
     }))
-    .sort((a, b) => b.offered - a.offered || b.fits - a.fits || !!a.where - !!b.where
-      || (a.dist === b.dist ? 0 : a.dist - b.dist) || a.spool.id - b.spool.id);
+    .sort((a, b) => b.offered - a.offered || b.fits - a.fits || !!a.where - !!b.where || b.fresh - a.fresh
+      || (a.dist === b.dist ? 0 : a.dist - b.dist) || b.spool.id - a.spool.id);
 }

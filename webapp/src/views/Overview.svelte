@@ -1,6 +1,6 @@
 <script>
-  import { onMount } from 'svelte';
   import { api } from '../lib/api.svelte.js';
+  import { followInventory } from '../lib/live.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
   import { countOf, worthOf } from '../lib/spools.js';
   import { money, views, loadViews, saveViews } from '../lib/views.svelte.js';
@@ -15,10 +15,12 @@
   let error = $state('');
   const low = $derived(views.low);
 
-  onMount(async () => {
-    const [r] = await Promise.all([api('/api/spools'), loadViews()]);
-    if (r.ok) spools = r.data.spools; else error = t(r.data.error || 'failed');
+  const settings = loadViews();
+  followInventory(async () => {
+    const [r] = await Promise.all([api('/api/spools'), settings]);
+    if (r.ok) spools = r.data.spools; else if (!loaded) error = t(r.data.error || 'failed');
     loaded = true;
+    return r.data.generation;
   });
 
   const active = $derived(spools.filter((s) => !s.archived));

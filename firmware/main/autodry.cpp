@@ -36,6 +36,7 @@ constexpr uint32_t kSavedVersion = 3;        // same layout; 1 (0.36.0): without
 constexpr uint32_t kFileMagic = 0x31485244;   // "DRH1"
 constexpr int kSaveEvery = 1;                 // new values, i.e. every half hour: a restart or power failure costs little
 constexpr float kLoadW = 50;                  // an idle printer needs less than this
+constexpr int64_t kAdapterS = 20;             // from switching on a power adapter until the printer has noticed it
 
 struct Saved {                                // NVS, not part of the backup
     uint32_t version = kSavedVersion;
@@ -79,6 +80,7 @@ struct Ctx {
     cn::Power power;
     Last last[ca::kMaxUnits];
     int64_t fresh_since = 0;                  // 0 = no current report
+    int64_t dark_at[ca::kMaxUnits] = {};      // when the plug of the AMS was last seen off, in the order of view
     int new_values = 0;
     Course course[ca::kMaxUnits];
 };
@@ -255,6 +257,19 @@ void look(int printer, ca::View &v, PlanOf (&plan)[ca::kMaxUnits])
     });
 }
 
+// An AMS with a plug of its own is started once that has been on for a moment: without its adapter an AMS 2 Pro
+// would take its power from the printer, which is only enough for one. Not if the plug does not answer or does not
+// switch, or if someone switched it off: then it goes on without the adapter. Call with g->mu held.
+void wait_for_power(int printer, Ctx *g, ca::View &v, int64_t now)
+{
+    for (int i = 0; i < v.count; i++) {
+        const plug::Info s = plug::info(printer, v.units[i].id);
+        const bool usable = s.configured && s.known && s.error[0] == '\0' && !g->power.declined(s.unit);
+        if (usable && (!s.on || s.busy)) g->dark_at[i] = now;
+        v.units[i].dark = usable && now - g->dark_at[i] < kAdapterS;
+    }
+}
+
 // Call with g->mu held.
 void record(Ctx *g, int64_t now)
 {
@@ -343,7 +358,9 @@ bool serve_power(int printer, Ctx *g, int64_t now)
             u.active = r.left_min > 0;
             u.temp = r.temp;
         }
-        if (l.ht != 0) u.socket = socket_of(plug::info(printer, l.id));
+        const plug::Info own = plug::info(printer, l.id);
+        u.socket = socket_of(own);
+        u.plug = own.unit;
         const ca::Track *t = g->on ? g->logic.find(l.id) : nullptr;
         const Phase phase = t != nullptr ? t->phase : Phase::Idle;
         const int goal = goal_in_effect(g, l.id, l.suggested);
@@ -355,7 +372,9 @@ bool serve_power(int printer, Ctx *g, int64_t now)
     const cn::Step s = g->power.step(n, now);
     if (s.unit >= 0) {
         plug::turn(printer, s.unit_on, nullptr, s.unit, "dry");
-        ESP_LOGI(TAG, "Printer %d, AMS %d: plug %s", printer + 1, s.unit, s.unit_on ? "on" : "off");
+        char name[16];
+        ams::unit_name(s.unit, name, sizeof(name));
+        ESP_LOGI(TAG, "Printer %d, %s: plug %s", printer + 1, name, s.unit_on ? "on" : "off");
     }
     if (s.printer >= 0) {
         plug::turn(printer, s.printer == 1, nullptr, plug::kPrinterPlug, "dry");
@@ -396,6 +415,7 @@ void poll(int printer)
         }
         v.night_margin = g->plan.on && !g->plan.ask ? g->plan.margin : 0;
         v.only_window = g->plan.on && g->plan.ask;
+        wait_for_power(printer, g, v, now);
         const bool lost = g->view.fresh && !v.fresh;
         g->view = v;
         if (v.fresh && clock) record(g, now);
@@ -403,7 +423,9 @@ void poll(int printer)
             s = g->logic.step(v, now);
             if (s.stop >= 0) {
                 const printer::Dry r = printer::dry_stop(printer, s.stop);
-                ESP_LOGI(TAG, "Printer %d, AMS %d: needed for the print, stop %s", printer + 1, s.stop, r == printer::Dry::Sent ? "sent" : "not possible");
+                char name[16];
+                ams::unit_name(s.stop, name, sizeof(name));
+                ESP_LOGI(TAG, "Printer %d, %s: needed for the print, stop %s", printer + 1, name, r == printer::Dry::Sent ? "sent" : "not possible");
             }
             for (int i = 0; i < v.count && s.start >= 0; i++) {
                 if (v.units[i].id != s.start) continue;
@@ -412,7 +434,9 @@ void poll(int printer)
                 // Within a time window the drying has to be over by its end, even if this device fails.
                 const int hours = s.until > 0 ? std::min(plan[i].hours, static_cast<int>((s.until - now) / 3600)) : plan[i].hours;
                 const printer::Dry r = printer::dry_start(printer, s.start, plan[i].temp, hours);
-                ESP_LOGI(TAG, "Printer %d, AMS %d: start %s", printer + 1, s.start, r == printer::Dry::Sent ? "sent" : "not possible");
+                char name[16];
+                ams::unit_name(s.start, name, sizeof(name));
+                ESP_LOGI(TAG, "Printer %d, %s: start %s", printer + 1, name, r == printer::Dry::Sent ? "sent" : "not possible");
             }
         }
         bool keep = lost;

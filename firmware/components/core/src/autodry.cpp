@@ -410,7 +410,7 @@ Step Auto::step(const View &v, int64_t now)
     for (int i = 0; i < v.count && i < kMaxUnits; i++) {
         const Unit &u = v.units[i];
         Track *t = const_cast<Track *>(find(u.id));
-        if (t == nullptr || t->phase != Phase::Queued || u.blocked || v.held(u) || now < t->retry_at) continue;
+        if (t == nullptr || t->phase != Phase::Queued || u.blocked || u.dark || v.held(u) || now < t->retry_at) continue;
         if ((refused_ & (1u << (t - tracks_))) != 0 || !in_time(v, *t, now)) continue;
         if (next == nullptr || t->pass < next->pass) next = t, unit = &u;
     }

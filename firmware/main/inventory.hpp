@@ -87,7 +87,7 @@ struct Info {
 };
 Info info();
 
-// Increases with every change (for the backup to SD).
+// Increases with every change, from a random value at the start (backup to SD, display, open browser pages).
 uint32_t generation();
 
 }  // namespace inv

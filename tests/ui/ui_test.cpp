@@ -98,14 +98,8 @@ bool tray(uint16_t slot, state::Tray &out)
         return t != nullptr;
     });
 }
-void unit_name(int unit, char *out, size_t cap) { snprintf(out, cap, unit < 128 ? "AMS %d" : "AMS HT %d", unit < 128 ? unit + 1 : unit - 127); }
-void short_name(uint16_t slot, char *out, size_t cap)
-{
-    const int u = core::slot::unit_of(slot), t = core::slot::tray_of(slot);
-    if (u == kExternalUnit) snprintf(out, cap, "Extern %d", t + 1);
-    else if (u >= 128) snprintf(out, cap, "HT %d", u - 127);
-    else snprintf(out, cap, "AMS %d-%d", u + 1, t + 1);
-}
+void unit_name(int unit, char *out, size_t cap) { core::slot::unit_name(unit, out, cap); }
+void short_name(uint16_t slot, char *out, size_t cap) { core::slot::name(slot, out, cap); }
 void slot_name(uint16_t slot, char *out, size_t cap)
 {
     char s[16];
@@ -718,7 +712,7 @@ int main(int argc, char **argv)
     answer("success");
     CHECK(on_card(i18n::tr(i18n::kSetDone)));
     set_tray(0, 0, "PLA", 0x203070, 1);   // printer reports the new material
-    CHECK(on_card("AMS 1-1  ·  PLA") && on_card(i18n::tr(i18n::kSetDone)) && !on_card("Drucker meldet"));
+    CHECK(on_card("A1  ·  PLA") && on_card(i18n::tr(i18n::kSetDone)) && !on_card("Drucker meldet"));
     shot("03-set");
 
     // 3. Slot first, then scan: assigned without a further question and sent to the printer.
@@ -752,9 +746,9 @@ int main(int argc, char **argv)
     tap_slot(s1);
     scan("04AA01");
     CHECK(ui::g_card_kind == CardKind::Tag && ams::spool_in(s1) == petg);
-    for (const char *t : {"In AMS 1-1 legen", "Anderes Fach", "Einlagern", "Tag beschreiben"}) CHECK(fully_visible(t));
+    for (const char *t : {"In A1 legen", "Anderes Fach", "Einlagern", "Tag beschreiben"}) CHECK(fully_visible(t));
     shot("07-tag-with-slot");
-    CHECK(tap(ui::g_card, "In AMS 1-1 legen"));
+    CHECK(tap(ui::g_card, "In A1 legen"));
     CHECK(ams::spool_in(s1) == pla && ui::g_card_kind == CardKind::Slot && fake::sent.count == 1);
 
     // 5. Without a slot selected first, as before: ask, then send.
@@ -950,7 +944,7 @@ int main(int argc, char **argv)
         shot(lang[0] == 'd' ? "14-gescannt-de" : "14-gescannt-en");
         set_tray(0, 2, "", 0, 1);
         reports(2);
-        CHECK(on_card("AMS 1-3") && fake::sent.count == 0 && ams::spool_in(s3) == 0);
+        CHECK(on_card("A3") && fake::sent.count == 0 && ams::spool_in(s3) == 0);
         shot(lang[0] == 'd' ? "15-steckt-de" : "15-steckt-en");
         reports(6);
         CHECK(ams::spool_in(s3) == pla && fake::sent.count == 1 && fake::sent.slot == s3 && fake::sent.type == "PLA");
@@ -994,7 +988,7 @@ int main(int argc, char **argv)
     set_tray(0, 0, "", 0, 0);
     reports(6);
     CHECK(ui::g_card_kind == CardKind::Staged && ui::g_card_spool == pla && fake::scale_target == pla);
-    CHECK(on_card("AMS 1-1 ist leer"));
+    CHECK(on_card("A1 ist leer"));
     state::update([&](state::Common &s) { s.scale.target = pla; });
     run(600);
     CHECK(on_card(i18n::tr(i18n::kPlaceOnScale)));
@@ -1286,25 +1280,32 @@ int main(int argc, char **argv)
         });
         shot(de ? "47-ams-trocknen-de" : "47-ams-trocknen-en");
         // AMS without heater: no drop symbol, a tap on its name opens nothing.
-        CHECK(!tap(ui::g_main, "AMS 3  ") || ui::g_card == nullptr);
+        CHECK(!tap(ui::g_main, "AMS-C  ") || ui::g_card == nullptr);
         ui::close_card();
-        // AMS 1: PETG and ABS, so 65 degrees.
-        CHECK(tap(ui::g_main, "AMS 1  ") && ui::g_card_kind == CardKind::Dry && on_card("65 °C") && on_card("12 h"));
+        // AMS-A: PETG and ABS, so 65 degrees.
+        CHECK(tap(ui::g_main, "AMS-A  ") && ui::g_card_kind == CardKind::Dry && on_card("65 °C") && on_card("12 h"));
         const int sent = fake::dry.count;
         CHECK(tap(ui::g_card, LV_SYMBOL_MINUS) && on_card("60 °C"));
         CHECK(tap(ui::g_card, LV_SYMBOL_PLUS) && tap(ui::g_card, LV_SYMBOL_PLUS) && on_card("65 °C") && !on_card("70 °C"));
         CHECK(fake::dry.count == sent && fully_visible(i18n::tr(i18n::kDryStart)));
         ui::close_card();
-        // AMS 2: PLA+ in slot 4 limits it to 50 degrees.
-        CHECK(tap(ui::g_main, "AMS 2  ") && on_card("45 °C") && on_card("PLA+") && on_card("50 °C"));
+        // AMS-B: PLA+ in slot 4 limits it to 50 degrees.
+        CHECK(tap(ui::g_main, "AMS-B  ") && on_card("45 °C") && on_card("PLA+") && on_card("50 °C"));
         shot(de ? "48-trocknen-grenze-de" : "48-trocknen-grenze-en");
         // A report in between leaves the selection alone.
         CHECK(tap(ui::g_card, LV_SYMBOL_PLUS));
         with([](state::Printer &p) { p.units[1].humidity_pct = 39; });
         CHECK(ui::g_dry_temp == 50 && on_card("39 %"));
+        ui::close_card();
+        // Choosing a slot: names as on the printer, the widest one fits into its column.
+        ui::open_picker(1);
+        run(80);
+        CHECK(whole_line(ui::g_card, "AMS HT-A") && whole_line(ui::g_card, "AMS-C"));
+        CHECK(find_button(ui::g_card, "B4\nPLA+") && find_button(ui::g_card, "C1\nPLA") && find_button(ui::g_card, "HT-A\nPA6-CF"));
+        shot(de ? "48b-fach-waehlen-de" : "48b-fach-waehlen-en");
         // The heat-sensitive material is added while the card is open: the selection gets limited.
         ui::close_card();
-        CHECK(tap(ui::g_main, "AMS HT 1") && on_card("85 °C"));
+        CHECK(tap(ui::g_main, "AMS HT-A") && on_card("85 °C"));
         shot(de ? "49-trocknen-ht-de" : "49-trocknen-ht-en");
         with([](state::Printer &p) { strlcpy(p.units[3].trays[0].material, "PLA", 16); });
         CHECK(ui::g_dry_temp == 50 && !on_card("85 °C"));
@@ -1351,12 +1352,12 @@ int main(int argc, char **argv)
         automatic({P::Idle, P::Idle});
         CHECK(!find_text(ui::g_main, LV_SYMBOL_TINT "  "));
         automatic({P::Due, P::Idle, P::Due, P::Due});
-        CHECK(find_text(ui::g_main, de ? "Zu feucht: AMS 1, AMS 3, AMS HT 1. Freigeben?" : "Too damp: AMS 1, AMS 3, AMS HT 1. Approve?"));
+        CHECK(find_text(ui::g_main, de ? "Zu feucht: AMS-A, AMS-C, AMS HT-A. Freigeben?" : "Too damp: AMS-A, AMS-C, AMS HT-A. Approve?"));
         automatic({P::Due, P::Due, P::Due, P::Due});   // all four fit into the line
-        CHECK(whole_line(ui::g_main, de ? LV_SYMBOL_TINT "  Zu feucht: AMS 1, AMS 2, AMS 3, AMS HT 1. Freigeben?" : LV_SYMBOL_TINT "  Too damp: AMS 1, AMS 2, AMS 3, AMS HT 1. Approve?"));
+        CHECK(whole_line(ui::g_main, de ? LV_SYMBOL_TINT "  Zu feucht: AMS-A, AMS-B, AMS-C, AMS HT-A. Freigeben?" : LV_SYMBOL_TINT "  Too damp: AMS-A, AMS-B, AMS-C, AMS HT-A. Approve?"));
         shot(de ? "52a-automatik-ansicht-de" : "52a-automatik-ansicht-en");
         automatic({P::Due, P::Idle, P::Due, P::Due});
-        CHECK(tap(ui::g_main, de ? "Zu feucht" : "Too damp") && ui::g_card_kind == CardKind::AutoDry && !on_card("AMS 2"));
+        CHECK(tap(ui::g_main, de ? "Zu feucht" : "Too damp") && ui::g_card_kind == CardKind::AutoDry && !on_card("AMS-B"));
         CHECK(on_card(de ? "43 %, Ziel 30 %" : "43 %, target 30 %") && fully_visible(i18n::tr(i18n::kAutoGo)) && !on_card(i18n::tr(i18n::kAutoStop)));
         shot(de ? "52b-automatik-freigeben-de" : "52b-automatik-freigeben-en");
         fake::approved = fake::halted = 0;
@@ -1375,8 +1376,8 @@ int main(int argc, char **argv)
         shot(de ? "52e-automatik-zeitplan-de" : "52e-automatik-zeitplan-en");
         // Several at the same time: all are named, in the line and on the card.
         automatic({P::Drying, P::Drying, P::Queued, P::Drying});
-        CHECK(whole_line(ui::g_main, de ? LV_SYMBOL_TINT "  Automatik trocknet: AMS 1, AMS 2, AMS HT 1" : LV_SYMBOL_TINT "  Automatic drying: AMS 1, AMS 2, AMS HT 1"));
-        CHECK(on_card("AMS 1") && on_card("AMS 2") && on_card("AMS HT 1") && !on_card(i18n::tr(i18n::kAutoWaitPrinter)));
+        CHECK(whole_line(ui::g_main, de ? LV_SYMBOL_TINT "  Automatik trocknet: AMS-A, AMS-B, AMS HT-A" : LV_SYMBOL_TINT "  Automatic drying: AMS-A, AMS-B, AMS HT-A"));
+        CHECK(on_card("AMS-A") && on_card("AMS-B") && on_card("AMS HT-A") && !on_card(i18n::tr(i18n::kAutoWaitPrinter)));
         automatic({P::Cooling, P::Due, P::Drying, P::Queued});
         fake::autodry.units[3].blocked = true;
         run(600);
@@ -1401,7 +1402,7 @@ int main(int argc, char **argv)
         run(600);
         // Without write access: hint instead of the start button.
         with([](state::Printer &p) { p.can_write = false; });
-        CHECK(tap(ui::g_main, "AMS 1  ") && on_card(i18n::tr(i18n::kJobNeedsSigning)) && !on_card(i18n::tr(i18n::kDryStart)));
+        CHECK(tap(ui::g_main, "AMS-A  ") && on_card(i18n::tr(i18n::kJobNeedsSigning)) && !on_card(i18n::tr(i18n::kDryStart)));
         // AMS unplugged while the card is open: the card closes.
         with([](state::Printer &p) { p.unit_count = 0; });
         CHECK(ui::g_card == nullptr);
@@ -1666,7 +1667,8 @@ int main(int argc, char **argv)
     CHECK(ui::g_card == nullptr && ui::g_shown_printer == 1);
     run(600);
     CHECK(whole_line(ui::g_main, "60 %"));
-    CHECK(find_text(ui::g_main, "#2") != nullptr);
+    // The slot shows the material of its spool and what is left, not the number.
+    CHECK(find_text(ui::g_main, "PETG") != nullptr && find_text(ui::g_main, "#2") == nullptr);
     shot("42-second-printer");
     fake::jobs.clear();
     CHECK(tap(ui::g_main, "60 %") && ui::g_card_kind == CardKind::Job && on_card("Anderes Teil"));
@@ -1686,7 +1688,7 @@ int main(int argc, char **argv)
     CHECK(on_card(i18n::tr(i18n::kJobAccepted)));
     ui::close_card();
     ui::reopen_slot_card(ams::key(1, 0, 0));
-    CHECK(on_card("P2 AMS 1-1") && on_card("Musterfilament"));
+    CHECK(on_card("P2 A1") && on_card("Musterfilament"));
     shot("43-slot-p2");
     ui::close_card();
     scan("04AA01");
@@ -2239,7 +2241,7 @@ int main(int argc, char **argv)
         shot("72-new-spool");
         {   // Slot 3 is empty: it keeps its place, but there is nothing to take over.
             const size_t before = count();
-            const char *in_row[] = {"1\nPETG", "2\nPLA", "3\n-", "4\n?"};
+            const char *in_row[] = {"A1\nPETG", "A2\nPLA", "A3\n-", "A4\n?"};
             int x = 0;
             for (const char *t : in_row) {
                 lv_obj_t *l = find_button(ui::g_card, t);
@@ -2250,7 +2252,7 @@ int main(int argc, char **argv)
                 CHECK(a.x1 > x && (x == 0 || a.x1 - x < 12));   // next to each other, in order
                 x = a.x2;
             }
-            CHECK(tap(ui::g_card, "3\n-") && tap(ui::g_card, "4\n?"));
+            CHECK(tap(ui::g_card, "A3\n-") && tap(ui::g_card, "A4\n?"));
             CHECK(ui::g_card_kind == CardKind::NewSpool && count() == before);
         }
         CHECK(tap(ui::g_card, i18n::tr(i18n::kNewLike)) && on_card(i18n::tr(i18n::kPickUsedUp)));
@@ -2316,6 +2318,17 @@ int main(int argc, char **argv)
         CHECK(tap(ui::g_card, i18n::tr(i18n::kExistingSpool)) && on_card(i18n::tr(i18n::kPickFits)));
         CHECK(!ui::g_pick.empty() && ui::g_pick[0].id == fresh);
         shot("77-fits-weight");
+        // Just added in the browser and then scanned: at the top and marked, not on the last page.
+        const uint32_t added = add_spool("PETG", "", "Schwermarke", "", 0x999999, "", 0, "", false);
+        const auto added_at = [](uint32_t id, int64_t t) { const_cast<core::Spool *>(fake::invent->find(id))->created = t; };
+        added_at(added, time(nullptr) - 60);
+        added_at(fresh, 1);
+        added_at(far, 1);
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kBack)) && tap(ui::g_card, i18n::tr(i18n::kExistingSpool)));
+        CHECK(!ui::g_pick.empty() && ui::g_pick[0].id == added && ui::g_pick[0].fresh && ui::g_pick[1].id == fresh);
+        CHECK(on_card(i18n::tr(i18n::kPickNew)) && on_card(i18n::tr(i18n::kPickFits)));
+        shot("77b-just-added");
+        fake::invent->remove(added);
         ui::close_card();
         fake::invent->remove(far);
         state::update([](state::Common &s) { s.scale.grams = 0; });

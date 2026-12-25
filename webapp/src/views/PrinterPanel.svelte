@@ -1,8 +1,11 @@
 <script>
   // The printer on the status page: header with plugs, messages, the running print, AMS with their spools.
   import { t, tJob, fmt, ui } from '../lib/i18n.svelte.js';
+  import { api } from '../lib/api.svelte.js';
   import { leftText } from '../lib/dry.js';
   import { actionsFor, finishText } from '../lib/jobctl.js';
+  import { watchNfc } from '../lib/nfc.svelte.js';
+  import { editedInSlot } from '../lib/slots.js';
   import { dryDone, unitName } from '../lib/tile.js';
   import { loadViews } from '../lib/views.svelte.js';
   import { onMount } from 'svelte';
@@ -13,6 +16,7 @@
   import PrinterSwitch from './PrinterSwitch.svelte';
   import SlotButton from './SlotButton.svelte';
   import SlotDialog from './SlotDialog.svelte';
+  import SpoolDialog from './SpoolDialog.svelte';
 
   let { s, reload } = $props();   // s: the whole answer of /api/status
 
@@ -27,13 +31,31 @@
     finish && t('finish_at', { t: finish }),
   ].filter(Boolean).join(' · '));
 
-  // Tap a slot: view, assign or change the spool.
+  // Tap a spool: edit it right here. Assigning is a dialog of its own: tap a slot without a spool, or "change".
   let slot = $state(null);
+  let editing = $state(null);   // { spool, spools, slot, name }
   let slotMsg = $state({ kind: '', text: '' });
-  function openSlot(tr) {
+  function choose(tr) {
     slotMsg = { kind: '', text: '' };
     slot = { id: tr.slot, name: tr.name };
   }
+  let opening = false;
+  async function edit(tr) {
+    if (opening) return;
+    opening = true;
+    slotMsg = { kind: '', text: '' };
+    const r = await api('/api/spools');
+    opening = false;
+    const spool = r.ok ? r.data.spools.find((x) => x.id === tr.spool_id) : null;
+    if (spool) editing = { spool, spools: r.data.spools, slot: tr.slot, name: tr.name };
+    else slotMsg = { kind: 'err', text: t(r.ok ? 'not_found' : r.data.error || 'failed') };
+  }
+  function edited({ printer: result }) {
+    slotMsg = editedInSlot(result, editing.name);
+    editing = null;
+    reload();
+  }
+  $effect(() => { if (editing) return watchNfc(); });   // the dialog offers the scanned tag
   function slotDone(msg) {
     slotMsg = msg.text ? { ...msg, text: `${slot.name}: ${msg.text}` } : msg;
     reload();
@@ -57,7 +79,8 @@
 {#snippet slots(list)}
   <div class="trays">
     {#each list as tr (tr.id)}
-      <SlotButton tray={tr} active={tr.slot === printer.active_slot} nozzles={['left', 'right'].filter((n) => printer.loaded?.[n] === tr.slot)} onclick={() => openSlot(tr)} />
+      <SlotButton tray={tr} active={tr.slot === printer.active_slot} nozzles={['left', 'right'].filter((n) => printer.loaded?.[n] === tr.slot)} 
+        onclick={() => (tr.spool_id ? edit(tr) : choose(tr))} onchange={() => choose(tr)} />
     {/each}
   </div>
 {/snippet}
@@ -141,6 +164,7 @@
   </details>
 </section>
 {#if slot}{#key slot.id}<SlotDialog slot={slot.id} name={slot.name} ondone={slotDone} onclose={() => (slot = null)} />{/key}{/if}
+{#if editing}<SpoolDialog spool={editing.spool} spools={editing.spools} slot={editing.slot} slotName={editing.name} onsaved={edited} onclose={() => (editing = null)} />{/if}
 {#if dryUnit !== null}
   {#key dryUnit}<DryDialog {printer} unit={printer.units.find((u) => u.id === dryUnit)} name={unitName(dryUnit)} {reload} onclose={() => (dryUnit = null)} />{/key}
 {/if}

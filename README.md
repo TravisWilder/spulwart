@@ -14,7 +14,7 @@ Spulwart keeps the books on your filament: a small display with an NFC reader an
 
 | 1. Hold the spool to the reader | 2. Put it in the AMS |
 |---|---|
-| ![Card of a scanned spool: PLA Silk, 640 grams left, shelf, place 5.](docs/en/img/d-scanned.png) | ![Card of slot AMS 1-4: spool 7 assigned, slot set at the printer.](docs/en/img/d-loaded.png) |
+| ![Card of a scanned spool: PLA Silk, 640 grams left, shelf, place 5.](docs/en/img/d-scanned.png) | ![Card of slot A4: spool 7 assigned, slot set at the printer.](docs/en/img/d-loaded.png) |
 | The display shows material, color, what is left, and its place on the shelf. | Spulwart notices the slot and sets material, color and temperature on the printer. |
 | **3. Print** | **4. Take it out and weigh it** |
 | ![Card of the running print with remaining time, Pause, Stop and Off after print.](docs/en/img/d-job.png) | ![Card of a spool taken out: weight of 1041 grams saved, remaining filament recalculated.](docs/en/img/d-weighed.png) |

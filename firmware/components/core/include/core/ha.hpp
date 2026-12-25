@@ -60,7 +60,7 @@ struct PrinterEntity {
 size_t printer_entity_count();
 void printer_entity(size_t i, int printer, const char *printer_name, PrinterEntity &e);
 
-// Entity of a slot ("AMS 1-4"): remaining weight of the assigned spool in grams, the whole
+// Entity of a slot ("AMS A4"): remaining weight of the assigned spool in grams, the whole
 // slot message as attributes. object and topic are written to the buffers.
 Entity slot_entity(uint16_t slot, const char *name, char *object, size_t ocap, char *topic, size_t tcap);
 
