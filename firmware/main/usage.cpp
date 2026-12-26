@@ -108,7 +108,7 @@ struct Ctx {
     core::gcode::Layers *layers = nullptr;
     uint8_t layers_ok = 0;       // bit per column: sum matches the length from the slicer
     bool layers_wanted = false;  // only read the table again (after a restart)
-    int layer = 0;               // highest reported layer of the job
+    int layer = core::job::LayerTrack::kUnknown;   // layer the job has reached, 0 = before the first one
     int64_t ending_since_us = 0;
     char hint[128] = {};         // print file named in the start command
     int64_t hint_us = 0;
@@ -560,24 +560,28 @@ void drop_layers_locked(Ctx *g)
     g->layers_wanted = false;
 }
 
+// A print whose G-code does not name its layers stays at layer 0 of 0.
+bool counts_layers(const Ctx *g)
+{
+    return state::read_printer(g->printer, [](const state::Printer &p) { return p.total_layers > 0; });
+}
+
 // Share of the filament's grams that the spool of line i used: from where it took over to where the
 // next spool did, otherwise to the end (finished) or to the layer or progress reached.
-// *exact: by the layer table.
+// *exact: by layers.
 float line_share_locked(Ctx *g, int i, bool finished, int percent, bool *exact)
 {
     const Persist &c = g->cur;
     const Line &l = c.lines[i];
     const int next = next_line(c, i);
     const int col = g->layers_state == LayerState::Ready && g->layers != nullptr ? g->layers->column_of(l.filament) : -1;
-    if (col >= 0 && (g->layers_ok & (1u << col)) && (finished || next >= 0 || g->layer > 0)) {
-        const float from = l.from_layer > 0 ? g->layers->fraction(col, l.from_layer) : 0;
-        const float to = next >= 0 ? g->layers->fraction(col, c.lines[next].from_layer) : finished ? 1 : g->layers->fraction(col, g->layer);
-        *exact = true;
-        return std::max(0.0f, to - from);
+    core::gcode::Span s{.from_layer = l.from_layer, .from_percent = l.from_percent, .to_layer = g->layer, .to_percent = percent,
+                        .handed_over = next >= 0, .finished = finished, .counts_layers = counts_layers(g)};
+    if (next >= 0) {
+        s.to_layer = c.lines[next].from_layer;
+        s.to_percent = c.lines[next].from_percent;
     }
-    *exact = false;
-    const int to = next >= 0 ? c.lines[next].from_percent : percent;
-    return std::max(0, to - l.from_percent) / 100.0f;
+    return core::gcode::share(col >= 0 && (g->layers_ok & (1u << col)) ? g->layers : nullptr, col, s, exact);
 }
 
 void push_history_locked(Ctx *g, const Record &r)
@@ -654,7 +658,7 @@ void account_locked(Ctx *g, Outcome outcome)
             it.dg = static_cast<int32_t>(g_used * 10 + 0.5f);
             if (weigh) it.flags |= kItemWeigh;
         } else {
-            if (outcome == Outcome::Failed && percent <= 0) continue;   // nothing printed
+            if (outcome == Outcome::Failed && (percent <= 0 || (g->layer == 0 && counts_layers(g)))) continue;   // nothing printed
             float none = 0;
             if (!apply_to_spool(l.spool, &none, true)) continue;
             it.dg = -1;
@@ -740,6 +744,13 @@ bool waiting_locked(Ctx *g, core::job::Event e)
         ESP_LOGW(TAG, "G-code analysis takes too long: cancelled print counted by progress");
     }
     return false;
+}
+
+// A print that has just started still reports the last layer of the one before: display and web app show 0.
+void show_layer_locked(Ctx *g)
+{
+    if (g->layer != 0 || state::read_printer(g->printer, [](const state::Printer &p) { return p.layer <= 0; })) return;
+    state::update_printer(g->printer, [](state::Printer &p) { p.layer = 0; });
 }
 
 // A running print without a name: display and web app take it from the state.
@@ -1373,12 +1384,10 @@ void on_report(int printer, const core::job::Report &r)
     if (g == nullptr) return;
     std::lock_guard<std::mutex> lock(g->mu);
     const bool was_active = g->tracker.active();
-    // Remember the highest layer while the job is running (after the end the
-    // printer may report 0).
-    if (was_active && r.layer > g->layer) g->layer = r.layer;
     const core::job::Job before = g->tracker.job();
-    const core::job::Event e = g->tracker.apply(r);
+    const core::job::Event e = g->tracker.apply(r, esp_timer_get_time());
     using core::job::Event;
+    if (was_active && e != Event::Started) g->layer = g->tracker.layer();
     switch (e) {
     case Event::Started:
         if (was_active) {
@@ -1392,7 +1401,7 @@ void on_report(int printer, const core::job::Report &r)
         g->cur.job = g->tracker.job();
         drop_layers_locked(g);
         reset_refill_locked(g);
-        g->layer = r.layer > 0 ? r.layer : 0;
+        g->layer = g->tracker.layer();
         build_lines_locked(g);
         set_done(g, 0);
         save_job_locked(g);
@@ -1440,7 +1449,10 @@ void on_report(int printer, const core::job::Report &r)
         }
         break;
     }
-    if (g->tracker.active() && !g->ending) watch_slot_locked(g);
+    if (g->tracker.active() && !g->ending) {
+        show_layer_locked(g);
+        watch_slot_locked(g);
+    }
     retry_search_locked(g);
     if (g->dirty && (g->tracker.active() || g->ending)) save_job_locked(g);
     if (g->ending && !waiting_locked(g, g->end_event)) account_locked(g, outcome_of(g->end_event));
@@ -1576,6 +1588,19 @@ std::vector<Record> history(int printer)
     std::lock_guard<std::mutex> lock(g->mu);
     out.assign(g->hist, g->hist + g->hist_count);
     return out;
+}
+
+void spools(std::vector<uint32_t> &out)
+{
+    for (int p = 0; p < state::kMaxPrinters; p++) {
+        Ctx *g = g_ctx[p].load();
+        if (g == nullptr) continue;
+        std::lock_guard<std::mutex> lock(g->mu);
+        for (int i = 0; i < g->cur.count; i++) out.push_back(g->cur.lines[i].spool);
+        for (int i = 0; i < g->hist_count; i++) {
+            for (int k = 0; k < g->hist[i].count; k++) out.push_back(g->hist[i].items[k].spool);
+        }
+    }
 }
 
 }  // namespace usage

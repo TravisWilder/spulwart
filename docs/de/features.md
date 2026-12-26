@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.44.11. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.45.0. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -24,8 +24,10 @@ Stand Version 0.44.11. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet 
 Alles, was du mit der Spule in der Hand brauchst.
 
 - **Druckeransicht:** Drucker, Fortschritt, Schicht, Restzeit und Uhrzeit des Endes. Darunter alle AMS mit Material und Restgewicht jeder Spule, Temperatur und Feuchte. Das Fach, dessen Filament im Extruder steckt, hat einen hellen Rahmen.
-- **Karten:** Ein Scan oder ein Tipp öffnet die Karte einer Spule, eines Fachs, eines Lagerorts oder des Auftrags mit den Knöpfen, die gerade passen.
-- **Karte der Spule:** Ein Balken zeigt den Rest, darunter stehen Düsentemperatur, letzte Trocknung und letzte Benutzung. _(am Gerät noch nicht geprüft)_
+- **Karten:** Ein Scan oder ein Tipp öffnet die Karte einer Spule, eines Fachs, eines Lagerorts oder des Auftrags mit den Knöpfen, die gerade passen. **Zurück** geht einen Schritt zurück, das **X** oben rechts schließt die Karte ganz.
+- **Karte der Spule:** Ein Balken zeigt den Rest, darunter stehen Düsentemperatur, letzte Trocknung und letzte Benutzung. Blau ist höchstens ein Knopf: was wahrscheinlich als Nächstes kommt. _(am Gerät noch nicht geprüft)_
+- **Rückgängig:** Eine versehentlich angelegte Spule nimmst du gleich danach mit einem Tipp zurück, eine im Fach ersetzte innerhalb von zwei Minuten. _(am Gerät noch nicht geprüft)_
+- **Auswahl bleibt offen:** Kommt beim Auswählen ein anderer Tag an den Leser, nennt ihn die Karte nur kurz. Wo er eine Antwort ist, zählt er als eine: eine Spule für das Fach, ein Regal für die Spule. _(am Gerät noch nicht geprüft)_
 - **Links oder rechts:** Bei Druckern mit zwei Düsen zeigen **L** und **R** am Fach, in welcher Düse das Filament steckt. _(am Gerät noch nicht geprüft)_
 - **Reicht die Spule?** Braucht der Druck mehr, als auf der Spule ist, steht das über den Fächern, mit dem gleichen Filament, das noch im AMS liegt. _(am Gerät noch nicht geprüft)_
 - **Spule über ihre Nummer:** **Nr.** öffnet ein Ziffernfeld, für Spulen ohne Tag.
@@ -43,14 +45,19 @@ Im Browser unter **Inventar**.
 - **Angaben je Spule:** Material, Untertyp, Marke, bis zu vier Farben mit Name und Deckkraft, Düsentemperatur, Lichtdurchlässigkeit (TD-Wert, etwa für HueForge), Gewichte, Ort und Platz, Slicer-Profil, Notiz.
 - **Rest und Rechenweg:** Der Rest ergibt sich aus der letzten Wägung, dem Leergewicht und dem Verbrauch seither. Der Dialog zeigt die Rechnung.
 - **Farben:** Frei wählen, als Farbcode eintippen oder aus einer Liste nehmen: Grundfarben und die Farben deiner eigenen Spulen.
+- **Materialien als Knöpfe:** Über der Liste steht jedes Material mit seiner Anzahl; ein Klick zeigt nur dieses.
 - **Suche und Filter:** Freitext oder genaue Bedingungen: `material:PETG rest<200g`, `farbe:rot`, `ist:wiegen`, `getrocknet>90t`, `ohne:ort`, mit Minus davor für „nicht“.
 - **Spalten und Ansichten:** 22 Spalten zur Wahl. Filter und Sortierung lassen sich als Ansicht merken und gelten in jedem Browser.
+- **Bis zu 1000 Spulen:** So viele passen in den Speicher, aufgebrauchte zählen mit, bis du sie löschst.
+- **Nummern:** Jede Spule bekommt eine eigene Nummer. Auf Wunsch vergibt Spulwart die Nummern gelöschter Spulen wieder, damit sie auf Etiketten kurz bleiben: Einstellungen → Allgemein → Spulen. _(am Gerät noch nicht geprüft)_
+- **Seiten:** 20 Spulen je Seite, auf Wunsch 50, 100 oder alle. Suche, Filter, Sortierung, Etiketten und Tabelle gelten immer für alle Seiten. Der Browser holt nur, was sich geändert hat.
 - **Trocknung je Spule:** Spulwart merkt sich, wann eine Spule zuletzt getrocknet wurde. Heizt ein AMS lange genug, trägt es das für alle Spulen darin selbst ein, egal wer das Trocknen gestartet hat. Eine Ampel zeigt je nach Material, wann es wieder Zeit ist. Trockene Lagerorte und ein AMS mit wenig Feuchte strecken die Frist. _(am Gerät noch nicht geprüft)_
 - **Zuletzt benutzt:** Der letzte gezählte Druck jeder Spule. `benutzt>180t` findet, was lange liegt. _(am Gerät noch nicht geprüft)_
 - **Vorrat:** Mehrere gleiche, unbenutzte Spulen stehen in einer Zeile. **Abteilen** macht daraus eine einzelne Spule.
 - **Tabelle:** Die gezeigte Liste als CSV herunterladen, passend für Excel und LibreOffice.
 - **Immer aktuell:** Was am Display oder in einem anderen Browser geschieht, erscheint nach wenigen Sekunden von selbst in **Inventar**, **Lager** und **Statistik**: neue Spulen, Gewichte, Tags. _(am Gerät noch nicht geprüft)_
 - **Etiketten:** Drucke Etiketten mit QR-Code, Nummer, Material, Farbe und mehr, für eine Spule oder für die ganze gezeigte Liste. Auf Rollen von 30 × 20 bis 62 × 29 mm, in eigener Größe oder auf A4-Bögen. Der QR-Code öffnet die Spule im Browser wie ihr NFC-Tag. _(am Gerät noch nicht geprüft)_
+- **Etikettendrucker über Home Assistant:** Ein Niimbot B1 druckt das Etikett sofort, aus dem Browser oder mit dem Druckersymbol am Display. [So richtest du es ein](guide.md#etiketten-über-home-assistant-drucken). _(am Gerät noch nicht geprüft)_
 - **Preis:** Trage ein, was die volle Spule kostet. Daraus ergeben sich der Wert des Bestands und die Kosten jedes Drucks. Die Währung wählst du selbst. _(am Gerät noch nicht geprüft)_
 - **Duplizieren und Aufbrauchen:** Eine Spule als Vorlage nehmen; leere Spulen als aufgebraucht markieren und auf Wunsch wieder einblenden.
 - **Übernahme aus SpoolEase:** Liest das Inventar von der alten SD-Karte oder aus Dateien, mit Vorschau. Schon übernommene Spulen werden übersprungen.
@@ -70,15 +77,15 @@ Kennzahlen und Diagramme über alle Spulen.
 
 ## NFC-Tags
 
-Für NTAG213, 215 und 216.
+Für NTAG213, 215 und 216. Was nach dem Scannen Schritt für Schritt passiert, zeigt der [Ablauf](scan-flow.md).
 
 - **Erkennen:** Tag an den Leser halten, die Karte der Spule öffnet sich. Eine Spule kann bis zu drei Tags haben, zum Beispiel auf jeder Seite einen.
-- **Unbekannter Tag:** Neue Spule damit anlegen (Angaben vom Tag, aus einem AMS-Fach oder nur das Material) oder einer bestehenden geben. Spulen, die du in den letzten 24 Stunden angelegt hast, stehen in der Auswahl oben und sind mit „neu“ gekennzeichnet. _(am Gerät noch nicht geprüft)_
-- **Zweiter Tag:** Nach dem Verknüpfen fragt das Display nach dem Tag auf der anderen Seite. Lässt sich abschalten. _(am Gerät noch nicht geprüft)_
+- **Unbekannter Tag:** Neue Spule damit anlegen (Angaben vom Tag, aus einem AMS-Fach oder nur das Material) oder einer bestehenden geben. Spulen, die du in den letzten 24 Stunden angelegt hast, stehen in der Auswahl oben und sind mit „neu“ gekennzeichnet. Hat Spulwart den Tag für eine Spule beschrieben, die ihn nicht mehr kennt, bietet es an, ihn wieder mit ihr zu verknüpfen. _(am Gerät noch nicht geprüft)_
+- **Zweiter Tag:** Nach dem Verknüpfen fragt das Display nach dem Tag auf der anderen Seite. Kommt dann ein unbekannter Tag, fragt es, ob er zu dieser Spule gehört; es könnte schon die nächste sein. Lässt sich abschalten. _(am Gerät noch nicht geprüft)_
 - **Wie eine vorhandene Spule:** Eine neue Spule übernimmt alle Angaben einer anderen, auch einer aufgebrauchten. Was zum Tag oder Gewicht passt, steht oben. _(am Gerät noch nicht geprüft)_
 - **Tag ansehen:** Zeigt, was auf dem Tag steht und worin es sich von der gespeicherten Spule unterscheidet. _(am Gerät noch nicht geprüft)_
 - **Beschreiben:** Speichert die Adresse der Spule und ihre Angaben im offenen Format OpenSpool. Das Telefon öffnet mit dem Tag die Seite der Spule. Tags werden nie gesperrt.
-- **Löschen:** Leert den Tag und löst ihn von der Spule.
+- **Löschen:** Leert den Tag und löst ihn von der Spule. Das Display fragt vorher nach.
 - **Tags an Lagerorten:** Am Gerät räumst du damit Spulen ein, das Telefon öffnet den Ort im Browser.
 - **Bambu-Spulen am eigenen Leser:** Liest Material, Farbe, Gewicht und Kennung. Den dafür nötigen Grundschlüssel trägst du selbst ein, Spulwart liefert ihn nicht mit. _(am Gerät noch nicht geprüft)_
 - **OpenPrintTag:** Wird gelesen, wenn die Daten auf einem NTAG liegen. Die Originaltags (ISO 15693) kann der PN532 nicht lesen. _(am Gerät noch nicht geprüft)_
@@ -89,9 +96,10 @@ Für NTAG213, 215 und 216.
 
 Der Leser sitzt neben der Waage: scannen und auflegen ist eine Bewegung.
 
-- **Automatisch übernehmen:** Das Gewicht der gescannten oder eben entnommenen Spule wird gespeichert, sobald es ruhig steht. Abschaltbar.
+- **Automatisch übernehmen:** Das Gewicht der gescannten oder eben entnommenen Spule wird gespeichert, sobald es ruhig steht. Es zählt immer der zuletzt gescannte Tag, und was schon einer Spule gutgeschrieben ist, bekommt keine andere, solange die erste noch auf der Waage liegt. Abschaltbar.
 - **Neu oder angebrochen?** Wiegst du eine Spule zum ersten Mal und ihr Leergewicht fehlt, fragt Spulwart nach: Bei einer neuen, vollen Spule rechnet es das Leergewicht aus, bei einer angebrochenen nimmt es das deiner anderen Spulen derselben Marke. Das Gewicht ist vorher schon gespeichert, antworten kannst du auch später. _(am Gerät noch nicht geprüft)_
-- **Leergewicht einer leeren Spule:** **Leer** am Display speichert das Gewicht auf der Waage als Leergewicht und markiert die Spule als aufgebraucht.
+- **Leergewicht einer leeren Spule:** **Spule ist leer** am Display fragt nach, speichert das Gewicht auf der Waage als Leergewicht und markiert die Spule als aufgebraucht.
+- **Aufgebraucht, aber doch nicht leer:** Scannst du eine Spule, die als aufgebraucht gilt, sagt es ihre Karte, auch wenn du sie über ihre Nummer öffnest. Ein Tipp auf **Wieder in Benutzung** holt sie zurück; vorher legt Spulwart sie weder ins AMS noch ins Lager. _(am Gerät noch nicht geprüft)_
 - **Leergewicht für die ganze Marke:** Sobald du von einer Marke eine leere Spule gewogen hast, trägt Spulwart ihr Leergewicht auf Wunsch bei allen anderen Spulen dieser Marke und Größe nach, denen es noch fehlt. _(am Gerät noch nicht geprüft)_
 - **Mit dem Lineal schätzen:** Drei Durchmesser messen, und Spulwart schätzt, wie viel Filament auf einer angebrochenen Spule ist. Ein geschätzter Wert ist mit „≈“ gekennzeichnet, bis ein gewogener ihn ersetzt. _(am Gerät noch nicht geprüft)_
 - **Eigene Spulenarten:** Name und Leergewicht einmal eintragen, danach im Dialog der Spule nur noch auswählen.
@@ -151,7 +159,7 @@ Woher die Zahlen kommen, steht in der [Anleitung](guide.md#9-verbrauch-zählen).
 
 - **Aus der Druckdatei:** Gramm je Filament und Fach, am Ende des Drucks von jeder Spule abgezogen. Gelesen wird direkt vom Speicher des Druckers.
 - **Während des Drucks:** Anzeige, wie viel jede Spule bisher verloren hat und wie viel es laut Datei wird.
-- **Bei Abbruch:** Gezählt wird bis zur erreichten Schicht, berechnet aus dem G-Code.
+- **Bei Abbruch:** Gezählt wird bis zur erreichten Schicht, berechnet aus dem G-Code. Vor der ersten Schicht zählt nichts, auch wenn der Drucker schon Fortschritt meldet.
 - **Automatischer Nachschub:** Läuft eine Spule leer und der Drucker macht mit einer anderen Spule desselben Filaments weiter, bekommt diese eine eigene Zeile „Nachschub ab Schicht n“, und jede Spule wird mit ihrem Teil belastet. Die leer gelaufene Spule wird auf 0 g gesetzt, wenn der Drucker sie leer gemeldet hat; sonst wird ihr Teil berechnet, und sie kommt auf die Liste „bitte wiegen“, wenn die Schichten nicht bekannt sind.
 - **Ohne Druckdatei:** Die beteiligten Spulen kommen auf die Liste „bitte wiegen“.
 - **Verlauf:** Die letzten Drucke mit abgezogener Menge je Spule und, wenn ein Preis eingetragen ist, den Kosten. Dazu zählt jede Spule, wie viel insgesamt mit ihr gedruckt wurde.
@@ -174,7 +182,7 @@ Für Shelly-Zwischenstecker, an denen der Drucker und die Netzteile der AMS hän
 
 Für Hausautomation und eigene Programme, unter **Einstellungen → APIs**. Dort richtest du auch das Regallicht ein.
 
-- **Home Assistant:** Druckzustand, Fortschritt, aktives Fach, Restgewicht je Fach, Waage und Inventar über MQTT. Home Assistant legt alles selbst an. Nur Meldungen, keine Befehle. _(am Gerät noch nicht geprüft)_
+- **Home Assistant:** Druckzustand, Fortschritt, aktives Fach, Restgewicht je Fach, Waage und Inventar über MQTT. Home Assistant legt alles selbst an. Nur Meldungen, keine Befehle; Etiketten gehen einen eigenen Weg ohne MQTT. _(am Gerät noch nicht geprüft)_
 - **Zugriffsschlüssel:** Bis zu acht, jeder mit Namen und dem Recht „lesen“ oder „lesen und ändern“, einzeln löschbar. Einstellungen, Update und das Steuern eines Drucks sind damit nie möglich. _(am Gerät noch nicht geprüft)_
 - **OpenAPI:** Beschreibung der Schnittstelle zum Herunterladen vom Gerät.
 

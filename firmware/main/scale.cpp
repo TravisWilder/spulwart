@@ -48,6 +48,7 @@ std::atomic<uint32_t> g_here{0};       // target spool that is already on the sc
 std::atomic<uint32_t> g_now{0};        // target spool chosen by hand, it is on the scale
 std::atomic<uint32_t> g_saved{0};      // spool whose weight has just been saved (possibly by another task)
 std::atomic<bool> g_drop_target{false};
+std::atomic<bool> g_free{false};       // the last weight was taken back: what is on the scale is open again
 std::atomic<int32_t> g_bag_g{0};
 std::atomic<int32_t> g_margin_g{core::weigh::kMarginG};
 std::atomic<uint16_t> g_rate_x10{0};   // measured readings per second × 10 (0 = unknown)
@@ -244,10 +245,11 @@ void task(void *)
     uint32_t target = 0;
     int64_t target_until = 0;
     bool captured = false;
+    uint32_t booked = 0;   // spool that is still on the scale with its weight saved: no other one gets that weight
     int32_t shown_g = INT32_MIN;
     bool shown_stable = false;
     int64_t shown_us = 0;
-    uint32_t shown_target = 0;
+    uint32_t shown_target = 0, shown_booked = 0;
     int64_t rate_start = 0;
     uint32_t rate_n = 0;
 
@@ -306,31 +308,25 @@ void task(void *)
         }
         watch.feed(r, now_s);
 
-        // Target spool: the known tag scanned last (up to 2 min afterwards, longer while it stays on the reader).
+        // Target spool: the tag scanned last (up to 2 min afterwards, longer while it stays on the reader). An unknown
+        // tag, or that of a location, is no spool: the one scanned before is not what comes onto the scale next.
         struct {
             uint32_t scans;
             bool present;
             char uid[24];
-            core::ndef::Format fmt;
-            uint32_t ndef_id;
         } n{};
         state::read([&](const state::Common &s) {
             n.scans = s.nfc.scans;
             n.present = s.nfc.present;
             strlcpy(n.uid, s.nfc.uid, sizeof(n.uid));
-            n.fmt = s.nfc.tag.format;
-            n.ndef_id = s.nfc.tag.spool_id;
             return 0;
         });
         if (n.scans != seen_scans) {
             seen_scans = n.scans;
-            const uint32_t id = inv::spool_for_tag(n.uid, n.fmt == core::ndef::Format::Spulwart ? n.ndef_id : 0);
-            if (id != 0) {
-                target = id;
-                target_until = now + kTargetUs;
-                captured = false;
-                capture.rearm();   // if the spool is already on the scale, it is captured now
-            }
+            target = inv::spool_for_tag(n.uid);
+            target_until = now + kTargetUs;
+            captured = false;
+            capture.rearm();   // if the spool is already on the scale, it is captured now
         }
         if (const uint32_t w = g_wanted.exchange(0); w != 0) {
             // Without rearm(): whatever is on the scale already is not this spool.
@@ -348,15 +344,23 @@ void task(void *)
             target = w;
             target_until = now + kTargetUs;
             captured = false;
+            booked = 0;   // said by hand
             capture.rearm();
         }
         if (g_drop_target.exchange(false)) target = 0;
+        if (g_free.exchange(false)) booked = 0;
         if (target != 0 && n.present && !captured) target_until = now + kTargetUs;
         if (target != 0 && now > target_until) target = 0;
 
         int32_t grams = 0;
-        if (capture.feed(r, grams) && target != 0 && g_auto) weighed(target, grams);
-        if (const uint32_t w = g_saved.exchange(0); w != 0 && w == target) captured = true;
+        // Another spool only held to the reader while the last one is still on the scale: wait until that one is off.
+        const bool open = booked == 0 || booked == target;
+        if (open && capture.feed(r, grams) && target != 0 && g_auto) weighed(target, grams);
+        if (const uint32_t w = g_saved.exchange(0); w != 0) {
+            booked = w;
+            if (w == target) captured = true;
+        }
+        if (r.calibrated && r.grams < core::scale::AutoCapture::kMinG) booked = 0;
         if (captured && r.calibrated && r.grams < core::scale::AutoCapture::kMinG) {
             target = 0;   // taken off: the next spool needs a new scan
             captured = false;
@@ -368,11 +372,12 @@ void task(void *)
         const int32_t g_round = r.calibrated ? static_cast<int32_t>(std::lround(r.grams)) : 0;
         const bool changed = r.calibrated ? (g_round != shown_g || r.stable != shown_stable)
                                           : (now - shown_us > 500000);
-        if (r.valid && (changed || target != shown_target || shown_g == INT32_MIN)) {
+        if (r.valid && (changed || target != shown_target || booked != shown_booked || shown_g == INT32_MIN)) {
             shown_g = g_round;
             shown_stable = r.stable;
             shown_us = now;
             shown_target = target;
+            shown_booked = booked;
             state::update([&](state::Common &s) {
                 s.scale.connected = true;
                 s.scale.raw = static_cast<int32_t>(std::lround(r.raw));
@@ -380,6 +385,7 @@ void task(void *)
                 s.scale.grams = r.grams;
                 s.scale.stable = r.stable;
                 s.scale.target = target;
+                s.scale.booked = booked;
             });
         }
     }
@@ -467,6 +473,11 @@ void clear_calibration()
 void set_target(uint32_t spool) { g_wanted = spool; }
 void set_target_here(uint32_t spool) { g_here = spool; }
 void weigh_now(uint32_t spool) { g_now = spool; }
+void forget()
+{
+    g_drop_target = true;
+    g_free = true;
+}
 
 bool answer(Answer a)
 {
@@ -523,6 +534,7 @@ bool undo()
                     inv::update(s, true) == core::Result::Ok;
     if (ok) {
         g_book.undone = true;
+        g_free = true;
         ESP_LOGI(TAG, "Spool %u: weight taken back", static_cast<unsigned>(g_book.spool));
         events::add(events::Kind::WeighUndone, {.spool = g_book.spool});
     }

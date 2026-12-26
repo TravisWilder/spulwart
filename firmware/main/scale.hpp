@@ -2,8 +2,9 @@
 //
 // A task reads 10 values per second, filters them (core::scale) and stores
 // weight and stability in the state. If a known spool was scanned shortly
-// before, its gross weight is captured as soon as the reading is stable (can be
-// switched off). This resets the consumption since the last weighing to 0. If the empty weight of
+// before (only the tag scanned last counts), its gross weight is captured as soon as the reading is
+// stable (can be switched off). A weight that is saved belongs to that spool until it is taken off the
+// scale: scanning another one meanwhile does not copy it. This resets the consumption since the last weighing to 0. If the empty weight of
 // the spool is unknown, the weight is saved all the same, and the question is whether the spool is
 // new or opened (core/empty_weight.hpp): it waits in the state until it is answered or the next
 // weight is saved.
@@ -41,6 +42,8 @@ void set_target_here(uint32_t spool);
 
 // This spool is on the scale, whatever tag is on the reader (chosen by hand). From any task.
 void weigh_now(uint32_t spool);
+// The spool being weighed no longer exists: no target, and what is on the scale is open again.
+void forget();
 
 // Answer to the question about a weight that does not fit. false: nothing is waiting any more, or
 // it could not be saved.

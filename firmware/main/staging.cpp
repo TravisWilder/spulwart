@@ -45,7 +45,6 @@ void each(F &&f)
 }
 // Scanned tag that does not belong to any spool (yet)
 char g_uid[24] = {};
-uint32_t g_tag_spool = 0;       // number according to the tag content
 int64_t g_uid_us = 0;
 constexpr int kNotices = 8;
 Notice g_notices[kNotices];
@@ -64,11 +63,21 @@ void push(const Notice &n)
     g_notices[g_notice_n++] = n;
 }
 
+// Known and not marked as used up?
+bool usable(uint32_t spool)
+{
+    bool ok = false;
+    inv::read([&](const core::Inventory &inv) {
+        const core::Spool *s = inv.find(spool);
+        ok = s != nullptr && !s->archived;
+    });
+    return ok;
+}
+
 // Has a spool with the scanned tag been added in the meantime?
 void resolve_tag()
 {
     char uid[24];
-    uint32_t tag_spool;
     int64_t at;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -78,18 +87,18 @@ void resolve_tag()
             return;
         }
         strlcpy(uid, g_uid, sizeof(uid));
-        tag_spool = g_tag_spool;
         at = g_uid_us;
     }
-    const uint32_t id = inv::spool_for_tag(uid, tag_spool);
+    const uint32_t id = inv::spool_for_tag(uid);
     if (id == 0) return;
+    const bool in_use = usable(id);
     // Already assigned to a slot when it was added: nothing left to do.
     uint16_t slot;
     const bool placed = ams::slot_of(id, &slot);
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_uid_us != at) return;   // already the next tag
     g_uid[0] = '\0';
-    if (!placed) per(0)->tracker.scanned(id, at);   // the hand applies to all printers
+    if (!placed && in_use) per(0)->tracker.scanned(id, at);   // the hand applies to all printers
 }
 
 bool job_running(const char *s)
@@ -129,12 +138,7 @@ void handle(const cs::Event &e)
     n.event = e;
     switch (e.kind) {
     case cs::Event::Kind::Assign: {
-        bool usable = false;
-        inv::read([&](const core::Inventory &inv) {
-            const core::Spool *s = inv.find(e.spool);
-            usable = s != nullptr && !s->archived;
-        });
-        if (!usable) return;
+        if (!usable(e.spool)) return;
         n.base_seq = state::read_printer(core::slot::printer_of(e.slot), [](const state::Printer &p) { return p.cmd_seq; });
         if (ams::spool_in(e.slot) != e.spool) ams::assign(e.slot, e.spool);
         n.result = slotset::assigned(e.slot);
@@ -154,19 +158,20 @@ void handle(const cs::Event &e)
 
 }  // namespace
 
-void scanned(const char *uid, const core::ndef::TagData &tag)
+void scanned(const char *uid)
 {
-    const uint32_t tag_spool = tag.format == core::ndef::Format::Spulwart ? tag.spool_id : 0;
-    const uint32_t id = inv::spool_for_tag(uid, tag_spool);
+    const uint32_t id = inv::spool_for_tag(uid);
+    const bool in_use = id != 0 && usable(id);
     const int64_t now = esp_timer_get_time();
     std::lock_guard<std::mutex> lock(g_mutex);
     g_uid[0] = '\0';
-    if (id != 0) {
+    if (in_use) {
         per(0)->tracker.scanned(id, now);
         return;
     }
+    per(0)->tracker.put_down();   // the hand applies to all printers
+    if (id != 0) return;
     strlcpy(g_uid, uid, sizeof(g_uid));
-    g_tag_spool = tag_spool;
     g_uid_us = now;
 }
 

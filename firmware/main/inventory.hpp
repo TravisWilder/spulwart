@@ -18,18 +18,36 @@ namespace inv {
 
 esp_err_t start();
 
+// Numbers of deleted spools are given out again (setting, off by default: old labels and tags then show another
+// spool). Not those that `collect` names (jobs, slots, scale) and not those deleted in the last 10 minutes: an open
+// card or an undo may still mean the old spool. collect is called without the lock.
+void block_numbers(std::function<void(std::vector<uint32_t> &)> collect);
+bool reuse_numbers();
+bool set_reuse_numbers(bool on);
+
 // Read access with the lock held. The function should be short (do not send anything).
 void read(const std::function<void(const core::Inventory &)> &fn);
-// Copy for longer work (sending, export) without the lock.
-core::Inventory::List snapshot(uint32_t *next_id = nullptr);
+// Part of the list, in the order in which the spools were added. offset behind the end = empty.
+struct Page {
+    uint32_t generation = 0, next_id = 0;   // both belong to exactly this state
+    size_t total = 0;                       // spools in the inventory
+    core::Inventory::List spools;
+};
+// after: the last spool sent so far. If one before it was removed meanwhile, the page goes on right behind it.
+Page page(size_t offset, size_t limit, uint32_t after = 0);
+// Every spool in turn for longer work (sending, writing) without the lock, in blocks and never as a copy of
+// everything. What changes meanwhile may be in it or not. false = fn wanted to stop.
+bool each_spool(const std::function<bool(const core::Spool &)> &fn);
+// Only what has changed since this generation. false = too long ago or from before a restart: read everything.
+bool changes(uint32_t since, Page &p, std::vector<uint32_t> &removed);
 core::Inventory::LocList locations();
 
-// Spool for a scanned tag: by identifier, otherwise by the number in the tag content
-// (tag_spool, 0 = none). 0 = unknown. RAM only.
 // Bambu tag read (it contains the spool's identifier): the second side of a known spool
 // is added as a further tag, a spool with this tag gets the identifier.
 void learn_bambu(const char *uid, const char *uuid);
-uint32_t spool_for_tag(const char *uid, uint32_t tag_spool);
+// Spool for a scanned tag, 0 = unknown. RAM only. Only the link counts, for the display, the scale and
+// the AMS alike: a number in the content of the tag may be out of date, the display offers it.
+uint32_t spool_for_tag(const char *uid);
 
 // created != 0: keep the creation time (import).
 core::Result add(core::Spool &s, int64_t created = 0);
@@ -48,6 +66,7 @@ void unlink_tag(const char *uid);
 // Mark as used up (no longer to be weighed, place free). empty_g: weight of the empty spool
 // on the scale, becomes its empty weight; kUnknown = not weighed.
 core::Result mark_empty(uint32_t spool, int32_t empty_g = core::kUnknown);
+core::Result reuse(uint32_t spool);   // … and back, see core::Inventory::reuse
 // Enter the empty weight of this spool for all others of its kind that lack one
 // (core::empty::lacking). Returns how many got it.
 int fill_empty(uint32_t spool);

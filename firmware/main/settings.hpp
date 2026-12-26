@@ -42,6 +42,9 @@ inline constexpr const char *kWebControl = "web_ctl";  // "1" = allow print cont
 inline constexpr const char *kLightHost = "wled_host";       // shelf light: WLED in the network
 inline constexpr const char *kLightBrightness = "wled_bri";  // percent
 inline constexpr const char *kLightSeconds = "wled_s";
+// Labels through Home Assistant (labels.cpp): address of the webhook (never returned, never logged), size and fields.
+inline constexpr const char *kLabelUrl = "label_url";
+inline constexpr const char *kLabelFormat = "label_fmt";
 inline constexpr const char *kBrightness = "bright";   // display brightness in percent
 inline constexpr const char *kRotated = "rotated";     // "1" = display rotated by 180 degrees
 inline constexpr const char *kScreenOff = "scr_off";  // seconds without a touch until the display turns off; "0" = never
@@ -70,6 +73,8 @@ inline constexpr const char *kUpdateAuto = "upd_auto";   // "0" = do not look fo
 // Questions the display asks by itself (ui.cpp); "0" = do not ask.
 inline constexpr const char *kAskSecond = "ask_second";   // the tag on the other side of a spool
 inline constexpr const char *kAskPlace = "ask_place";     // where the spool goes after weighing
+
+inline constexpr const char *kReuseNumbers = "reuse_num";   // "1" = numbers of deleted spools are given out again (inventory.cpp)
 
 inline constexpr const char *kDefaultHostname = "spulwart";
 inline constexpr const char *kDefaultTimezone = "CET-1CEST,M3.5.0,M10.5.0/3";

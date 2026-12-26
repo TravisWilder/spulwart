@@ -47,7 +47,7 @@ void read(const std::function<void(const core::Inventory &)> &fn) { fn(*fake::in
 uint32_t generation() { return fake::gen; }
 core::Result set_out(uint32_t, bool) { return core::Result::Ok; }
 bool weigh_after_removal(uint32_t id) { fake::weigh.push_back(id); return true; }
-uint32_t spool_for_tag(const char *uid, uint32_t)
+uint32_t spool_for_tag(const char *uid)
 {
     const core::Spool *s = fake::invent->find_by_tag(uid);
     return s != nullptr ? s->id : 0;
@@ -123,8 +123,7 @@ void run(int seconds)
 }
 void scan(const char *uid)
 {
-    core::ndef::TagData d;
-    staging::scanned(uid, d);
+    staging::scanned(uid);
 }
 uint32_t spool(const char *material, const char *tag)
 {

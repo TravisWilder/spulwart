@@ -61,5 +61,6 @@ struct Entry {
     uint32_t spool;
 };
 std::vector<Entry> all();
+void spools(std::vector<uint32_t> &out);   // adds those in a slot and those that were there last
 
 }  // namespace ams

@@ -155,6 +155,13 @@ uint32_t spool_in(uint16_t slot)
     return 0;
 }
 
+void spools(std::vector<uint32_t> &out)
+{
+    for (const Entry &e : all()) out.push_back(e.spool);
+    std::lock_guard<std::mutex> lock(g_mutex);
+    for (const Entry &e : g_prev) out.push_back(e.spool);
+}
+
 uint32_t previous(uint16_t slot)
 {
     std::lock_guard<std::mutex> lock(g_mutex);

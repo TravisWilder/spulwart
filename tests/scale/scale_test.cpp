@@ -83,7 +83,7 @@ void nvs_close(nvs_handle_t) {}
 namespace inv {
 void read(const std::function<void(const core::Inventory &)> &fn) { fn(fake::inv); }
 core::Result update(core::Spool &s, bool undone) { return fake::inv.update(s, 1, undone); }
-uint32_t spool_for_tag(const char *uid, uint32_t)
+uint32_t spool_for_tag(const char *uid)
 {
     const core::Spool *s = fake::inv.find_by_tag(uid);
     return s != nullptr ? s->id : 0;
@@ -323,7 +323,70 @@ int main()
     take_off();
     tag_gone();
 
-    // 8. Unplugged while a question is open, and again and again: loose contact
+    // 10. Only the tag scanned last counts: after an unknown one, or that of a location, the spool before it gets nothing.
+    for (const char *next : {"04aa0099", "04ee0001"}) {
+        core::Spool was = spool(b);
+        scan("04aa0002");
+        run(1);
+        CHECK(sc().target == b);
+        tag_gone();
+        scan(next);
+        run(1);
+        CHECK(sc().target == 0);
+        put_on(780);
+        run(5);
+        CHECK(sc().ask == 0 && spool(b).gross_g == was.gross_g && spool(b).used_dg == was.used_dg);
+        // Added as a new spool meanwhile, the weight belongs to that one.
+        if (next[2] == 'a') {
+            const uint32_t added = add("04aa0099", core::kUnknown, 200);
+            scale::set_target_here(added);
+            run(3);
+            CHECK(spool(added).gross_g == 780 && spool(b).gross_g == was.gross_g);
+        }
+        done();
+    }
+
+    // 11. A second spool is held to the reader while the first one is still on the scale.
+    const uint32_t one = add("04aa0021", 1000, 200), two = add("04aa0022", 1100, 200);
+    weigh("04aa0021", 690);
+    CHECK(spool(one).gross_g == 690 && sc().booked == one);
+    tag_gone();
+    scan("04aa0022");
+    run(20);
+    CHECK(sc().target == two && sc().booked == one && spool(two).gross_g == 1100 && sc().ask == 0 && sc().last_spool == one);
+    take_off();
+    CHECK(sc().booked == 0 && sc().target == two);                 // now it is its turn
+    put_on(1090);
+    CHECK(spool(two).gross_g == 1090 && spool(one).gross_g == 690 && sc().booked == two);
+    done();
+    // The first one was the wrong spool: taken back, the weight goes to the one scanned next, without lifting it.
+    weigh("04aa0021", 680);
+    CHECK(spool(one).gross_g == 680 && scale::undo() && spool(one).gross_g == 690);
+    tag_gone();
+    scan("04aa0022");
+    run(5);
+    CHECK(sc().last_spool == two || sc().ask_spool == two);
+    CHECK(scale::answer(scale::Answer::Save) || spool(two).gross_g == 680);
+    CHECK(spool(two).gross_g == 680);
+    done();
+    // "Weigh" in the list names the spool by hand: it counts at once.
+    weigh("04aa0021", 685);
+    CHECK(sc().booked == one);
+    tag_gone();
+    scale::weigh_now(two);
+    run(5);
+    CHECK(sc().last_spool == two || sc().ask_spool == two);
+    if (sc().ask != 0) CHECK(scale::answer(scale::Answer::Drop));
+    done();
+    // Saved for the same spool again while it lies there: as before.
+    weigh("04aa0021", 684);
+    scan("04aa0021");
+    run(3);
+    CHECK(spool(one).gross_g == 684 && sc().booked == one);
+    done();
+    CHECK(sc().booked == 0 && sc().target == 0);
+
+    // 9. Unplugged while a question is open, and again and again: loose contact
     scan("04aa0002");
     put_on(1000);
     CHECK(sc().ask == 2);

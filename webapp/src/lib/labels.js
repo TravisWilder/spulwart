@@ -9,6 +9,9 @@ export const SHEETS = {
   a21: { cols: 3, rows: 7, w: 63.5, h: 38.1, left: 7.2, top: 15.1, gx: 2.5, gy: 0 },
   a40: { cols: 4, rows: 10, w: 48.5, h: 25.4, left: 8, top: 21.5, gx: 0, gy: 0 },
 };
+// Rolls of the printer that Home Assistant drives (Niimbot B1, at most 50 mm wide), limits as in core/label.cpp.
+export const HA_ROLLS = [[50, 30], [40, 30], [40, 20], [30, 20]];
+export const HA_LIMIT = { w: [20, 50], h: [15, 200], spools: 20, copies: 20 };
 export const FIELDS = ['qr', 'number', 'material', 'brand', 'color', 'temps', 'weight', 'location', 'note'];
 const LIMIT = { w: [15, 200], h: [10, 280] };
 
@@ -16,7 +19,7 @@ const size = (v, [min, max], or) => { const n = Math.round(Number(v) * 10) / 10;
 
 // Saved settings (or anything else) -> valid settings.
 export function validLabel(d) {
-  const kind = ['roll', 'sheet'].includes(d?.kind) ? d.kind : 'roll';
+  const kind = ['roll', 'sheet', 'ha'].includes(d?.kind) ? d.kind : 'roll';
   const fields = Array.isArray(d?.fields) ? FIELDS.filter((f) => d.fields.includes(f)) : [];
   return {
     kind, w: size(d?.w, LIMIT.w, 50), h: size(d?.h, LIMIT.h, 30),
@@ -74,3 +77,31 @@ export function pages(spools, o, skip = 0) {
   });
   return out;
 }
+
+// Labels through Home Assistant. An ID nobody can guess: whoever knows it can print.
+export const newHookId = () => `spulwart-${[...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+// What was typed -> address of the webhook. IP address and port are enough, also copied from the browser with a
+// page behind it: the ID is added. Without one (null) the device keeps the ID it has stored, a new one would not
+// match the automation any more. Without http or https the device finds out which one it is.
+export function hookUrl(typed, id) {
+  const m = typed.trim().match(/^(https?:\/\/)?([^/]+)(\/.*)?$/i);
+  if (!m) return typed.trim();
+  const [, scheme = '', host, path = ''] = m;
+  if (path.startsWith('/api/webhook/')) return `${scheme.toLowerCase()}${host}${path}`;
+  return `${scheme.toLowerCase()}${host}${scheme || host.includes(':') ? '' : ':8123'}${id ? `/api/webhook/${id}` : ''}`;
+}
+// The automation for Home Assistant. Spulwart sends the finished label, so it never has to be changed.
+export const automation = (id, name, printer) => `alias: ${name}
+mode: queued
+max: 20
+triggers:
+  - trigger: webhook
+    webhook_id: "${id}"
+    allowed_methods: [POST]
+    local_only: true
+actions:
+  - action: niimbot.print
+    target:
+      device_id: ${printer}
+    data: "{{ trigger.json.data }}"
+`;

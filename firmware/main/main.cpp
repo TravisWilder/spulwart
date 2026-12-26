@@ -25,6 +25,7 @@
 #include "i18n.hpp"
 #include "improv.hpp"
 #include "inventory.hpp"
+#include "labels.hpp"
 #include "light.hpp"
 #include "net.hpp"
 #include "nfc.hpp"
@@ -34,6 +35,7 @@
 #include "psa/crypto.h"
 #include "settings.hpp"
 #include "slotset.hpp"
+#include "staging.hpp"
 #include "state.hpp"
 #include "ui.hpp"
 #include "web.hpp"
@@ -102,11 +104,18 @@ extern "C" void app_main()
     if (!safe) backup::start();   // before the settings are first read (restore)
     heap_mark("backup");
     inv::start();
+    inv::block_numbers([](std::vector<uint32_t> &out) {
+        usage::spools(out);
+        ams::spools(out);
+        out.push_back(staging::info().spool);
+        state::read([&](const state::Common &s) { out.insert(out.end(), {s.scale.target, s.scale.booked}); });
+    });
     heap_mark("inventory");
     ams::start();
     slotset::resume();
     if (!safe) usage::start();
     light::start();
+    labels::start();
     heap_mark("usage");
     crash::start();
     events::add(events::Kind::Boot, {.text = reset_text()});

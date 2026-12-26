@@ -2,6 +2,7 @@
   // One slot of the printer: assign a spool or another one, or clear the slot.
   import { onMount } from 'svelte';
   import { api } from '../lib/api.svelte.js';
+  import { fetchSpools } from '../lib/live.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
   import { at } from '../lib/printers.svelte.js';
   import { assignSlot, createBambu, textColor } from '../lib/slots.js';
@@ -34,7 +35,7 @@
   const firstOther = $derived(list.findIndex((c) => !c.fits && !c.offered));
 
   async function load() {
-    const [a, s] = await Promise.all([api(at('/api/ams'), undefined, { timeout: 5000 }), api('/api/spools')]);
+    const [a, s] = await Promise.all([api(at('/api/ams'), undefined, { timeout: 5000 }), fetchSpools()]);
     if (!a.ok || !s.ok) { error = t((a.ok ? s : a).data.error || 'failed'); return; }
     ams = a.data;
     spools = s.data.spools;

@@ -1,9 +1,10 @@
 <script>
   // Update in progress in the header, even if another browser or a script started it.
   import { api } from '../lib/api.svelte.js';
-  import { live, unsaved } from '../lib/live.svelte.js';
+  import { live } from '../lib/live.svelte.js';
   import { outdated, running } from '../lib/live.js';
   import { t } from '../lib/i18n.svelte.js';
+  import { unsaved } from '../lib/unsaved.js';
 
   const u = $derived(live.st.update);
   const fresh = $derived(outdated(live.st) && !running(live.st));
@@ -21,6 +22,7 @@
 
   $effect(() => { if (running(live.st)) hidden = false; });
   $effect(() => {
+    void live.st;   // with every answer again: the input may have been saved since
     if (!fresh) return;
     ask = unsaved();
     if (ask) return;

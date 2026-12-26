@@ -759,6 +759,10 @@ Files: newlib/libc/stdlib/div.c
 Copyright: 1990 Regents of the University of California.
 License: BSD3-2
 
+Files: newlib/libc/string/strtok_r.c
+Copyright: 1988 Regents of the University of California.
+License: BSD3-2
+
 Files: newlib/libc/stdlib/environ.c
 Copyright: 1995, 1996, 2002 Red Hat Incorporated.
 License: BSD3-3
@@ -846,7 +850,8 @@ Files: newlib/libc/string/strdup.c
 Copyright: 2002 Jeff Johnston  <jjohnstn@redhat.com>
 License: Default-1
 
-Files: newlib/libc/stdlib/atoi.c
+Files: newlib/libc/stdlib/atof.c
+ newlib/libc/stdlib/atoi.c
 Copyright: 1990 Regents of the University of California.
 License: Default-1
 
@@ -961,6 +966,7 @@ Files: newlib/libm/common/s_isnan.c
  newlib/libm/common/s_scalbn.c
  newlib/libm/common/sf_isnan.c
  newlib/libm/common/sf_lround.c
+ newlib/libm/math/s_ceil.c
  newlib/libm/math/sf_ceil.c
 Copyright: 1993 Sun Microsystems, Inc.
 License: Other-26

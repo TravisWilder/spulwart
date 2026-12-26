@@ -26,7 +26,7 @@ test('tabs of the printer settings', () => {
 
 test('fixed tabs inside General and APIs', () => {
   assert.deepEqual(parseHash('#settings/general', tabs), { tab: 'settings', sub: 'general' });
-  for (const [sub, part] of [['general', 'web'], ['general', 'display'], ['general', 'language'], ['apis', 'keys'], ['apis', 'ha'], ['apis', 'light']]) {
+  for (const [sub, part] of [['general', 'web'], ['general', 'display'], ['general', 'language'], ['general', 'spools'], ['apis', 'keys'], ['apis', 'ha'], ['apis', 'light']]) {
     assert.equal(settingsHash(sub, part), `#settings/${sub}/${part}`);
     assert.deepEqual(parseHash(settingsHash(sub, part), tabs), { tab: 'settings', sub, part });
     assert.equal(settingsPart(sub, part), part);

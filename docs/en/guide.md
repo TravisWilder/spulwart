@@ -200,11 +200,13 @@ If you stick an NFC tag on the shelf and enter it for the location, you can put 
 
 1. Stick an NFC tag on the spool and hold it to the reader.
 2. Tap **New spool**.
-3. If the spool is already in the AMS, tap its slot: material and color come from there. Otherwise just choose the material and fill in the rest in the browser.
+3. Choose the material and fill in the rest later in the browser. If the spool is already in the AMS, tap **From an AMS slot** and then its slot: material and color come from there. Wrong tap? **Undo** is at the top of the card right afterwards.
 4. Put the spool on the scale. If its empty weight is missing, Spulwart asks whether the spool is new or [already opened](#opened-spools). For a new, full one it works out the empty weight.
-5. **Write tag** stores the address and details on the tag. After that, your phone also opens the spool's page with it.
+5. **Write tag** stores the address and details on the tag. For an empty tag the button is on the card of the spool, otherwise behind **View tag**. After that, your phone also opens the spool's page with it.
 
-![Adding a new spool on the display: take the details from an AMS slot or just choose the material.](img/d-new-spool.png)
+After adding it, the display asks for the tag on the other side. If the spool has only one, tap **Done** or just scan the next spool: for an unknown tag Spulwart asks whether it belongs to the same spool or to another one. _(not yet tested on the device)_
+
+![Adding a new spool on the display: choose the material, use an existing spool as a template or take the details from an AMS slot.](img/d-new-spool.png)
 
 ### In the browser
 
@@ -218,17 +220,19 @@ Insert the old SD card and open **Settings → Backup → Import from SpoolEase*
 
 ## 8 Day to day
 
+To look things up: every card on the display, every input and where it leads is under [Flow after scanning](scan-flow.md).
+
 ### Loading a spool
 
 1. Hold the spool to the reader.
 2. Put it in an empty slot within two minutes. That is all: Spulwart notices the slot and, with write access, also sets it on the printer.
 
-It also works the other way round: tap the slot first, then scan the spool. Without a tag, choose it with **Choose spool**, or in the browser on the **Status** page: click a slot without a spool, or use the small button at the top right of the spool if the slot has one.
+It also works the other way round: tap the slot first, then scan the spool. For an AMS HT whose spool is not fed in, and for external spools, the card of the spool has **Choose slot**. If you replaced another spool that way, **Undo** brings it back for two minutes. Without a tag, choose it with **Choose spool**, or in the browser on the **Status** page: click a slot without a spool, or use the small button at the top right of the spool if the slot has one.
 
 ### Taking a spool out
 
 1. Pull it out. Its card appears by itself.
-2. Put it on the scale. The weight is saved as soon as it is steady.
+2. Put it on the scale. The weight is saved as soon as it is steady. If it says **Spool 5 is still on the scale**, take that one off first.
 3. Tap **Store**. The display suggests a location and then shows the number of the place in large digits.
 
 ![Spool 2 stored: shelf, place 4.](img/d-stored.png)
@@ -240,7 +244,7 @@ _(not yet tested on the device)_
 Spulwart only knows how much is left on an opened spool once it knows the empty weight. Put the spool on the scale and scan it: the weight is saved, then Spulwart asks **new or already opened**.
 
 - **You have already weighed an empty spool of this brand:** Spulwart suggests its empty weight, one tap is enough.
-- **You do not have an empty one yet:** Choose **Later**. As soon as the first spool of the brand is empty and you weigh it with **Empty**, Spulwart offers to enter the empty weight for all the others. In the browser the offer is shown above the inventory.
+- **You do not have an empty one yet:** Choose **Later**. As soon as the first spool of the brand is empty and you weigh it with **Spool is empty**, Spulwart offers to enter the empty weight for all the others. In the browser the offer is shown above the inventory.
 - **You want to know right away:** Open the spool in the browser and choose **Estimate with a ruler**. Measure the diameter of rim, filament and core; Spulwart also tells you how far off it may be. It is most accurate with an almost empty spool.
 
 Estimated values carry the sign “≈”. A weighed empty weight replaces them.
@@ -267,9 +271,26 @@ Open a spool in the browser and click **Label**, or **Labels** in the inventory 
 
 The QR code contains the spool's address in your network. If you change the name of the device, old labels no longer work.
 
+### Printing labels through Home Assistant
+
+_(not yet tested on the device)_
+
+If you run Home Assistant and a Niimbot B1 label printer, Spulwart prints without a print window, from the display too. Home Assistant needs the integration [hass-niimbot](https://github.com/eigger/hass-niimbot) for that and Bluetooth near the printer, for example through an ESP32 as a Bluetooth proxy. An MQTT broker is not needed.
+
+1. Open **Settings → APIs → Home Assistant** and copy the text of the automation under **Print labels**.
+2. Create a new automation in Home Assistant, choose **Edit in YAML** and paste the text. In place of `PRINTER`, enter the device ID of your printer. It is the last part of the address when you open the page of the printer in Home Assistant.
+3. Enter the IP address and port of Home Assistant in Spulwart, for example `192.0.2.10:8123`, and save. Spulwart adds the ID of the automation and finds out by itself whether it is http or https.
+4. **Send a test** prints a label saying “Spulwart Test”.
+
+The label window then also offers **Label printer through Home Assistant** as paper, with sizes up to 50 mm wide, print density and copies. At most 20 spools go at once. On the display, the small printer symbol next to the X prints, on the card of a spool and after scanning its tag. It uses the size and the details of the last print in the browser.
+
+“Sent” means: Home Assistant has received the label. Spulwart does not learn whether it was printed. If none comes out, look at the **traces** of the automation in Home Assistant. Whoever knows the ID can print; that is why Spulwart no longer shows it once it is saved. With https the connection is encrypted, but the certificate is not checked, because on a home network it rarely matches the IP address.
+
 ### The spool is empty
 
-Put the empty spool on the scale and tap **Empty**. It then counts as used up, and its weight is remembered as the empty weight. That helps with all spools of the same brand: if others still lack it, Spulwart enters it there if you want.
+Scan the empty spool, tap **Spool is empty** and put it on the scale. After **Yes, it is empty** it counts as used up, its slot becomes free, and its weight is remembered as the empty weight. That helps with all spools of the same brand: if others still lack it, Spulwart enters it there if you want.
+
+If that was a mistake, scan the spool again or open it by its number and tap **Use again**. _(not yet tested on the device)_
 
 ### Opening a spool without a tag
 

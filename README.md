@@ -7,6 +7,7 @@ Spulwart keeps the books on your filament: a small display with an NFC reader an
 ![Spulwart's display: the printer is printing, 64 percent, layer 212 of 331, done at 18:45. Below it two AMS units with the number and remaining weight of each spool.](docs/en/img/d-printing.png)
 
 - **[Guide](docs/en/guide.md):** wiring, installing, setup and daily use
+- **[Flow after scanning](docs/en/scan-flow.md):** every card on the display, every input and where it leads
 - **[All features](docs/en/features.md):** the full list, and what has been tested on the device so far
 - **[Technical overview](docs/en/architecture.md):** what is in the image, which libraries are used, how the source is organized
 
@@ -113,6 +114,7 @@ Spulwart understands the printer thanks to projects that describe its protocol p
 - **[RFID-Tag-Guide](https://github.com/Bambu-Research-Group/RFID-Tag-Guide):** layout of the tags on Bambu spools
 - **[OpenPrintTag](https://github.com/OpenPrintTag/openprinttag-specification):** the open tag format by Prusa Research
 - **[Improv Wi-Fi](https://www.improv-wifi.com/serial/):** the open protocol with which the install page enters Wi-Fi over USB
+- **[hass-niimbot](https://github.com/eigger/hass-niimbot):** how Home Assistant prints labels on the Niimbot B1
 
 Ideas for weighing and for drying per spool come from **[SpoolmanScale](https://github.com/Niko11111/SpoolmanScale)**: asking when a weight does not fit, undo, the bag weight, the traffic light for drying, the second tag, viewing a tag and labels. Only the ideas, no code or texts.
 

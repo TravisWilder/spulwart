@@ -1,10 +1,12 @@
 // Access to the API of the device. Every request that changes something carries the
 // X-Spulwart header (protection against foreign pages, see web.cpp).
+import { saved, sending } from './unsaved.js';
+
 export const session = $state({ known: false, password_set: false, open: false, authorized: false });
 
 // Every request is aborted after `timeout` ms (device restarting, no signal):
 // otherwise hanging requests pile up in the browser.
-export async function api(path, body, { timeout = 15000 } = {}) {
+export async function api(path, body, { timeout = 15000, sent = body === undefined ? [] : sending() } = {}) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeout);
   const opt = body === undefined ? { signal: ctl.signal } : {
@@ -28,6 +30,7 @@ export async function api(path, body, { timeout = 15000 } = {}) {
   // Every API response is JSON: a truncated body counts as an error, otherwise
   // the page would see "successful, but empty" (e.g. consumption without `current`).
   if (r.ok && !parsed) return { ok: false, status: r.status, data: { error: ctl.signal.aborted ? 'timeout' : 'network' } };
+  if (r.ok) saved(sent);
   return { ok: r.ok, status: r.status, data };
 }
 

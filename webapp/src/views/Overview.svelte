@@ -1,6 +1,6 @@
 <script>
   import { api } from '../lib/api.svelte.js';
-  import { followInventory } from '../lib/live.svelte.js';
+  import { fetchSpools, followInventory } from '../lib/live.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
   import { countOf, worthOf } from '../lib/spools.js';
   import { money, views, loadViews, saveViews } from '../lib/views.svelte.js';
@@ -17,7 +17,7 @@
 
   const settings = loadViews();
   followInventory(async () => {
-    const [r] = await Promise.all([api('/api/spools'), settings]);
+    const [r] = await Promise.all([fetchSpools(), settings]);
     if (r.ok) spools = r.data.spools; else if (!loaded) error = t(r.data.error || 'failed');
     loaded = true;
     return r.data.generation;

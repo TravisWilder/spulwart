@@ -1,13 +1,17 @@
 // Tests for the core logic on the PC. Run with: tests/run.sh
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <iostream>
 #include <memory>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "core/care.hpp"
+#include "core/changes.hpp"
 #include "core/crashloop.hpp"
 #include "core/access.hpp"
 #include "core/update.hpp"
@@ -25,6 +29,7 @@
 #include "core/dry.hpp"
 #include "core/plug.hpp"
 #include "core/json_text.hpp"
+#include "core/label.hpp"
 #include "core/light.hpp"
 #include "core/location.hpp"
 #include "core/logring.hpp"
@@ -211,6 +216,29 @@ static void test_limits()
     Spool s;
     strcpy(s.material, "PLA");
     CHECK(inv.add(s, 0) == Result::Full);
+    CHECK(Inventory::kMaxSpools == 1000);
+    // Deleting makes room again; the number of a deleted spool is not given out a second time.
+    CHECK(inv.remove(500) == Result::Ok && inv.add(s, 0) == Result::Ok && s.id == 1001);
+    // Numbers given out again: the lowest free one, not a blocked one, and only if there is one.
+    CHECK(inv.remove(20) == Result::Ok && inv.remove(10) == Result::Ok && inv.remove(30) == Result::Ok);
+    const std::vector<uint32_t> blocked = {0, 10, 10, 4000000000u};
+    CHECK(inv.add(s, 0, &blocked) == Result::Ok && s.id == 20);
+    CHECK(inv.add(s, 0, &blocked) == Result::Ok && s.id == 30);
+    CHECK(inv.add(s, 0, &blocked) == Result::Ok && s.id == 500);
+    CHECK(inv.add(s, 0, &blocked) == Result::Full && inv.remove(1001) == Result::Ok && inv.remove(1) == Result::Ok);
+    CHECK(inv.add(s, 0) == Result::Ok && s.id == 1002);          // switched off: a new one
+    const std::vector<uint32_t> none;
+    CHECK(inv.add(s, 0, &none) == Result::Ok && s.id == 1);
+    Inventory fresh;
+    CHECK(fresh.add(s, 0, &none) == Result::Ok && s.id == 1 && fresh.add(s, 0, &none) == Result::Ok && s.id == 2);
+    s.count = 3;
+    CHECK(fresh.add(s, 0, &none) == Result::Ok && s.id == 3 && fresh.remove(1) == Result::Ok);
+    Spool one;
+    CHECK(fresh.split(3, "", 0, one, &none) == Result::Ok && one.id == 1 && fresh.find(3)->count == 2);
+    s.count = 1;
+    // What a former version has stored is read in any case.
+    s.id = 5000;
+    CHECK(inv.size() == Inventory::kMaxSpools && inv.put_raw(s) == Result::Ok && inv.size() == Inventory::kMaxSpools + 1);
 }
 
 // Build PN532 -> host response frames for the tests.
@@ -1048,6 +1076,128 @@ static job::Report rep(const char *state, int percent = -1)
     return r;
 }
 
+// Layer of the running job. The numbers are the print of 2026-12-26 on the H2C: 94 layers, right after one with 104.
+static void test_job_layer()
+{
+    using job::Event;
+    constexpr int64_t kS = 1'000'000;
+    const auto start = [](const char *task, int layer) {
+        job::Report r = rep("PREPARE", 0);
+        r.has_task = r.has_name = r.has_file = true;
+        std::strcpy(r.task, task);
+        std::strcpy(r.name, "Teil");
+        std::strcpy(r.gcode_file, "/data/Metadata/plate_2.gcode");
+        r.layer = layer;
+        return r;
+    };
+    const auto at = [](int layer, const char *state = nullptr) {
+        job::Report r = rep(state);
+        r.layer = layer;
+        return r;
+    };
+    // The first print goes to its end, the second one still reports its layer
+    job::Tracker t;
+    t.apply(start("1", 0), 0);
+    CHECK(t.layer() == 0);
+    t.apply(at(1), 10 * kS);
+    t.apply(at(104), 20 * kS);
+    CHECK(t.layer() == 104);
+    CHECK(t.apply(rep("FINISH", 100), 30 * kS) == Event::Finished);
+    CHECK(t.layer() == 104);                                  // still needed to settle the job
+    for (int with : {104, -1}) {                              // in the report of the start, or only known from before
+        job::Tracker n = t;
+        CHECK(n.apply(start("2", with), 40 * kS) == Event::Started);
+        CHECK(n.layer() == 0);                                // was 104
+        n.apply(at(104), 45 * kS);                            // a complete report repeats it
+        n.apply(rep(nullptr, 20), 300 * kS);
+        CHECK(n.layer() == 0);
+        n.apply(at(0), 310 * kS);
+        n.apply(rep(nullptr, 43), 700 * kS);
+        CHECK(n.layer() == 0);
+        n.apply(at(1, "RUNNING"), 720 * kS);
+        CHECK(n.layer() == 1);
+        n.apply(at(94), 2000 * kS);
+        n.apply(at(0), 2001 * kS);                            // 0 at the end does not count
+        n.apply(rep(nullptr), 2100 * kS);
+        CHECK(n.layer() == 94);
+        CHECK(n.apply(at(0, "FAILED"), 2101 * kS) == Event::Failed && n.layer() == 94);
+    }
+    // No 0 in between; and cancelled while the old layer is still shown
+    {
+        job::Tracker n = t;
+        n.apply(start("2", 104), 40 * kS);
+        n.apply(at(1), 50 * kS);
+        CHECK(n.layer() == 1);
+        job::Tracker c = t;
+        c.apply(start("2", 104), 40 * kS);
+        CHECK(c.apply(at(104, "FAILED"), 42 * kS) == Event::Failed);
+        CHECK(c.layer() == 0);
+    }
+    // The next job comes without an end in between: the layer of the old one stays out of it
+    {
+        job::Tracker n;
+        n.apply(start("1", 0), 0);
+        n.apply(at(5), kS);
+        CHECK(n.apply(start("2", 5), 2 * kS) == Event::Started && n.layer() == 0);
+        CHECK(n.apply(start("3", 0), 3 * kS) == Event::Started && n.layer() == 0);
+    }
+    // The report that ends the job brings one more layer
+    {
+        job::Tracker n;
+        n.apply(start("1", 0), 0);
+        n.apply(at(5), kS);
+        CHECK(n.apply(at(6, "FAILED"), 2 * kS) == Event::Failed && n.layer() == 6);
+    }
+    // The device restarts in the middle of a print: the first layer reported counts
+    const job::Job saved = t.job();
+    {
+        job::Tracker n;
+        n.resume(saved);
+        CHECK(n.layer() == job::LayerTrack::kUnknown);
+        n.apply(start("1", 40), 0);
+        CHECK(n.layer() == 40);
+        job::Tracker c = n;
+        c.apply(at(0), 5 * kS);                               // cancelled right afterwards, the 0 comes first
+        CHECK(c.apply(rep("FAILED"), 8 * kS) == Event::Failed && c.layer() == 40);
+        n.apply(at(41), 10 * kS);
+        n.apply(at(0), 20 * kS);
+        n.apply(rep(nullptr), 200 * kS);
+        CHECK(n.layer() == 41);
+    }
+    // ... while the printer still shows the layer of the print before
+    for (bool rises : {false, true}) {
+        job::Tracker n;
+        n.resume(saved);
+        n.apply(start("1", 104), 0);
+        CHECK(n.layer() == 104);                              // cannot be told yet
+        n.apply(at(0), 10 * kS);
+        if (rises) {
+            n.apply(at(1), 20 * kS);
+            CHECK(n.layer() == 1);
+        } else {
+            n.apply(rep(nullptr, 5), 69 * kS);
+            CHECK(n.layer() == 104);
+            n.apply(rep(nullptr, 6), 70 * kS);                // reports without a layer are enough
+            CHECK(n.layer() == 0);
+        }
+    }
+    // The device starts during a print it has not seen: layer and names in separate reports
+    {
+        job::Tracker n;
+        CHECK(n.apply(at(40), 0) == Event::None);
+        CHECK(n.apply(start("9", -1), kS) == Event::Started && n.layer() == 40);
+    }
+    // A printer that never reports layers
+    {
+        job::Tracker n;
+        n.apply(start("1", -1), 0);
+        CHECK(n.layer() == job::LayerTrack::kUnknown);
+        n.apply(rep("FINISH"), kS);
+        n.apply(start("2", -1), 2 * kS);
+        CHECK(n.layer() == job::LayerTrack::kUnknown);
+    }
+}
+
 static void test_job_tracker()
 {
     using job::Event;
@@ -1350,6 +1500,145 @@ static void test_light()
     for (const char *h : {"", "a/b", "a:0", "a:70000", "a:8x", "a b", ":80", "-a", "a@b", "a?b"}) CHECK(!valid_host(h));
 }
 
+static void test_label()
+{
+    using namespace core::label;
+    Spool a;
+    a.id = 17;
+    strcpy(a.material, "PLA");
+    strcpy(a.subtype, "Matte");
+    strcpy(a.brand, "Sunlu");
+    strcpy(a.color_name, "Weiß");
+    a.nozzle_min_c = 190;
+    a.nozzle_max_c = 230;
+    a.label_g = 1000;
+    strcpy(a.location, "Regal 1");
+    a.place = 4;
+    strcpy(a.note, "trocken lagern");
+    Spool b = a;   // everything as long as it gets
+    b.id = 123456;
+    memset(b.material, 'W', sizeof(b.material) - 1);
+    memset(b.subtype, 'W', sizeof(b.subtype) - 1);
+    memset(b.brand, 'M', sizeof(b.brand) - 1);
+    memset(b.color_name, '@', sizeof(b.color_name) - 1);
+    memset(b.location, 'W', sizeof(b.location) - 1);
+    memset(b.note, 'W', sizeof(b.note) - 1);
+    const char *longest = "ein-sehr-langer-name-fuer-geraet";
+
+    // Nothing sticks out, no two lines overlap, the code is as large as announced: all sizes, fields and names
+    JsonDocument d;
+    for (const Spool *s : {&a, &b}) {
+        for (const char *host : {"spulwart", longest}) {
+            for (auto [w, h] : {std::pair<int, int>{500, 300}, {400, 300}, {400, 200}, {300, 200}, {200, 150}, {500, 150}, {200, 2000}, {500, 800}, {250, 250}, {305, 211}}) {
+                for (uint16_t fields = 1; fields < bit(kFields); fields += 5) {   // a step without a common factor: every field is on and off
+                    const Format f = {static_cast<uint16_t>(w), static_cast<uint16_t>(h), fields, 3};
+                    if (!valid(f)) continue;
+                    build(*s, f, host, 1, d.to<JsonObject>());
+                    const int W = d["width"], H = d["height"];
+                    bool ok = W <= kHeadDots && W >= 160 && H == (h * 8 + 5) / 10 && d["payload"].size() > 0;
+                    int end = 0, code_right = 0, code_bottom = 0;
+                    for (JsonObjectConst e : d["payload"].as<JsonArrayConst>()) {
+                        const int x = e["x"], y = e["y"];
+                        if (e["type"] == "qrcode") {
+                            const int side = qr_modules(strlen(e["data"].as<const char *>())) * e["boxsize"].as<int>();
+                            ok = ok && e["boxsize"].as<int>() >= 2 && x >= 8 && y >= 8 && x + side <= W - 8 && y + side <= H - 8;
+                            code_right = x + side;
+                            code_bottom = y + side;
+                            continue;
+                        }
+                        const int size = e["size"], box = e["height"];
+                        const int top = y + (box - static_cast<int>(size * 1.2 + 0.5)) / 2;
+                        ok = ok && size >= 14 && x >= 8 && x + e["width"].as<int>() <= W - 8 && top >= 6 && top + size * 1.2 <= H - 6;
+                        ok = ok && top >= end - 1 && (code_right == 0 || x > code_right || top >= code_bottom);
+                        end = top + static_cast<int>(size * 1.2);
+                    }
+                    if (!ok) {
+                        serializeJson(d, std::cout);
+                        std::cout << " " << w << "x" << h << " fields " << fields << "\n";
+                        CHECK(false);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    CHECK(true);
+
+    // As in the prototype that was rendered and read back in Home Assistant
+    build(a, {}, "spulwart", 2, d.to<JsonObject>());
+    CHECK(d["width"] == 384 && d["height"] == 240 && d["density"] == 3 && d["copies"] == 2 && d["payload"].size() == 6);
+    CHECK(d["payload"][0]["data"] == "http://spulwart.local/#spool=17" && d["payload"][0]["boxsize"] == 5 && d["payload"][0]["border"] == 0);
+    CHECK(d["payload"][1]["value"] == "#17" && d["payload"][2]["value"] == "PLA Matte" && d["payload"][5]["value"] == "190–230 °C");
+    CHECK(d["payload"][1]["size"].as<int>() > d["payload"][3]["size"].as<int>());
+    build(a, {500, 300, bit(core::label::Location) | bit(Weight), 3}, "spulwart", 1, d.to<JsonObject>());
+    CHECK(d["payload"][0]["value"] == "1000 g" && d["payload"][1]["value"] == "Regal 1 · 4");
+
+    // What is missing leaves no gap; never an empty label
+    Spool c;
+    c.id = 5;
+    strcpy(c.material, "PETG");
+    c.nozzle_max_c = 250;
+    build(c, {500, 300, bit(Brand) | bit(Note), 3}, "spulwart", 1, d.to<JsonObject>());
+    CHECK(d["payload"].size() == 1 && d["payload"][0]["value"] == "#5");
+    build(c, {500, 300, bit(Material) | bit(Temps) | bit(core::label::Location), 3}, "spulwart", 1, d.to<JsonObject>());
+    CHECK(d["payload"].size() == 2 && d["payload"][0]["value"] == "PETG" && d["payload"][1]["value"] == "250 °C");
+    build_test({}, d.to<JsonObject>());
+    CHECK(d["payload"].size() == 2 && d["payload"][0]["value"] == "Spulwart" && d["width"] == 384);
+
+    // Format: JSON and settings
+    Format f;
+    f.density = 5;
+    f.w = 305;
+    to_json(f, d.to<JsonObject>());
+    CHECK(d["w"] == 30.5 && d["h"] == 30 && d["fields"].size() == 6 && d["fields"][0] == "qr");
+    Format g;
+    CHECK(from_json(d.as<JsonObjectConst>(), g) && g == f && from_text(to_text(f).c_str()) == f);
+    for (const char *bad : {R"({"w":51})", R"({"w":10})", R"({"h":201})", R"({"h":-1})", R"({"w":"50"})", R"({"density":0})", R"({"density":6})",
+                            R"({"density":300})", R"({"fields":[]})", R"({"fields":["qr","x"]})", R"({"fields":"qr"})", R"({"w":1e9})"}) {
+        deserializeJson(d, bad);
+        CHECK(!from_json(d.as<JsonObjectConst>(), g) && g == f);
+    }
+    deserializeJson(d, R"({"h":20,"fields":["note","qr"]})");
+    CHECK(from_json(d.as<JsonObjectConst>(), g) && g.h == 200 && g.w == 305 && g.fields == (bit(Note) | bit(Qr)));
+    for (const char *bad : {"", "x", "1,2,3,4", "500,300,63", "500,300,0,3", "500,300,65535,3", "99999,300,63,3"}) CHECK(from_text(bad) == Format{});
+
+    // Versions of the QR code (capacity in byte mode, level M)
+    CHECK(qr_modules(14) == 21 && qr_modules(15) == 25 && qr_modules(31) == 29 && qr_modules(106) == 41 && qr_modules(107) == 0);
+
+    const std::string id(180, 'a');
+    for (const std::string &u : {std::string("http://ha.local:8123/api/webhook/spulwart-abc_1"), std::string("https://ha.local/api/webhook/a"), std::string("192.0.2.7:8123/api/webhook/a"), "http://192.0.2.7:8123/api/webhook/" + id}) CHECK(valid_url(u.c_str()));
+    for (const std::string &u : {std::string(""), std::string("ftp://ha.local/api/webhook/a"), std::string("https://http://ha.local/api/webhook/a"), std::string("/api/webhook/a"), std::string("http://ha.local/"), std::string("http:///api/webhook/a"),
+                                 std::string("http://ha.local/api/webhook/"), std::string("http://ha.local/api/webhook/a b"), std::string("http://ha.local/api/webhook/a/b"),
+                                 std::string("http://ha.local/api/webhook/a?b"), std::string("http://u:p@ha.test/api/webhook/a"), std::string("http://ha.local/api/services/x"),
+                                 "http://ha.local/api/webhook/" + id + id}) {
+        CHECK(!valid_url(u.c_str()));
+    }
+
+    // For the check with Home Assistant (LABEL_CASES=file): the labels that the console would send
+    if (const char *file = getenv("LABEL_CASES")) {
+        JsonDocument all;
+        strcpy(b.material, "PETG-CF");
+        strcpy(b.subtype, "High Speed");
+        strcpy(b.brand, "Beispielhersteller Süd");
+        strcpy(b.color_name, "Dunkelgrün metallic");
+        strcpy(b.location, "Trockenschrank unten");
+        strcpy(b.note, "für {{ 1 + 1 }} \"Tests\" & Größen");
+        b.id = 1234;
+        for (auto [w, h] : {std::pair<int, int>{500, 300}, {400, 300}, {400, 200}, {300, 200}, {300, 500}}) {
+            for (int k = 0; k < 4; k++) {   // 20 in all: more at once the automation would drop
+                const uint16_t some = w == 400 ? bit(Number) | bit(Material) | bit(Color) : bit(Qr) | bit(Number);
+                const uint16_t fields[] = {kDefaultFields, kDefaultFields, bit(kFields) - 1, some};
+                JsonObject o = all.add<JsonObject>();
+                o["name"] = std::to_string(w / 10) + "x" + std::to_string(h / 10) + " " + std::to_string(k);
+                o["w"] = w / 10;
+                o["h"] = h / 10;
+                build(k == 1 || k == 2 ? b : a, {static_cast<uint16_t>(w), static_cast<uint16_t>(h), fields[k], 3}, "spulwart", 1, o["data"].to<JsonObject>());
+            }
+        }
+        std::ofstream(file) << all.as<std::string>();
+    }
+}
+
 static void test_locations()
 {
     // Parsing
@@ -1425,6 +1714,24 @@ static void test_locations()
     CHECK(inv.update(ar, 15) == Result::Ok && inv.free_places("Regal A") == 1 && inv.count_at("Regal A") == 2);
     ar.archived = false;
     CHECK(inv.update(ar, 16) == Result::Ok);
+    // In use again: not in storage; its place only if nobody has taken it, a rest of 0 g is no longer believed
+    ar = *inv.find(1);
+    const uint16_t own = ar.place;
+    ar.archived = true;
+    ar.empty_g = ar.gross_g = 200;
+    ar.used_dg = 0;
+    CHECK(inv.update(ar, 16) == Result::Ok && inv.find(1)->remaining_g() == 0);
+    CHECK(inv.reuse(1, 17) == Result::Ok && !inv.find(1)->archived && inv.find(1)->out && inv.find(1)->place == own);
+    CHECK(inv.find(1)->gross_g == kUnknown && inv.find(1)->empty_g == 200 && inv.find(1)->remaining_g() == kUnknown && inv.find(1)->updated == 17);
+    CHECK(inv.reuse(1, 18) == Result::Ok && inv.find(1)->updated == 17);   // it is already
+    CHECK(inv.reuse(99, 18) == Result::NotFound);
+    ar = *inv.find(1);
+    ar.archived = true;
+    ar.gross_g = 480;
+    CHECK(inv.update(ar, 18) == Result::Ok && inv.store(5, "Regal A", own, 18) == Result::Ok);
+    CHECK(inv.reuse(1, 19) == Result::Ok && inv.find(1)->place == 0 && inv.find(1)->remaining_g() == 280);   // marked by mistake
+    CHECK(strcmp(inv.find(1)->location, "Regal A") == 0 && inv.find(5)->place == own);
+    CHECK(inv.store(5, "Kiste", 0, 19) == Result::Ok && inv.store(1, "Regal A", own, 19) == Result::Ok);
 
     // Reduced number of places: writing back unchanged (weighing) does not fail
     Location small = *inv.find_location("Regal A");
@@ -2282,6 +2589,30 @@ static void test_gcode_layers()
         CHECK(l->fraction(0, 0) < 0);            // before the first layer: unknown
         CHECK(l->fraction(5, 2) < 0);
     }
+    // Share of a spool: by layers, otherwise by progress
+    {
+        using core::gcode::share;
+        bool exact = false;
+        const float two = a.fraction(0, 2);
+        CHECK(near(share(&a, 0, {.to_layer = 2, .to_percent = 90, .counts_layers = true}, &exact), two) && exact);
+        // 43 % before the first layer: nothing printed yet, with and without the table
+        CHECK(share(&a, 0, {.to_layer = 0, .to_percent = 43, .counts_layers = true}, &exact) == 0 && exact);
+        CHECK(share(nullptr, 0, {.to_layer = 0, .to_percent = 43, .counts_layers = true}, &exact) == 0);
+        // G-code without layers stays at 0 of 0, layer not known (yet), no table: progress
+        CHECK(near(share(&a, 0, {.to_layer = 0, .to_percent = 43}, &exact), 0.43f) && !exact);
+        CHECK(near(share(&a, 0, {.to_layer = -1, .to_percent = 43, .counts_layers = true}, &exact), 0.43f) && !exact);
+        CHECK(near(share(nullptr, 0, {.to_layer = 2, .to_percent = 43, .counts_layers = true}, &exact), 0.43f) && !exact);
+        // Finished: everything, whatever the layer says
+        for (int layer : {-1, 0, 3}) {
+            CHECK(near(share(&a, 0, {.to_layer = layer, .to_percent = 100, .finished = true, .counts_layers = true}, &exact), 1.0f) && exact);
+        }
+        // Refill at layer 2: both parts together are the whole
+        const float first = share(&a, 0, {.to_layer = 2, .to_percent = 50, .handed_over = true, .finished = true, .counts_layers = true}, &exact);
+        const float second = share(&a, 0, {.from_layer = 2, .from_percent = 50, .to_layer = 3, .to_percent = 100, .finished = true, .counts_layers = true}, &exact);
+        CHECK(near(first, two) && near(first + second, 1.0f));
+        CHECK(near(share(nullptr, 0, {.from_layer = 2, .from_percent = 50, .to_layer = 3, .to_percent = 80, .counts_layers = true}, &exact), 0.3f) && !exact);
+        CHECK(share(&a, 0, {.from_layer = 3, .from_percent = 50, .to_layer = 2, .to_percent = 40, .counts_layers = true}, &exact) == 0);
+    }
     // CRC over several pieces equals the CRC over the whole (G-code arrives in pieces)
     {
         const uint8_t *d = reinterpret_cast<const uint8_t *>("123456789");
@@ -2921,6 +3252,27 @@ static void test_staging()
         r.s[1].filled = true;
         r.run(7);
         CHECK(r.one(K::Assign, 7, 1));
+    }
+    {   // An unknown tag was scanned after it: that spool is no longer the one in the hand
+        StageRig r;
+        r.run(3);
+        r.t.scanned(7, r.now);
+        r.t.put_down();
+        CHECK(r.t.info(r.now).spool == 0);
+        r.s[1].filled = true;
+        r.run(20);
+        CHECK(r.none());
+        r.t.scanned(8, r.now);                 // the next one counts as always
+        r.s[2].filled = true;
+        r.run(7);
+        CHECK(r.one(K::Assign, 8, 2));
+        r.t.scanned(9, r.now);                 // already in the slot when the other tag comes: still assigned
+        r.s[3].filled = r.s[3].reading = true;
+        r.run(3);
+        r.t.put_down();
+        r.s[3].reading = false;
+        r.run(7);
+        CHECK(r.one(K::Assign, 9, 3));
     }
     {   // Remove: reported after 3 s, inserted into a different slot
         StageRig r;
@@ -5053,6 +5405,32 @@ static void test_improv()
     CHECK(static_cast<uint8_t>(result_packet(3, {umlaut})[1 + 9 + 2]) == 251);
 }
 
+static void test_changes()
+{
+    using V = std::vector<uint32_t>;
+    core::Changes c;
+    V ids{9};
+    CHECK(!c.since(5, ids) && ids.empty());
+    c.note_all(1000);                                  // start: random number
+    CHECK(c.since(1000, ids) && ids.empty());          // nothing new
+    CHECK(!c.since(999, ids) && !c.since(1001, ids));  // before the start, or of another run
+    c.note(1001, 7);
+    c.note(1002, 0);                                   // a location: no spool
+    c.note(1003, 8);
+    c.note(1004, 7);
+    CHECK(c.since(1000, ids) && ids == V({7, 8}));     // each once
+    CHECK(c.since(1003, ids) && ids == V({7}));
+    CHECK(c.since(1001, ids) && ids == V({8, 7}));
+    CHECK(c.since(1004, ids) && ids.empty());
+    c.note_all(1005);                                  // import
+    CHECK(!c.since(1004, ids) && c.since(1005, ids) && ids.empty());
+    for (uint32_t i = 1; i <= 100; i++) c.note(1005 + i, i);
+    CHECK(!c.since(1105 - core::Changes::kKeep - 1, ids));   // too long ago
+    CHECK(c.since(1105 - core::Changes::kKeep, ids) && ids.size() == core::Changes::kKeep && ids.front() == 37 && ids.back() == 100);
+    c.note(1200, 3);                                   // a gap: what was before is not known
+    CHECK(!c.since(1105, ids) && c.since(1199, ids) && ids == V({3}));
+}
+
 static void test_crashloop()
 {
     using namespace core::crashloop;
@@ -5115,6 +5493,7 @@ static void test_crashloop()
 
 int main()
 {
+    test_changes();
     test_crashloop();
     test_refill();
     test_logring();
@@ -5135,12 +5514,14 @@ int main()
     test_bambu_rfid();
     test_openprinttag();
     test_job_tracker();
+    test_job_layer();
     test_scale();
     test_weigh();
     test_health();
     test_care();
     test_locations();
     test_light();
+    test_label();
     test_plug();
     test_dry();
     test_autodry();

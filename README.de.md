@@ -7,6 +7,7 @@ Spulwart führt Buch über dein Filament: ein kleines Display mit NFC-Leser und 
 ![Display von Spulwart: Der Drucker druckt, 64 Prozent, Schicht 212 von 331, fertig um 18:45. Darunter zwei AMS mit Nummer und Restgewicht jeder Spule.](docs/de/img/d-printing.png)
 
 - **[Anleitung](docs/de/guide.md):** verdrahten, aufspielen, einrichten und im Alltag benutzen
+- **[Ablauf nach dem Scannen](docs/de/scan-flow.md):** jede Karte am Display, jede Eingabe und wohin sie führt
 - **[Alle Funktionen](docs/de/features.md):** die vollständige Übersicht, mit Angabe, was am Gerät schon geprüft ist
 - **[Technischer Aufbau](docs/de/architecture.md):** was im Image steckt, welche Bibliotheken benutzt werden, wie der Quelltext gegliedert ist
 
@@ -113,6 +114,7 @@ Dass Spulwart den Drucker versteht, liegt an Projekten, die dessen Protokoll öf
 - **[RFID-Tag-Guide](https://github.com/Bambu-Research-Group/RFID-Tag-Guide):** Aufbau der Tags an Bambu-Spulen
 - **[OpenPrintTag](https://github.com/OpenPrintTag/openprinttag-specification):** das offene Tag-Format von Prusa Research
 - **[Improv Wi-Fi](https://www.improv-wifi.com/serial/):** das offene Protokoll, mit dem die Installationsseite das WLAN über USB einträgt
+- **[hass-niimbot](https://github.com/eigger/hass-niimbot):** wie Home Assistant Etiketten auf dem Niimbot B1 druckt
 
 Ideen für das Wiegen und die Trocknung je Spule stammen von **[SpoolmanScale](https://github.com/Niko11111/SpoolmanScale)**: nachfragen, wenn ein Gewicht nicht passt, Rückgängig, das Gewicht des Beutels, die Ampel fürs Trocknen, der zweite Tag, das Ansehen eines Tags und die Etiketten. Übernommen sind nur die Ideen, weder Code noch Texte.
 

@@ -18,6 +18,7 @@ namespace fake {
 int64_t now_us = 1000000;
 std::map<uint16_t, uint32_t> slots, prev;
 uint32_t scale_target = 0, scale_here = 0, weigh_now = 0;
+int scale_forgot = 0;
 int first = -1, filled = 0;                // scale::First, inv::fill_empty
 int answer = -1, undone = 0, bagged = 0;   // scale::Answer of the last tap
 bool undo_ok = true;
@@ -35,6 +36,9 @@ std::vector<core::jobctl::Action> jobs;
 int job_printer = -1;
 struct { int count = 0, printer = -1, unit = -1, temp = 0, hours = 0; } dry;   // last drying command, temp 0 = stop
 std::vector<std::pair<uint32_t, light::Why>> lights;
+bool label_on = false;                     // labels::enabled
+std::vector<uint32_t> labels_sent;         // spools whose label was asked for
+labels::Status label_state;
 int cali_reads = 0;
 bool cali_answer = false;
 std::vector<printer::CaliSelect> selected;
@@ -156,6 +160,16 @@ core::Result mark_empty(uint32_t id, int32_t empty_g)
     fake::gen++;
     return fake::invent->update(s, 1);
 }
+core::Result reuse(uint32_t id)
+{
+    fake::gen++;
+    return fake::invent->reuse(id, 1);
+}
+core::Result remove(uint32_t id)
+{
+    fake::gen++;
+    return fake::invent->remove(id);
+}
 int fill_empty(uint32_t id)
 {
     int n = 0;
@@ -174,7 +188,7 @@ void learn_bambu(const char *uid, const char *uuid)
     core::Spool s;
     if (core::bambu::learn(*fake::invent, uid, uuid, s)) fake::invent->update(s, 1);
 }
-uint32_t spool_for_tag(const char *uid, uint32_t)
+uint32_t spool_for_tag(const char *uid)
 {
     const core::Spool *s = fake::invent->find_by_tag(uid);
     return s != nullptr ? s->id : 0;
@@ -248,6 +262,17 @@ WriteResult request_write(uint32_t, const char *) { return WriteResult::Ok; }
 WriteResult request_write_location(const char *name, const char *) { fake::nfc_job = std::string("ort ") + name; return WriteResult::None; }
 WriteResult request_erase(const char *uid) { fake::nfc_job = std::string("leeren ") + uid; return WriteResult::None; }
 }
+namespace labels {
+bool enabled() { return fake::label_on; }
+Order print(const uint32_t *spools, int count, int copies)
+{
+    if (fake::label_state.busy) return Order::Busy;
+    for (int i = 0; i < count * copies; i++) fake::labels_sent.push_back(spools[i]);
+    fake::label_state.busy = true;
+    return Order::Ok;
+}
+Status status() { return fake::label_state; }
+}
 namespace light {
 bool show_spool(uint32_t spool, Why why) { fake::lights.push_back({spool, why}); return true; }
 }
@@ -284,6 +309,7 @@ bool tare() { return true; }
 bool cal_zero() { return true; }
 const char *cal_ref(float) { return nullptr; }
 void weigh_now(uint32_t spool) { fake::weigh_now = spool; }
+void forget() { fake::scale_forgot++; }
 bool answer(Answer a) { fake::answer = static_cast<int>(a); return true; }
 bool undo() { fake::undone++; return fake::undo_ok; }
 bool first(First a)
@@ -417,10 +443,59 @@ void check_text_width(lv_obj_t *o, const char *name)
     for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) check_text_width(lv_obj_get_child(o, i), name);
 }
 
+// Every card has its X at the top right, in front of everything else, and no text or button lies below it.
+void check_x(const char *name)
+{
+    if (ui::g_card == nullptr) return;
+    g_checks++;
+    lv_obj_t *x = lv_obj_get_child(ui::g_card, -1);
+    lv_obj_t *l = lv_obj_get_child_count(x) == 1 ? lv_obj_get_child(x, 0) : nullptr;
+    if (l == nullptr || !lv_obj_check_type(l, &lv_label_class) || strcmp(lv_label_get_text(l), LV_SYMBOL_CLOSE) != 0) {
+        g_fail++;
+        printf("FAILED picture %s: card without an X\n", name);
+        return;
+    }
+    if (lv_obj_get_scroll_y(ui::g_card) != 0 || (ui::g_card_body != nullptr && lv_obj_get_scroll_y(ui::g_card_body) != 0)) return;
+    // The printer next to it: nothing below it either.
+    lv_obj_t *icon = lv_obj_get_child_count(ui::g_card) > 1 ? lv_obj_get_child(ui::g_card, -2) : nullptr;
+    if (icon != nullptr && !lv_obj_is_floating(icon)) icon = nullptr;
+    lv_area_t a;
+    lv_obj_get_coords(x, &a);
+    if (icon != nullptr) {
+        lv_area_t b;
+        lv_obj_get_coords(icon, &b);
+        if (b.x2 >= a.x1) {
+            g_fail++;
+            printf("FAILED picture %s: the printer covers the X\n", name);
+        }
+        a.x1 = b.x1;
+    }
+    if (a.x1 < 0 || a.y1 < 0 || a.x2 >= W || a.y2 >= H) {
+        g_fail++;
+        printf("FAILED picture %s: the X sticks out\n", name);
+    }
+    const std::function<void(lv_obj_t *)> look = [&](lv_obj_t *o) {
+        for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+            lv_obj_t *k = lv_obj_get_child(o, i);
+            if (k == x || k == icon || lv_obj_is_hidden(k)) continue;
+            lv_area_t v;
+            const bool text = lv_obj_check_type(k, &lv_label_class) && lv_label_get_text(k)[0] != '\0';
+            const bool drawn = text || lv_obj_get_style_bg_opa(k, LV_PART_MAIN) > 0;
+            if (drawn && visible_area(k, v) && v.x2 >= a.x1 && v.x1 <= a.x2 && v.y2 >= a.y1 && v.y1 <= a.y2) {
+                g_fail++;
+                printf("FAILED picture %s: below the X: %s\n", name, text ? lv_label_get_text(k) : "(area)");
+            }
+            look(k);
+        }
+    };
+    look(ui::g_card);
+}
+
 void shot(const char *name)
 {
     run(300);
     check_text_width(lv_screen_active(), name);
+    check_x(name);
     for (lv_obj_t *o : {lv_screen_active(), lv_layer_top()}) {
         g_checks++;
         if (levels(o) > kMaxLevels) {
@@ -556,7 +631,7 @@ void reports(int seconds)
 
 void scan(const char *uid, const core::ndef::TagData &d = {}, bool writable = true)
 {
-    staging::scanned(uid, d);
+    staging::scanned(uid);
     state::update([&](state::Common &s) {
         s.nfc.scans++;
         s.nfc.present = true;
@@ -619,6 +694,7 @@ void reset()
     fake::sent = {};
     fake::link_ok = true;
     ui::g_store_until_ms = 0;
+    ui::g_saved_ms = 0;   // the last weight is long ago
     ui::g_target_slot = ui::kNoSlot;
     set_tray(0, 0, "PETG", 0x2255cc, 1);
     set_tray(0, 1, "PLA", 0xffffff, 1);
@@ -735,7 +811,7 @@ int main(int argc, char **argv)
     // The next spool no longer belongs in this slot.
     scan("04AA02");
     CHECK(ui::g_card_kind == CardKind::Tag && ams::spool_in(s1) == pla && ui::g_target_slot == ui::kNoSlot);
-    CHECK(on_card(i18n::tr(i18n::kPutInAms)) && fully_visible(i18n::tr(i18n::kWriteTag)));
+    CHECK(fully_visible(i18n::tr(i18n::kPutInAms)) && fully_visible(i18n::tr(i18n::kTagView)));
     shot("06-tag");
 
     // 3b. Also from within the slot's spool picker.
@@ -752,7 +828,7 @@ int main(int argc, char **argv)
     tap_slot(s1);
     scan("04AA01");
     CHECK(ui::g_card_kind == CardKind::Tag && ams::spool_in(s1) == petg);
-    for (const char *t : {"In A1 legen", "Anderes Fach", "Einlagern", "Tag beschreiben"}) CHECK(fully_visible(t));
+    for (const char *t : {"In A1 legen", "Einlagern", "Fach wählen", "Tag ansehen"}) CHECK(fully_visible(t));
     shot("07-tag-with-slot");
     CHECK(tap(ui::g_card, "In A1 legen"));
     CHECK(ams::spool_in(s1) == pla && ui::g_card_kind == CardKind::Slot && fake::sent.count == 1);
@@ -946,7 +1022,7 @@ int main(int argc, char **argv)
         CHECK(ui::g_card == nullptr);
         scan("04AA01");
         CHECK(ui::g_card_kind == CardKind::Tag && on_card(i18n::tr(i18n::kStageHint)));
-        for (i18n::Key k : {i18n::kPutInAms, i18n::kStore, i18n::kWriteTag}) CHECK(fully_visible(i18n::tr(k)));
+        for (i18n::Key k : {i18n::kPutInAms, i18n::kStore, i18n::kSpoolEmpty, i18n::kTagView}) CHECK(fully_visible(i18n::tr(k)));
         shot(lang[0] == 'd' ? "14-gescannt-de" : "14-gescannt-en");
         set_tray(0, 2, "", 0, 1);
         reports(2);
@@ -1537,6 +1613,81 @@ int main(int argc, char **argv)
         run(300);
         CHECK(ui::g_card_kind == ui::CardKind::Spool && on_card("Leermarke"));
         shot("30-spool");
+        // Label through Home Assistant: no printer without an address; then the answer appears on the card.
+        CHECK(!lv_obj_is_floating(lv_obj_get_child(ui::g_card, -2)));
+        fake::label_on = true;
+        const auto press_printer = [] {
+            lv_area_t a;
+            lv_obj_get_coords(lv_obj_get_child(ui::g_card, -2), &a);
+            tap_at((a.x1 + a.x2) / 2, (a.y1 + a.y2) / 2);
+        };
+        const auto answered = [](const char *error) {
+            fake::label_state.busy = false;
+            fake::label_state.seq++;
+            fake::label_state.error = error;
+            run(600);
+        };
+        for (const char *lang : {"de", "en"}) {
+            const bool de = lang[0] == 'd';
+            i18n::set_lang(i18n::parse(lang));
+            fake::labels_sent.clear();
+            ui::show_spool_card(id);
+            run(300);
+            shot(de ? "30a-label-de" : "30a-label-en");
+            press_printer();
+            CHECK(fake::labels_sent == std::vector<uint32_t>{id} && on_card(i18n::tr(i18n::kLabelSending)));
+            press_printer();   // the first one is not done yet
+            CHECK(fake::labels_sent.size() == 1 && on_card(i18n::tr(i18n::kLabelBusy)));
+            answered("");
+            CHECK(on_card(i18n::tr(i18n::kLabelSent)) && ui::g_card_kind == ui::CardKind::Spool);
+            shot(de ? "30b-label-sent-de" : "30b-label-sent-en");
+            press_printer();
+            answered("label_connect");
+            CHECK(on_card(i18n::tr(i18n::kLabelConnect)));
+            press_printer();
+            answered("label_answer");
+            CHECK(on_card(i18n::tr(i18n::kLabelAnswer)));
+            shot(de ? "30c-label-failed-de" : "30c-label-failed-en");
+        }
+        i18n::set_lang(i18n::parse("de"));
+        // The card was closed meanwhile: the answer appears nowhere, also not on the card of another spool.
+        press_printer();
+        ui::close_card();
+        answered("");
+        CHECK(ui::g_card == nullptr && ui::g_label_spool == 0);
+        {   // The card after scanning: long name, four digits, all lines; the rows of buttons stay as they are.
+            core::Spool l = *fake::invent->find(id);
+            const core::Spool before = l;
+            strcpy(l.tag, "0b1b2b3b");
+            strcpy(l.material, "PETG-CF");
+            strcpy(l.subtype, "High Speed");
+            l.label_g = 1000;
+            l.gross_g = l.empty_g = core::kUnknown;
+            CHECK(fake::invent->update(l, 1) == core::Result::Ok);
+            state::update([](state::Common &s) {
+                strcpy(s.nfc.uid, "0b1b2b3b");
+                s.nfc.present = s.nfc.writable = true;
+                s.nfc.tag = {};
+                s.nfc.tag.format = core::ndef::Format::Spulwart;
+                s.nfc.scans++;
+            });
+            run(600);
+            CHECK(ui::g_card_kind == ui::CardKind::Tag);
+            shot("30d-label-tag");
+            fake::labels_sent.clear();
+            press_printer();
+            answered("");
+            CHECK(fake::labels_sent == std::vector<uint32_t>{id} && on_card(i18n::tr(i18n::kLabelSent)));
+            shot("30e-label-tag-sent");
+            ui::close_card();
+            state::update([](state::Common &s) { s.nfc.present = false; });
+            run(300);
+            core::Spool back = before;
+            CHECK(fake::invent->update(back, 1) == core::Result::Ok);
+        }
+        fake::label_on = false;
+        ui::show_spool_card(id);
+        run(300);
         CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)));
         CHECK(on_card(i18n::tr(i18n::kEmptyAsk)) && !fake::invent->find(id)->archived);
         state::update([](state::Common &s) { s.scale.connected = s.scale.calibrated = s.scale.stable = true; s.scale.grams = 0; });
@@ -1551,7 +1702,7 @@ int main(int argc, char **argv)
         CHECK(on_card("163 g"));
         shot("31-empty-weighed");
         state::update([](state::Common &s) { s.scale.stable = false; s.scale.grams = 171; });   // tapping shakes the scale
-        CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kEmptyYes)));
         CHECK(fake::invent->find(id)->archived && ams::spool_in(s1) == 0);
         CHECK(fake::invent->find(id)->empty_g == 163 && fake::invent->find(id)->remaining_g() == 0);
         state::update([](state::Common &s) { const uint32_t seq = s.scale.capture_seq; s.scale = {}; s.scale.capture_seq = seq; });
@@ -1562,14 +1713,14 @@ int main(int argc, char **argv)
         fake::invent->remove(id);
     }
 
-    // 25. "More" on the tag card: erase the tag. Location tag: write the address.
+    // 25. "View tag" on the tag card: erase the tag. Location tag: write the address.
     reset();
     scan("04AA01");
-    CHECK(fully_visible(i18n::tr(i18n::kMore)));
-    CHECK(tap(ui::g_card, i18n::tr(i18n::kMore)));
-    shot("33-more");
-    CHECK(tap(ui::g_card, i18n::tr(i18n::kTagView)));
+    CHECK(fully_visible(i18n::tr(i18n::kTagView)) && tap(ui::g_card, i18n::tr(i18n::kTagView)));
     CHECK(tap(ui::g_card, i18n::tr(i18n::kEraseTag)));
+    CHECK(fake::nfc_job.empty() && ui::g_card_kind == CardKind::EraseAsk && fully_visible(i18n::tr(i18n::kBack)));   // asks first
+    shot("33-erase-ask");
+    CHECK(tap(ui::g_card, i18n::tr(i18n::kEraseYes)));
     CHECK(fake::nfc_job == "leeren 04AA01" && on_card(i18n::tr(i18n::kWriting)));
     state::update([](state::Common &s) {
         s.nfc.write_seq++;
@@ -1951,12 +2102,12 @@ int main(int argc, char **argv)
         run(300);
 
         // Used up and weighed: its weight for the others as well
-        ui::show_spool_card(ids[0], "");
+        ui::show_spool_card(ids[0]);
         run(300);
         CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)));
         state::update([](state::Common &s) { s.scale.grams = 236; });
         run(600);
-        CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)) && ui::g_card_kind == CardKind::Stored && fully_visible(others));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kEmptyYes)) && ui::g_card_kind == CardKind::Stored && fully_visible(others));
         shot(de ? "65-used-up-others-de" : "65-used-up-others-en");
         CHECK(tap(ui::g_card, others) && fake::invent->find(ids[2])->empty_g == 236);
         ui::close_card();
@@ -2220,7 +2371,18 @@ int main(int argc, char **argv)
         state::update([](state::Common &s) { s.scale.grams = 0; });
         run(600);
         CHECK(ui::g_card_kind == CardKind::SecondTag);   // turning the spool lifts it off: no question about its place
+        // An unknown tag may also be the next new spool: ask instead of linking it (F4 of the review, 0.44.12).
         scan("04dd02");
+        CHECK(ui::g_card_kind == CardKind::SecondAsk && fake::invent->find_by_tag("04dd02") == nullptr && staging::info().spool == 0);
+        CHECK(fully_visible(i18n::tr(i18n::kSecondYes)) && fully_visible(i18n::tr(i18n::kSecondNo)));
+        shot("71a-second-tag-ask");
+        scan("04dd02");                                // lost and found again
+        CHECK(ui::g_card_kind == CardKind::SecondAsk);
+        scan("04dd01", data);                          // turned back: the question stays
+        CHECK(ui::g_card_kind == CardKind::SecondAsk && ui::g_card_spool == id);
+        fake::scale_here = 0;
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kSecondYes)) && fake::scale_here == id);
+        run(600);
         CHECK(fake::invent->find_by_tag("04dd02") != nullptr && fake::invent->find_by_tag("04dd02")->id == id && count() == before + 1);
         CHECK(ui::g_card_kind == CardKind::Tag && ui::g_card_spool == id && on_card("Zweiter Tag mit Spule"));
         shot("71-second-tag-linked");
@@ -2237,6 +2399,20 @@ int main(int argc, char **argv)
               copy->tags[0][0] == '\0' && count() == before + 2);
         CHECK(ui::g_card_kind == CardKind::SecondTag && tap(ui::g_card, i18n::tr(i18n::kDone)) && ui::g_card_kind == CardKind::Tag);
         if (copy != nullptr) fake::invent->remove(copy->id);
+        // The next new spool without "Done": "No" leads to the card of its own tag, the first spool stays as it is.
+        scan("04dd07", data);
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kNewSpool)) && tap(ui::g_card, i18n::tr(i18n::kUseTagData)) && ui::g_card_kind == CardKind::SecondTag);
+        scan("04dd08");
+        CHECK(ui::g_card_kind == CardKind::SecondAsk && tap(ui::g_card, i18n::tr(i18n::kSecondNo)));
+        CHECK(ui::g_card_kind == CardKind::Tag && ui::g_card_spool == 0 && on_card("04dd08") && fake::invent->find_by_tag("04dd08") == nullptr);
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kNewSpool)) && tap(ui::g_card, "PETG"));
+        {
+            const core::Spool *first = fake::invent->find_by_tag("04dd07"), *next = fake::invent->find_by_tag("04dd08");
+            CHECK(first != nullptr && next != nullptr && first->id != next->id && first->tags[0][0] == '\0');
+            if (next != nullptr) fake::invent->remove(next->id);
+            if (first != nullptr) fake::invent->remove(fake::invent->find_by_tag("04dd07")->id);
+        }
+        CHECK(ui::g_card_kind == CardKind::SecondTag && tap(ui::g_card, i18n::tr(i18n::kDone)));
         // A tag that belongs to another spool is handled as always.
         scan("04dd04", data);
         CHECK(tap(ui::g_card, i18n::tr(i18n::kNewSpool)) && tap(ui::g_card, i18n::tr(i18n::kUseTagData)) && ui::g_card_kind == CardKind::SecondTag);
@@ -2254,7 +2430,7 @@ int main(int argc, char **argv)
         run(59000);
         CHECK(ui::g_card_kind == CardKind::SecondTag);
         run(2000);
-        CHECK(ui::g_card == nullptr);
+        CHECK(ui::g_card_kind == CardKind::Tag);   // the tag is still there (U5)
         fake::invent->remove(fake::invent->find_by_tag("04dd06")->id);
 
         // 38. A new spool like one that is used up: those come first, with everything but the weight and the tag.
@@ -2267,6 +2443,8 @@ int main(int argc, char **argv)
         scan("04dd07");
         CHECK(tap(ui::g_card, i18n::tr(i18n::kNewSpool)));
         shot("72-new-spool");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kNewFromSlot)));
+        shot("72-new-from-slot");
         {   // Slot 3 is empty: it keeps its place, but there is nothing to take over.
             const size_t before = count();
             const char *in_row[] = {"A1\nPETG", "A2\nPLA", "A3\n-", "A4\n?"};
@@ -2281,8 +2459,9 @@ int main(int argc, char **argv)
                 x = a.x2;
             }
             CHECK(tap(ui::g_card, "A3\n-") && tap(ui::g_card, "A4\n?"));
-            CHECK(ui::g_card_kind == CardKind::NewSpool && count() == before);
+            CHECK(ui::g_card_kind == CardKind::NewFromSlot && count() == before);
         }
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kBack)) && ui::g_card_kind == CardKind::NewSpool);
         CHECK(tap(ui::g_card, i18n::tr(i18n::kNewLike)) && on_card(i18n::tr(i18n::kPickUsedUp)));
         shot("73-template");
         CHECK(tap(ui::g_card, "PETG  ·  Tagmarke"));
@@ -2298,15 +2477,19 @@ int main(int argc, char **argv)
         f.used_at = time(nullptr) - 86400;
         CHECK(fake::invent->update(f, time(nullptr)) == core::Result::Ok);
         ui::close_card();
-        scan("04dd07");
+        core::ndef::TagData blank;
+        blank.format = core::ndef::Format::Blank;
+        scan("04dd07", blank);
         CHECK(on_card("Düse 230-250 °C  ·  getrocknet heute  ·  benutzt gestern") && on_card("120 g"));
-        for (const char *t : {"Ins AMS legen", "Einlagern", "Tag beschreiben", "Mehr"}) CHECK(fully_visible(t));
+        for (const char *t : {"Einlagern", "Fach wählen", "Spule ist leer", "Tag beschreiben"}) CHECK(fully_visible(t));
         CHECK(whole_line(ui::g_card, "Düse 230-250"));
         shot("74-facts-low");
 
         // 40. View tag: what is on it, does it match, write and erase.
         state::update([](state::Common &s) { s.nfc.tag.format = core::ndef::Format::Url; });
-        CHECK(tap(ui::g_card, i18n::tr(i18n::kMore)) && tap(ui::g_card, i18n::tr(i18n::kTagView)) && ui::g_card_kind == CardKind::TagView);
+        ui::show_tag_card(state::read([](const state::Common &s) { return s.nfc; }));
+        run(100);
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kTagView)) && ui::g_card_kind == CardKind::TagView);
         CHECK(on_card("NTAG215") && on_card(i18n::tr(i18n::kFmtUrl)));
         for (i18n::Key k : {i18n::kWriteTag, i18n::kEraseTag, i18n::kBack}) CHECK(fully_visible(i18n::tr(k)));
         data.nozzle_min_c = 230;
@@ -2450,26 +2633,44 @@ int main(int argc, char **argv)
         for (int u = 0; u < 4; u++) {
             for (int i = 0; i < 4; i++) set_tray(u, i, i % 2 ? "PETG" : "PLA", 0x2255cc + 0x301000 * i, 1);
         }
-        scan("04dd09");
-        CHECK(tap(ui::g_card, i18n::tr(i18n::kNewSpool)) && ui::g_card_kind == CardKind::NewSpool);
+        const auto name = [](int i) { return "Regal Nr. " + std::to_string(i); };
+        for (int i = 1; i <= 14; i++) {
+            core::Location l;
+            strlcpy(l.name, name(i).c_str(), sizeof(l.name));
+            CHECK(fake::invent->put_location(l, "", 1) == core::Result::Ok);
+        }
+        scan("04AA01");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kStore)) && ui::g_card_kind == CardKind::LocPicker);
         run(1000);
-        printf("Scrolling the card \"New spool\": %.2f ms per picture\n", scroll_ms(ui::g_card));
-        // With the finger: the card moves, stays open and creates nothing, and the pictures are counted.
-        lv_obj_scroll_to_y(ui::g_card, 0, LV_ANIM_OFF);
+        printf("Scrolling a long card: %.2f ms per picture\n", scroll_ms(ui::g_card_body));
+        // With the finger: the text moves, the buttons and the X stay, nothing is tapped, and the pictures are counted.
+        lv_obj_scroll_to_y(ui::g_card_body, 0, LV_ANIM_OFF);
         const uint32_t drawn = ui::scrolling().pictures;
-        const size_t before = fake::invent->all().size();
-        g_at = {240, 250};
+        g_at = {240, 230};
         g_down = true;
         run(60);
-        for (int y = 250; y > 120; y -= 5) {
+        for (int y = 230; y > 100; y -= 5) {
             g_at.y = y;
             run(20);
         }
         g_down = false;
         run(1500);
-        CHECK(ui::g_card_kind == CardKind::NewSpool && lv_obj_get_scroll_y(ui::g_card) > 80);
-        CHECK(ui::scrolling().pictures > drawn + 15 && fake::invent->all().size() == before);
-        shot("80-new-spool-scrolled");
+        CHECK(ui::g_card_kind == CardKind::LocPicker && lv_obj_get_scroll_y(ui::g_card_body) > 80);
+        CHECK(ui::scrolling().pictures > drawn + 15 && fully_visible(i18n::tr(i18n::kBack)) && fully_visible(LV_SYMBOL_CLOSE));
+        shot("80-long-card-scrolled");
+        for (int i = 1; i <= 14; i++) CHECK(fake::invent->remove_location(name(i).c_str(), 1) == core::Result::Ok);
+        ui::close_card();
+        // All slots of four AMS on one card, without scrolling.
+        scan("04AA01");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kPutInAms)));
+        for (const char *t : {"A1\nPLA", "D4\nPETG"}) CHECK(fully_visible(t));
+        shot("80-slots-of-four-ams");
+        scan("04dd09");
+        ui::close_card();
+        scan("04dd09");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kNewSpool)) && tap(ui::g_card, i18n::tr(i18n::kNewFromSlot)));
+        for (const char *t : {"A1\nPLA", "D4\nPETG"}) CHECK(fully_visible(t));
+        shot("80-new-from-four-ams");
         ui::close_card();
         state::update_printer(0, [](state::Printer &p) { p.unit_count = 1; });
     }
@@ -2487,7 +2688,7 @@ int main(int argc, char **argv)
         lifted();
         run(20000);
         CHECK(ui::g_card_kind == CardKind::Tag);
-        tap_at(470, 160);   // beside the card
+        tap_at(240, lv_obj_get_y(ui::g_card) / 2);   // beside the card
         CHECK(ui::g_card_kind == CardKind::Tag);
         run(25000);
         CHECK(ui::g_card_kind == CardKind::Tag);
@@ -2517,15 +2718,14 @@ int main(int argc, char **argv)
         // A weight saved meanwhile waits until the user is done.
         weight(pla);
         CHECK(ui::g_card_kind == CardKind::Picker);
-        CHECK(tap(ui::g_card, i18n::tr(i18n::kCancel)));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kBack)));
         run(600);
-        CHECK(ui::g_card_kind == CardKind::Weighed && on_card("836 g"));
+        CHECK(ui::g_card_kind == CardKind::Tag && on_card("836 g"));
         ui::close_card();
         state::update([](state::Common &s) { s.scale.grams = 0; });
         run(600);
         // Another spool is something new.
         scan("04AA01");
-        CHECK(tap(ui::g_card, i18n::tr(i18n::kPutInAms)));
         scan("04AA02");
         CHECK(ui::g_card_kind == CardKind::Tag && ui::g_card_spool == petg);
         // New spool: the list of materials and the one to pick from survive a second look at the tag.
@@ -2541,19 +2741,17 @@ int main(int argc, char **argv)
         CHECK(tap(ui::g_card, i18n::tr(i18n::kNewLike)) && ui::g_card_kind == CardKind::SpoolPick);
         scan("04dd0a");
         CHECK(ui::g_card_kind == CardKind::SpoolPick);
-        // "More" opened from the tag stays, opened by its number the tag brings its card.
+        ui::close_card();
+        // The question opened from the tag stays, opened by its number the tag brings its card.
         scan("04AA01");
-        CHECK(tap(ui::g_card, i18n::tr(i18n::kMore)) && ui::g_card_kind == CardKind::Spool);
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)) && ui::g_card_kind == CardKind::Spool);
         scan("04AA01");
-        CHECK(ui::g_card_kind == CardKind::Spool);
-        CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)));
-        scan("04AA01");
-        CHECK(on_card(i18n::tr(i18n::kEmptyAsk)));
-        ui::show_spool_card(pla, "");
+        CHECK(ui::g_card_kind == CardKind::Spool && on_card(i18n::tr(i18n::kEmptyAsk)));
+        ui::show_spool_card(pla);
         scan("04AA01");
         CHECK(ui::g_card_kind == CardKind::Tag);
         // A question about the weight waits too, and comes as soon as the user is back at the card of the tag.
-        CHECK(tap(ui::g_card, i18n::tr(i18n::kMore)) && tap(ui::g_card, i18n::tr(i18n::kTagView)));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kTagView)));
         CHECK(ui::g_card_kind == CardKind::TagView);
         state::update([&](state::Common &s) {
             s.scale.ask = static_cast<uint8_t>(core::weigh::Doubt::Heavy);
@@ -2590,6 +2788,543 @@ int main(int argc, char **argv)
         run(1000);
         CHECK(ui::g_card == nullptr);
         state::update([](state::Common &s) { s.scale.grams = 0; });
+    }
+
+    // 47. The faults found when the flow after a scan was reviewed (0.44.12): F1 to F10. F1 and the scale's part of
+    // F3 are in tests/scale, F4 is in 37.
+    state::update([](state::Common &s) {
+        strlcpy(s.lang, "de", sizeof(s.lang));
+        s.scale.ask = 0;
+        s.scale.grams = 0;
+    });
+    i18n::set_lang(i18n::Lang::De);
+    {
+        const auto lifted = [] { state::update([](state::Common &s) { s.nfc.present = false; }); run(600); };
+        const auto on_scale = [](uint32_t target, uint32_t booked, float g) {
+            state::update([&](state::Common &s) {
+                s.scale.connected = s.scale.calibrated = true;
+                s.scale.target = target;
+                s.scale.booked = booked;
+                s.scale.grams = g;
+            });
+            run(600);
+        };
+        const auto seen = [](const char *text) {   // the whole line, not only its upper half
+            lv_obj_t *l = ui::g_card ? find_text(ui::g_card, text) : nullptr;
+            lv_area_t v, full;
+            if (l == nullptr || !visible_area(l, v)) return false;
+            lv_obj_get_coords(l, &full);
+            return v.y1 == full.y1 && v.y2 == full.y2;
+        };
+        const auto slot_empty = [&] {
+            reset();
+            lifted();
+            set_tray(0, 2, "", 0, 0);
+            reports(4);
+        };
+        const auto slot_filled = [&] {   // returns the spool Spulwart puts there
+            set_tray(0, 2, "", 0, 1);
+            reports(9);
+            return ams::spool_in(s3);
+        };
+        const auto tag_of = [](uint32_t id) {
+            core::ndef::TagData t;
+            t.format = core::ndef::Format::Spulwart;
+            t.spool_id = id;
+            strlcpy(t.material, "PLA", sizeof(t.material));
+            return t;
+        };
+        {
+            core::Location l;
+            strlcpy(l.name, "Regal Test", sizeof(l.name));
+            strlcpy(l.tag, "04ee47", sizeof(l.tag));
+            CHECK(fake::invent->put_location(l, "", 1) == core::Result::Ok);
+        }
+
+        // F2: a spool, then an unknown tag or that of a location, then a slot is filled: the spool is not what went in.
+        for (const char *next : {"04ff99", "04ee47"}) {
+            slot_empty();
+            scan("04AA01");
+            CHECK(staging::info().spool == pla);
+            lifted();
+            scan(next);
+            CHECK(staging::info().spool == 0 && slot_filled() == 0);
+        }
+        slot_empty();
+        scan("04AA01");
+        lifted();
+        CHECK(slot_filled() == pla);   // without anything in between it still works
+
+        // F3: the spool weighed before is still on the scale.
+        slot_empty();
+        scan("04AA01");
+        on_scale(pla, petg, 690);
+        CHECK(seen("Auf der Waage liegt noch Spule 2") && !on_card("690 g"));
+        shot("81-other-spool-on-scale");
+        on_scale(pla, 0, 690);
+        CHECK(!on_card("Auf der Waage liegt noch") && on_card("690 g"));
+        on_scale(0, 0, 0);
+
+        // F5: weight and "Change" can be seen on every card, however much text and however many buttons it has.
+        const core::Spool kept = *fake::invent->find(pla);
+        const auto restore = [&] { core::Spool s = kept; CHECK(fake::invent->update(s, 1) == core::Result::Ok); };
+        for (const char *lang : {"de", "en"}) {
+            state::update([&](state::Common &s) { strlcpy(s.lang, lang, sizeof(s.lang)); });
+            i18n::set_lang(i18n::parse(lang));
+            for (int v = 0; v < 32; v++) {
+                restore();
+                if (v & 1) {   // long names, all facts
+                    core::Spool sp = kept;
+                    strlcpy(sp.subtype, "Silk", sizeof(sp.subtype));
+                    strlcpy(sp.brand, "Filamentwerk Beispielstadt", sizeof(sp.brand));
+                    sp.nozzle_min_c = 190;
+                    sp.nozzle_max_c = 230;
+                    sp.dried = sp.used_at = 1766000000;
+                    sp.gross_g = 900;
+                    sp.empty_g = 200;
+                    CHECK(fake::invent->update(sp, 1) == core::Result::Ok);
+                }
+                reset();
+                lifted();
+                if (v & 2) ams::assign(s1, pla);
+                if (v & 16) {   // really taken out of A1
+                    ams::assign(s1, pla);
+                    reports(4);
+                    set_tray(0, 0, "", 0, 0);
+                    reports(5);
+                } else {
+                    if (v & 4) {                              // from the card of a slot that is taken: one more button
+                        ams::assign(s4, petg);
+                        tap_slot(s4);
+                    }
+                    scan("04AA01", v & 8 ? tag_of(pla) : core::ndef::TagData{});
+                }
+                CHECK(ui::g_card_kind == (v & 16 ? CardKind::Staged : CardKind::Tag));
+                on_scale(pla, 0, 0);
+                weighed(836, 612, 586);
+                g_checks++;
+                if (!seen("836 g") || !fully_visible(i18n::tr(i18n::kWeighChange))) {
+                    g_fail++;
+                    printf("FAILED weight not visible: card %d %s\n", v, lang);
+                }
+                if (v == 7 || v == 17) shot((std::string("82-weight-") + std::to_string(v) + "-" + lang).c_str());
+            }
+        }
+        state::update([](state::Common &s) { strlcpy(s.lang, "de", sizeof(s.lang)); });
+        i18n::set_lang(i18n::Lang::De);
+        restore();
+
+        // F6: the tag is lost for a moment and found again. The weight and "Change" are still there, for two minutes.
+        reset();
+        scan("04AA01");
+        on_scale(pla, 0, 836);
+        weighed(836, 612, 586);
+        lifted();
+        scan("04AA01");
+        CHECK(ui::g_card_kind == CardKind::Tag && seen("836 g") && fully_visible(i18n::tr(i18n::kWeighChange)));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kWeighChange)) && ui::g_card_kind == CardKind::Weighed);
+        scan("04AA02");                                // another spool does not get it
+        CHECK(ui::g_card_spool == petg && !on_card("836 g") && !fully_visible(i18n::tr(i18n::kWeighChange)));
+        run(121000);
+        on_scale(pla, 0, 0);
+        scan("04AA01");
+        CHECK(ui::g_card_spool == pla && !on_card("836 g") && !fully_visible(i18n::tr(i18n::kWeighChange)));
+
+        // F7: the content of an unknown tag names a spool. That is an offer, for the display, the AMS and the scale alike.
+        slot_empty();
+        scan("04dd70", tag_of(pla));
+        CHECK(ui::g_card_kind == CardKind::Tag && ui::g_card_spool == 0 && staging::info().spool == 0);
+        CHECK(fully_visible("Mit Spule 1 verknüpfen") && fully_visible(i18n::tr(i18n::kNewSpool)) &&
+              fully_visible(i18n::tr(i18n::kExistingSpool)) && fully_visible(i18n::tr(i18n::kTagView)));
+        shot("83-relink");
+        CHECK(slot_filled() == 0);
+        scan("04dd70", tag_of(pla));
+        fake::scale_here = 0;
+        CHECK(tap(ui::g_card, "Mit Spule 1 verknüpfen") && fake::scale_here == pla);
+        CHECK(fake::invent->find_by_tag("04dd70") != nullptr && fake::invent->find_by_tag("04dd70")->id == pla);
+        restore();
+        scan("04dd70", tag_of(999));                   // no such spool: nothing to offer
+        CHECK(ui::g_card_kind == CardKind::Tag && ui::g_card_spool == 0 && !on_card("verknüpfen"));
+
+        // F8: a spool marked as used up says so, goes nowhere by itself, and can be used again.
+        slot_empty();
+        const core::Spool red = *fake::invent->find(petg);
+        CHECK(inv::mark_empty(petg, 0) == core::Result::Ok);
+        scan("04AA02");
+        CHECK(ui::g_card_spool == petg && on_card(i18n::tr(i18n::kIsEmpty)) && staging::info().spool == 0);
+        CHECK(fully_visible(i18n::tr(i18n::kReuse)) && find_button(ui::g_card, i18n::tr(i18n::kPutInAms)) == nullptr &&
+              find_button(ui::g_card, i18n::tr(i18n::kStore)) == nullptr);
+        shot("84-used-up");
+        CHECK(slot_filled() == 0);
+        tap_slot(s4);                                  // the card of an empty slot does not take it either
+        scan("04AA02");
+        CHECK(ams::spool_in(s4) == 0 && fake::invent->find(petg)->archived);
+        ui::close_card();
+        scan("04ee47");                                // nor does the storage
+        lifted();
+        scan("04AA02");
+        CHECK(ui::g_card_kind == CardKind::Tag && ui::g_store_until_ms == 0 && strcmp(fake::invent->find(petg)->location, red.location) == 0);
+        slot_empty();
+        scan("04AA02");
+        fake::scale_here = 0;
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kReuse)) && !fake::invent->find(petg)->archived && fake::scale_here == petg);
+        CHECK(ui::g_card_kind == CardKind::Tag && fully_visible(i18n::tr(i18n::kPutInAms)) && !on_card(i18n::tr(i18n::kIsEmpty)));
+        CHECK(staging::info().spool == petg && slot_filled() == petg);
+        { core::Spool s = red; CHECK(fake::invent->update(s, 1) == core::Result::Ok); }
+
+        // F9: storing ends as soon as the user does something else.
+        reset();
+        lifted();
+        scan("04ee47");
+        lifted();
+        CHECK(ui::g_card_kind == CardKind::Location && ui::g_store_until_ms != 0);
+        tap_slot(s1);
+        CHECK(ui::g_card_kind == CardKind::Slot && ui::g_store_until_ms == 0);
+        scan("04AA02");
+        CHECK(ams::spool_in(s1) == petg);
+        reset();
+        lifted();
+        scan("04ee47");
+        lifted();
+        scan("04AA02");                                // without anything in between it is stored
+        CHECK(ui::g_card_kind == CardKind::Stored && strcmp(fake::invent->find(petg)->location, "Regal Test") == 0 && ui::g_store_until_ms != 0);
+        { core::Spool s = red; CHECK(fake::invent->update(s, 1) == core::Result::Ok); }
+
+        // F10: "Back" on "Used up?" leads to where it was tapped.
+        reset();
+        scan("04AA01");
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)) && tap(ui::g_card, i18n::tr(i18n::kBack)));
+        CHECK(ui::g_card_kind == CardKind::Tag && ui::g_card_spool == pla && fully_visible(i18n::tr(i18n::kTagView)));
+        reset();
+        lifted();
+        ams::assign(s1, pla);
+        reports(4);
+        set_tray(0, 0, "", 0, 0);
+        reports(5);
+        CHECK(ui::g_card_kind == CardKind::Staged && on_card("A1"));
+        CHECK(tap(ui::g_card, i18n::tr(i18n::kSpoolEmpty)) && tap(ui::g_card, i18n::tr(i18n::kBack)));
+        CHECK(ui::g_card_kind == CardKind::Staged && ui::g_card_spool == pla && on_card("A1") && fully_visible(i18n::tr(i18n::kStore)));
+        reset();
+        lifted();
+        CHECK(fake::invent->remove_location("Regal Test", 1) == core::Result::Ok);
+    }
+
+    // 48. The clumsy spots of the same review and what the user asked for with them (0.44.13): U1 to U12.
+    reset();
+    {
+        using i18n::tr;
+        const auto lifted = [] { state::update([](state::Common &s) { s.nfc.present = false; }); run(600); };
+        const auto text = [](i18n::Key k, unsigned a, unsigned b = 0) {
+            char buf[96];
+            snprintf(buf, sizeof(buf), tr(k), a, b);
+            return std::string(buf);
+        };
+        const auto kind = [](CardKind k) { return ui::g_card_kind == k; };
+        uint16_t nowhere;
+        const auto blue = [] {   // texts of the blue buttons at the bottom of the card
+            std::string t;
+            lv_obj_t *g = lv_obj_get_child(ui::g_card, -2);   // the last one is the X
+            for (uint32_t i = 0; i < lv_obj_get_child_count(g); i++) {
+                lv_obj_t *b = lv_obj_get_child(g, i);
+                if (lv_color_to_u32(lv_obj_get_style_bg_color(b, LV_PART_MAIN)) != lv_color_to_u32(lv_color_hex(ui::kAccent))) continue;
+                t += std::string(t.empty() ? "" : "|") + lv_label_get_text(lv_obj_get_child(b, 0));
+            }
+            return t;
+        };
+        const auto still = [] { return ui::g_card_body != nullptr && lv_obj_get_scroll_bottom(ui::g_card_body) <= 0; };   // nothing to scroll
+        const auto count = [] { return fake::invent->all().size(); };
+        core::ndef::TagData blank;
+        blank.format = core::ndef::Format::Blank;
+        const core::Spool kept_pla = *fake::invent->find(pla), kept_petg = *fake::invent->find(petg);
+        const auto restore = [&] {
+            for (core::Spool s : {kept_pla, kept_petg}) CHECK(fake::invent->update(s, 1) == core::Result::Ok);
+        };
+        {
+            core::Location l;
+            strlcpy(l.name, "Regal Test", sizeof(l.name));
+            strlcpy(l.tag, "04ee48", sizeof(l.tag));
+            CHECK(fake::invent->put_location(l, "", 1) == core::Result::Ok);
+        }
+
+        // U1: "Back" leads to the card on which the choice was opened.
+        for (i18n::Key k : {i18n::kPutInAms, i18n::kStore}) {
+            reset();
+            scan("04AA01");
+            CHECK(tap(ui::g_card, tr(k)) && fully_visible(tr(i18n::kBack)) && tap(ui::g_card, tr(i18n::kBack)));
+            CHECK(kind(CardKind::Tag) && ui::g_card_spool == pla && !ams::slot_of(pla, &nowhere));
+        }
+        reset();
+        ui::show_spool_card(pla);
+        run(100);
+        CHECK(tap(ui::g_card, tr(i18n::kStore)) && tap(ui::g_card, tr(i18n::kBack)) && kind(CardKind::Spool) && ui::g_card_spool == pla);
+        CHECK(tap(ui::g_card, tr(i18n::kPutInAms)) && tap(ui::g_card, tr(i18n::kBack)) && kind(CardKind::Spool));
+        reset();
+        lifted();
+        ams::assign(s1, pla);
+        reports(4);
+        set_tray(0, 0, "", 0, 0);
+        reports(5);
+        CHECK(kind(CardKind::Staged) && tap(ui::g_card, tr(i18n::kStore)) && tap(ui::g_card, tr(i18n::kBack)));
+        CHECK(kind(CardKind::Staged) && ui::g_card_spool == pla && on_card("A1"));
+        // The question that came by itself: the choice of a slot leads back to it, "Close" closes it.
+        reset();
+        ui::open_loc_picker(pla);
+        ui::g_loc_close_ms = lv_tick_get() + 30000;
+        run(100);
+        CHECK(fully_visible(tr(i18n::kClose)) && tap(ui::g_card, tr(i18n::kPutInAms)) && kind(CardKind::Picker));
+        CHECK(tap(ui::g_card, tr(i18n::kBack)) && kind(CardKind::LocPicker) && ui::g_loc_close_ms != 0);
+        CHECK(tap(ui::g_card, tr(i18n::kClose)) && ui::g_card == nullptr);
+
+        // U2: a tap has replaced a spool. No question, but "Undo" for two minutes.
+        reset();
+        ams::assign(s1, petg);
+        ams::assign(s4, pla);
+        tap_slot(s1);
+        scan("04AA01");
+        CHECK(tap(ui::g_card, "In A1 legen") && ams::spool_in(s1) == pla && ams::spool_in(s4) == 0);
+        CHECK(kind(CardKind::Slot) && on_card(text(i18n::kReplaced, pla, petg).c_str()) && fully_visible(tr(i18n::kWeighUndo)) &&
+              find_button(ui::g_card, tr(i18n::kUnassign)) == nullptr);
+        shot("85-replaced");
+        CHECK(tap(ui::g_card, tr(i18n::kWeighUndo)) && ams::spool_in(s1) == petg && ams::spool_in(s4) == pla);
+        CHECK(kind(CardKind::Slot) && ui::g_card_slot == s1 && ui::g_card_spool != pla && fully_visible(tr(i18n::kUnassign)));
+        reset();
+        ams::assign(s1, petg);
+        tap_slot(s1);
+        scan("04AA01");
+        CHECK(tap(ui::g_card, "In A1 legen"));
+        ui::close_card();
+        run(121000);
+        ui::wake_up();
+        run(300);
+        tap_slot(s1);
+        CHECK(kind(CardKind::Slot) && fully_visible(tr(i18n::kUnassign)) && find_button(ui::g_card, tr(i18n::kWeighUndo)) == nullptr);
+        // Into an empty slot nothing was replaced.
+        reset();
+        scan("04AA01");
+        CHECK(tap(ui::g_card, tr(i18n::kPutInAms)) && tap(ui::g_card, "A2\nPLA") && ams::spool_in(ams::key(0, 0, 1)) == pla);
+        CHECK(kind(CardKind::Slot) && fully_visible(tr(i18n::kUnassign)) && find_button(ui::g_card, tr(i18n::kWeighUndo)) == nullptr);
+
+        // U9: such a card closes after 30 s, one opened by a tap on a slot stays.
+        run(25000);
+        CHECK(kind(CardKind::Slot));
+        run(6000);
+        CHECK(ui::g_card == nullptr);
+        tap_slot(s1);
+        run(60000);
+        CHECK(kind(CardKind::Slot));
+
+        // U3: everything on the card "New spool" at a glance, however much the tag says and however many AMS there are.
+        core::ndef::TagData told;
+        told.format = core::ndef::Format::OpenSpool;
+        strlcpy(told.material, "PETG", sizeof(told.material));
+        strlcpy(told.subtype, "Silk Glow", sizeof(told.subtype));
+        strlcpy(told.brand, "Filamentwerk Beispielstadt", sizeof(told.brand));
+        state::update_printer(0, [](state::Printer &p) {
+            p.unit_count = 4;
+            for (int u = 0; u < 4; u++) {
+                p.units[u].id = u < 3 ? u : 128;
+                p.units[u].tray_count = u < 3 ? 4 : 1;
+                for (int i = 0; i < 4; i++) p.units[u].trays[i].id = i;
+            }
+        });
+        for (int u = 0; u < 4; u++) {
+            for (int i = 0; i < (u < 3 ? 4 : 1); i++) set_tray(u, i, "PLA", 0x2255cc, 1);
+        }
+        for (const char *lang : {"en", "de"}) {
+            state::update([&](state::Common &s) { strlcpy(s.lang, lang, sizeof(s.lang)); });
+            i18n::set_lang(i18n::parse(lang));
+            ui::close_card();
+            lifted();
+            scan("04dd48", told);
+            CHECK(tap(ui::g_card, tr(i18n::kNewSpool)) && still());
+            for (const char *m : ui::kQuickMaterials) CHECK(fully_visible(m));
+            for (i18n::Key k : {i18n::kUseTagData, i18n::kNewLike, i18n::kNewFromSlot, i18n::kBack}) CHECK(fully_visible(tr(k)));
+            CHECK(on_card("PETG Silk Glow  ·  Filamentwerk Beispielstadt"));
+            shot((std::string("86-new-spool-") + lang).c_str());
+            CHECK(tap(ui::g_card, tr(i18n::kNewFromSlot)) && still() && fully_visible("A1\nPLA") && fully_visible("HT-A\nPLA"));
+            shot((std::string("86-from-slot-") + lang).c_str());
+            CHECK(tap(ui::g_card, tr(i18n::kBack)) && kind(CardKind::NewSpool));
+        }
+        // Added by mistake: one tap takes it back, also out of the slot, and the tag can be used as if nothing had been.
+        const size_t before = count();
+        for (const bool from_slot : {false, true}) {
+            const int forgot = fake::scale_forgot;
+            if (from_slot) CHECK(tap(ui::g_card, tr(i18n::kNewFromSlot)) && tap(ui::g_card, "B2\nPLA"));
+            else CHECK(tap(ui::g_card, "PETG"));
+            const core::Spool *made = fake::invent->find_by_tag("04dd48");
+            CHECK(count() == before + 1 && made != nullptr && kind(CardKind::SecondTag));
+            CHECK(ams::spool_in(ams::key(0, 1, 1)) == (from_slot && made ? made->id : 0));
+            CHECK(fully_visible(tr(i18n::kWeighUndo)));
+            shot(from_slot ? "87-added-from-slot" : "87-added");
+            CHECK(tap(ui::g_card, tr(i18n::kWeighUndo)) && count() == before && fake::invent->find_by_tag("04dd48") == nullptr);
+            CHECK(kind(CardKind::NewSpool) && ams::spool_in(ams::key(0, 1, 1)) == 0 && fake::scale_forgot == forgot + 1 && staging::info().spool == 0);
+        }
+
+        // U5: a minute after adding, the card of the spool comes if its tag is still there, otherwise the card closes.
+        CHECK(tap(ui::g_card, "PETG") && kind(CardKind::SecondTag));
+        lifted();
+        run(62000);
+        CHECK(ui::g_card == nullptr);
+        ui::wake_up();
+        run(300);
+        fake::invent->remove(fake::invent->find_by_tag("04dd48")->id);
+        state::update_printer(0, [](state::Printer &p) { p.unit_count = 1; });
+
+        // U4 and U7: always the same two rows, at most one button is blue.
+        struct { bool blank, stored, in_slot, target; const char *first, *want; } const looks[] = {
+            {true, true, false, false, "Einlagern", "Tag beschreiben"}, {false, false, false, false, "Einlagern", "Einlagern"},
+            {false, true, false, false, "Einlagern", ""},               {false, false, true, false, "Einlagern", ""},
+            {false, true, false, true, "In A4 legen", "In A4 legen"},   {true, false, false, true, "In A4 legen", "In A4 legen"},
+        };
+        for (const auto &l : looks) {
+            reset();
+            core::Spool s = kept_pla;
+            if (!l.stored) s.location[0] = '\0';
+            CHECK(fake::invent->update(s, 1) == core::Result::Ok);
+            if (l.in_slot) ams::assign(s1, pla);
+            if (l.target) {   // tapped a slot that is taken, then scanned
+                ams::assign(s4, petg);
+                tap_slot(s4);
+            }
+            scan("04AA01", l.blank ? blank : core::ndef::TagData{});
+            CHECK(fully_visible(l.first) && fully_visible("Einlagern") && fully_visible("Fach wählen"));
+            CHECK(l.target || fully_visible("Spule ist leer"));
+            CHECK(fully_visible(l.blank ? "Tag beschreiben" : "Tag ansehen"));
+            CHECK(blue() == l.want);
+            shot((std::string("88-tag-") + std::to_string(&l - looks)).c_str());
+        }
+        restore();
+        // Written: the card shows it, and the tag can be looked at now.
+        reset();
+        scan("04AA01", blank);
+        CHECK(tap(ui::g_card, tr(i18n::kWriteTag)));
+        state::update([](state::Common &s) {
+            s.nfc.tag.format = core::ndef::Format::Spulwart;
+            s.nfc.write_seq++;
+            s.nfc.write_result = static_cast<uint8_t>(nfc::WriteResult::Ok);
+        });
+        run(600);
+        CHECK(kind(CardKind::Tag) && on_card(tr(i18n::kWriteOk)) && fully_visible(tr(i18n::kTagView)));
+
+        // U6: another tag does not take a choice away, the title mentions it for a moment.
+        reset();
+        scan("04AA01");
+        CHECK(tap(ui::g_card, tr(i18n::kPutInAms)));
+        lifted();
+        scan("04AA02");
+        CHECK(kind(CardKind::Picker) && ui::g_card_spool == pla && on_card(text(i18n::kKeepSpool, petg).c_str()));
+        CHECK(staging::info().spool == petg);
+        shot("89-other-spool");
+        run(6000);
+        CHECK(kind(CardKind::Picker) && on_card(text(i18n::kWhichSlot, pla).c_str()) && !on_card(text(i18n::kKeepSpool, petg).c_str()));
+        CHECK(tap(ui::g_card, tr(i18n::kBack)) && kind(CardKind::Tag) && ui::g_card_spool == pla);   // this spool counts again
+        CHECK(staging::info().spool == pla && fake::scale_target == pla);
+        reset();
+        scan("04dd48");
+        CHECK(tap(ui::g_card, tr(i18n::kNewSpool)));
+        lifted();
+        scan("04dd49");
+        CHECK(kind(CardKind::NewSpool) && on_card(tr(i18n::kKeepUnknown)));
+        shot("89-unknown-tag");
+        CHECK(tap(ui::g_card, "TPU") && fake::invent->find_by_tag("04dd48") != nullptr && fake::invent->find_by_tag("04dd49") == nullptr);
+        CHECK(tap(ui::g_card, tr(i18n::kWeighUndo)));
+        // Where the tag is an answer, it counts as one: a spool for the slot, a place for the spool.
+        reset();
+        tap_slot(s1);
+        CHECK(tap(ui::g_card, tr(i18n::kChooseSpool)));
+        ui::g_slot_takes_scan = false;
+        scan("04AA02");
+        CHECK(kind(CardKind::Slot) && ams::spool_in(s1) == petg);
+        reset();
+        scan("04AA02");
+        CHECK(tap(ui::g_card, tr(i18n::kStore)));
+        lifted();
+        scan("04ee48");
+        CHECK(kind(CardKind::Stored) && strcmp(fake::invent->find(petg)->location, "Regal Test") == 0);
+        restore();
+        // The question that came by itself gives way.
+        reset();
+        ui::open_loc_picker(pla);
+        ui::g_loc_close_ms = lv_tick_get() + 30000;
+        lifted();
+        scan("04AA02");
+        CHECK(kind(CardKind::Tag) && ui::g_card_spool == petg);
+
+        // U8: erasing asks first, and the same tag found again does not take the question away.
+        reset();
+        scan("04AA01");
+        fake::nfc_job.clear();
+        CHECK(tap(ui::g_card, tr(i18n::kTagView)) && tap(ui::g_card, tr(i18n::kEraseTag)) && kind(CardKind::EraseAsk));
+        CHECK(on_card(text(i18n::kEraseUnlinks, pla).c_str()) && fake::nfc_job.empty());
+        scan("04AA01");
+        CHECK(kind(CardKind::EraseAsk) && tap(ui::g_card, tr(i18n::kBack)) && kind(CardKind::TagView) && fake::nfc_job.empty());
+        CHECK(tap(ui::g_card, tr(i18n::kEraseTag)) && tap(ui::g_card, tr(i18n::kEraseYes)) && fake::nfc_job == "leeren 04AA01");
+
+        // U10: "Spool is empty" says what it does and asks; a used-up spool opened by its number can be used again.
+        reset();
+        scan("04AA01");
+        CHECK(tap(ui::g_card, tr(i18n::kSpoolEmpty)) && on_card(tr(i18n::kEmptyAsk)) && on_card(tr(i18n::kEmptyMeans)));
+        CHECK(!fake::invent->find(pla)->archived && tap(ui::g_card, tr(i18n::kEmptyYes)) && fake::invent->find(pla)->archived);
+        ui::show_spool_card(pla);
+        run(100);
+        CHECK(fully_visible(tr(i18n::kReuse)) && find_button(ui::g_card, tr(i18n::kStore)) == nullptr);
+        shot("90-number-used-up");
+        CHECK(tap(ui::g_card, tr(i18n::kReuse)) && !fake::invent->find(pla)->archived && kind(CardKind::Spool) && fully_visible(tr(i18n::kStore)));
+        restore();
+
+        // U11: the X closes every card, from any depth, and saves nothing. U12: a card uses the display nearly up to its edges.
+        const auto x = [&](CardKind k) {
+            run(100);
+            lv_area_t a;
+            lv_obj_get_coords(ui::g_card, &a);
+            const bool size = lv_area_get_width(&a) == ui::kCardW && a.x1 >= 0 && a.y1 >= 0 && a.x2 < W && a.y2 < H;
+            const bool ok = kind(k) && size && fully_visible(LV_SYMBOL_CLOSE) && tap(ui::g_card, LV_SYMBOL_CLOSE) && ui::g_card == nullptr;
+            run(1500);
+            return ok && ui::g_card == nullptr;
+        };
+        reset();
+        scan("04AA01");
+        CHECK(x(CardKind::Tag));
+        const std::pair<i18n::Key, CardKind> ways[] = {{i18n::kPutInAms, CardKind::Picker}, {i18n::kStore, CardKind::LocPicker},
+                                                       {i18n::kSpoolEmpty, CardKind::Spool}, {i18n::kTagView, CardKind::TagView}};
+        for (const auto &[key, k] : ways) {
+            scan("04AA01");
+            CHECK(tap(ui::g_card, tr(key)) && x(k));
+        }
+        CHECK(!fake::invent->find(pla)->archived && !ams::slot_of(pla, &nowhere));
+        scan("04dd48");
+        CHECK(tap(ui::g_card, tr(i18n::kNewSpool)) && x(CardKind::NewSpool) && count() == before);
+        scan("04dd48");
+        CHECK(tap(ui::g_card, tr(i18n::kExistingSpool)) && x(CardKind::SpoolPick));
+        tap_slot(s1);
+        CHECK(x(CardKind::Slot));
+        ui::open_number_card(nullptr);
+        CHECK(x(CardKind::Number));
+        ui::open_weight_card(nullptr);
+        CHECK(x(CardKind::Weight));
+        ui::open_calibrate_card(nullptr);
+        CHECK(x(CardKind::Calibrate));
+        scan("04ee48");
+        CHECK(ui::g_store_until_ms != 0 && x(CardKind::Location) && ui::g_store_until_ms == 0);
+        // A weight that does not fit the spool: without an answer it is not saved.
+        fake::answer = -1;
+        state::update([&](state::Common &s) {
+            s.scale.connected = s.scale.calibrated = true;
+            s.scale.ask = static_cast<uint8_t>(core::weigh::Doubt::Heavy);
+            s.scale.ask_seq++;
+            s.scale.ask_spool = pla;
+            s.scale.ask_g = 1400;
+            s.scale.ask_expected = 836;
+            s.scale.grams = 1400;
+        });
+        run(600);
+        CHECK(kind(CardKind::WeighAsk) && fully_visible(LV_SYMBOL_CLOSE) && tap(ui::g_card, LV_SYMBOL_CLOSE));
+        CHECK(fake::answer == static_cast<int>(scale::Answer::Drop));
+        state::update([](state::Common &s) { s.scale.ask = 0; s.scale.grams = 0; });
+        run(600);
+        reset();
+        lifted();
+        CHECK(fake::invent->remove_location("Regal Test", 1) == core::Result::Ok);
     }
 
     // Safe mode: one plain page, in both languages, with the address as soon as there is one. The notice of

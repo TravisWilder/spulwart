@@ -2,6 +2,7 @@
   // The printer on the status page: header with plugs, messages, the running print, AMS with their spools.
   import { t, tJob, fmt, ui } from '../lib/i18n.svelte.js';
   import { api } from '../lib/api.svelte.js';
+  import { fetchSpools } from '../lib/live.svelte.js';
   import { leftText } from '../lib/dry.js';
   import { actionsFor, finishText } from '../lib/jobctl.js';
   import { watchNfc } from '../lib/nfc.svelte.js';
@@ -44,7 +45,7 @@
     if (opening) return;
     opening = true;
     slotMsg = { kind: '', text: '' };
-    const r = await api('/api/spools');
+    const r = await fetchSpools();
     opening = false;
     const spool = r.ok ? r.data.spools.find((x) => x.id === tr.spool_id) : null;
     if (spool) editing = { spool, spools: r.data.spools, slot: tr.slot, name: tr.name };

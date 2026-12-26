@@ -2,8 +2,12 @@
 import { untrack } from 'svelte';
 import { api, poll } from './api.svelte.js';
 import { next, running, start } from './live.js';
+import { spoolList } from './spoollist.js';
 
 export const live = $state({ st: start() });
+
+// All spools, the same list for every view: only what has changed is sent again.
+export const fetchSpools = spoolList((query) => api('/api/spools' + query));
 
 // Polls every four seconds, during an update every second. Returns a function to stop it.
 export function watchLive() {
@@ -14,7 +18,7 @@ export function watchLive() {
 }
 
 // Runs `load` now and again whenever the inventory has changed elsewhere: at the display, by weighing, in
-// another browser. `load` returns the counter that came with its data (generation in /api/spools), undefined if
+// another browser. `load` returns the counter that came with its data (generation of fetchSpools), undefined if
 // it failed; the next answer of /api/live then tries again. Call it while a component is being set up; returns a
 // function that loads right away.
 export function followInventory(load) {
@@ -27,12 +31,4 @@ export function followInventory(load) {
   });
   // After a change of its own, a request that is already on the way may still bring the old state.
   return async () => { if (busy) await busy; return run(); };
-}
-
-// Input in forms that are still on the page: in that case the page does not reload by itself.
-const touched = new Set();
-document.addEventListener('input', (e) => { if (e.target.closest?.('form')) touched.add(e.target); }, true);
-export function unsaved() {
-  for (const el of touched) if (!el.isConnected) touched.delete(el);
-  return touched.size > 0 || document.querySelector('dialog[open]') !== null;
 }

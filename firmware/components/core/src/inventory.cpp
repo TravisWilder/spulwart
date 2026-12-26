@@ -92,14 +92,25 @@ Result Inventory::check_place(Spool &s, const Spool *cur) const
     return Result::Ok;
 }
 
-Result Inventory::add(Spool &s, int64_t now)
+uint32_t Inventory::free_number(const std::vector<uint32_t> &blocked) const
+{
+    // Among that many numbers at least one is free.
+    std::vector<bool> used(list_.size() + blocked.size() + 2);
+    for (const Spool &s : list_) if (s.id < used.size()) used[s.id] = true;
+    for (uint32_t id : blocked) if (id < used.size()) used[id] = true;
+    for (uint32_t id = 1; id < used.size() && id < next_id_; id++) if (!used[id]) return id;
+    return 0;
+}
+
+Result Inventory::add(Spool &s, int64_t now, const std::vector<uint32_t> *blocked)
 {
     if (list_.size() >= kMaxSpools) return Result::Full;
     if (s.material[0] == '\0' || (s.stock() && !s.unused())) return Result::Invalid;
     if (!tags_free(s, 0) || find_by_bambu(s.bambu) != nullptr) return Result::TagInUse;
     s.id = 0;
     if (const Result r = check_place(s, nullptr); r != Result::Ok) return r;
-    s.id = next_id_++;
+    if (blocked != nullptr) s.id = free_number(*blocked);
+    if (s.id == 0) s.id = next_id_++;
     s.created = now;
     s.updated = now;
     if (now > 0 && s.dried > now) s.dried = now;
@@ -148,14 +159,14 @@ Result Inventory::remove(uint32_t id)
     return Result::NotFound;
 }
 
-Result Inventory::split(uint32_t id, const char *tag, int64_t now, Spool &out)
+Result Inventory::split(uint32_t id, const char *tag, int64_t now, Spool &out, const std::vector<uint32_t> *blocked)
 {
     Spool *cur = find_mut(id);
     if (cur == nullptr) return Result::NotFound;
     if (!cur->stock()) return Result::Invalid;
     Spool s = duplicate_of(*cur);
     if (tag != nullptr && tag[0] != '\0' && !s.add_tag(tag)) return Result::Invalid;
-    if (const Result r = add(s, now); r != Result::Ok) return r;
+    if (const Result r = add(s, now, blocked); r != Result::Ok) return r;
     cur = find_mut(id);   // add() may have moved the list
     cur->count--;
     cur->updated = now;
@@ -169,7 +180,7 @@ Result Inventory::put_raw(const Spool &s)
     if (Spool *cur = find_mut(s.id)) {
         *cur = s;
     } else {
-        if (list_.size() >= kMaxSpools) return Result::Full;
+        if (list_.size() >= kMaxStored) return Result::Full;
         list_.push_back(s);
     }
     set_next_id(s.id + 1);
@@ -370,6 +381,22 @@ Inventory::Suggestion Inventory::suggest(uint32_t spool) const
     }
     if (out.loc != nullptr) out.place = free_place(out.loc->name, spool);
     return out;
+}
+
+Result Inventory::reuse(uint32_t spool, int64_t now)
+{
+    Spool *s = find_mut(spool);
+    if (s == nullptr) return Result::NotFound;
+    if (!s->archived) return Result::Ok;
+    if (s->remaining_g() == 0) {
+        s->gross_g = kUnknown;
+        s->used_dg = 0;
+    }
+    if (s->place != 0 && place_taken(s->location, s->place, s->id)) s->place = 0;
+    s->out = s->location[0] != '\0';
+    s->archived = false;
+    s->updated = now;
+    return Result::Ok;
 }
 
 Result Inventory::store(uint32_t spool, const char *location, uint16_t place, int64_t now)

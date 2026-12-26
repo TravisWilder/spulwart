@@ -792,6 +792,7 @@ esp_err_t get_config(httpd_req_t *req)
     doc["rotated"] = ui::rotated();
     doc["ask_second"] = ui::ask_second();
     doc["ask_place"] = ui::ask_place();
+    doc["reuse_numbers"] = inv::reuse_numbers();
     return send_json(req, doc);
 }
 
@@ -912,6 +913,7 @@ esp_err_t post_config(httpd_req_t *req)
     if (in["rotated"].is<bool>()) stored = ui::set_rotated(in["rotated"].as<bool>()) && stored;   // false: display busy
     if (in["ask_second"].is<bool>()) stored = ui::set_ask_second(in["ask_second"].as<bool>()) && stored;
     if (in["ask_place"].is<bool>()) stored = ui::set_ask_place(in["ask_place"].as<bool>()) && stored;
+    if (in["reuse_numbers"].is<bool>()) stored = inv::set_reuse_numbers(in["reuse_numbers"].as<bool>()) && stored;
     if (lang) {
         put(settings::kLanguage, lang);
         i18n::set_lang(i18n::parse(lang));
@@ -1442,6 +1444,7 @@ esp_err_t start()
     internal::register_printer(server);
     internal::register_printers(server);
     internal::register_light(server);
+    internal::register_label(server);
     internal::register_plug(server);
     internal::register_drying(server);
     internal::register_scale(server);

@@ -31,7 +31,7 @@ TMP = f"{ROOT}/.cache/tmp"
 TARGET = f"{ROOT}/.cache/public"
 
 REQUIRED = ("LICENSE", "THIRD-PARTY.txt", "README.md", "README.de.md", "tools/fonts/OFL.txt",
-            *(f"docs/{l}/{f}.md" for l in ("en", "de") for f in ("guide", "features", "architecture")))
+            *(f"docs/{l}/{f}.md" for l in ("en", "de") for f in ("guide", "scan-flow", "features", "architecture")))
 IMAGES = ("spulwart.bin", "ota_data_initial.bin", "bootloader/bootloader.bin", "partition_table/partition-table.bin", "flash_args")
 # sha256 of the license text from polyformproject.org (version 1.0.0), without our required notice line above it
 LICENSE_TEXT = "c0ea4a896d2c8c394b29f9427589996db826cd501c512279ff0ed3ef48fabbe5"

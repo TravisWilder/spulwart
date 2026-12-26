@@ -94,4 +94,18 @@ private:
     bool skip_ = false;        // line too long: discard the rest up to the end of the line
 };
 
+// The part of a print that one spool gave to a filament.
+struct Span {
+    int from_layer = 0, from_percent = 0;   // took over there, 0 = from the start
+    int to_layer = -1, to_percent = 0;      // where the next spool took over, otherwise where the print is; layer -1 = not known
+    bool handed_over = false;               // to_* is where the next spool took over
+    bool finished = false;                  // the print is done
+    bool counts_layers = false;             // the printer counts layers for this print: 0 = before the first one
+};
+
+// Share of the filament's grams, 0 to 1. table: nullptr = no usable layer table for this filament, then by
+// progress. The progress of the H2C includes heating and calibrating: 43 % were seen before the first
+// layer. *exact: by layers.
+float share(const Layers *table, int col, const Span &s, bool *exact);
+
 }  // namespace core::gcode

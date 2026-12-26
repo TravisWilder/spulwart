@@ -49,14 +49,41 @@ int plate_of(const char *gcode_file, int plate_idx)
     return plate_idx > 0 ? plate_idx : 0;
 }
 
+void LayerTrack::report(int layer, int64_t now_us)
+{
+    if (layer >= 0 && layer != stale_) {
+        stale_ = kUnknown;
+        if (layer >= reached_ || (low_ != kUnknown && layer > low_)) {
+            // Higher than before, or it rises again after a drop: that is this job.
+            sure_ |= reached_ != kUnknown && layer != reached_;
+            reached_ = layer;
+            low_ = kUnknown;
+        } else if (!sure_) {
+            if (low_ == kUnknown) low_us_ = now_us;
+            low_ = layer;
+        }
+    }
+    // Reports often contain only changes: a 0 comes once. A job that goes on after it has just begun.
+    if (low_ != kUnknown && now_us - low_us_ >= kDropUs) {
+        reached_ = low_;
+        low_ = kUnknown;
+        sure_ = true;
+    }
+}
+
 void Tracker::resume(const Job &j)
 {
     active_ = true;
     job_ = j;
+    layer_.resume();
 }
 
-Event Tracker::apply(const Report &r)
+Event Tracker::apply(const Report &r, int64_t now_us)
 {
+    // Until state, name and file are known, a layer may belong to any job.
+    const bool known = seen_state_ && seen_name_ && seen_file_;
+    const int before = last_layer_;
+    if (r.layer >= 0) last_layer_ = r.layer;
     if (r.has_state) {
         copy(state_, r.state);
         seen_state_ = true;
@@ -96,9 +123,16 @@ Event Tracker::apply(const Report &r)
             job_.mapping_count = mapping_count_;
             memcpy(job_.mapping, mapping_, sizeof(mapping_));
             job_.percent = percent_;
+            if (known) {
+                layer_.start(before);
+            } else {
+                layer_.resume();
+            }
+            layer_.report(last_layer_, now_us);
             return Event::Started;
         }
         job_.percent = percent_;
+        layer_.report(known ? r.layer : last_layer_, now_us);
         if (job_.plate == 0) job_.plate = plate_of(file_, plate_idx_);
         if (mapping_changed) {
             job_.mapping_count = mapping_count_;
@@ -110,6 +144,7 @@ Event Tracker::apply(const Report &r)
     if (!active_) return Event::None;
     active_ = false;
     if (strcmp(key, job_.key) != 0) return Event::Unknown;
+    if (r.layer > layer_.reached()) layer_.report(r.layer, now_us);   // a 0 at the end says nothing
     if (strcmp(state_, "FINISH") == 0) {
         job_.percent = 100;
         return Event::Finished;

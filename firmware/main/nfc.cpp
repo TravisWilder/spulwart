@@ -505,7 +505,7 @@ void report(const pn::TargetA &t, pn::TagKind kind, const TagRead &r)
     char uid[24];
     pn::uid_hex(t.uid, t.uid_len, uid, sizeof(uid));
     ESP_LOGI(TAG, "Tag detected: %s (%s, %s)", uid, pn::kind_name(kind), nd::format_name(r.data.format));
-    staging::scanned(uid, r.data);   // before the display gets it: the display may assign or store the spool right away
+    staging::scanned(uid);   // before the display gets it: the display may assign or store the spool right away
     state::update([&](state::Common &s) {
         s.nfc.scans++;
         s.nfc.present = true;

@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.44.11. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.45.0. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -24,8 +24,10 @@ As of version 0.44.11. Anything marked _(not yet tested on the device)_ is finis
 Everything you need with a spool in your hand.
 
 - **Printer view:** Printer, progress, layer, remaining time and the time it will be done. Below that, all AMS units with the material and remaining weight of each spool, temperature and humidity. The slot whose filament is in the extruder has a bright frame.
-- **Cards:** A scan or a tap opens the card of a spool, a slot, a storage location or the print job, with just the buttons that make sense right now.
-- **Card of a spool:** A bar shows what is left; below it are the nozzle temperature, the last drying and the last use. _(not yet tested on the device)_
+- **Cards:** A scan or a tap opens the card of a spool, a slot, a storage location or the print job, with just the buttons that make sense right now. **Back** goes one step back, the **X** at the top right closes the card altogether.
+- **Card of a spool:** A bar shows what is left; below it are the nozzle temperature, the last drying and the last use. At most one button is blue: what probably comes next. _(not yet tested on the device)_
+- **Undo:** A spool added by mistake can be taken back with one tap right afterwards, one that was replaced in its slot within two minutes. _(not yet tested on the device)_
+- **A choice stays open:** If another tag comes near the reader while you are choosing, the card only mentions it for a moment. Where it is an answer, it counts as one: a spool for the slot, a shelf for the spool. _(not yet tested on the device)_
 - **Left or right:** On printers with two nozzles, **L** and **R** at the slot show which nozzle holds the filament. _(not yet tested on the device)_
 - **Will the spool last?** If the print needs more than is left on the spool, a line above the slots says so, together with the same filament that is still in the AMS. _(not yet tested on the device)_
 - **Open a spool by its number:** **No.** opens a keypad, for spools without a tag.
@@ -43,14 +45,19 @@ In the browser under **Inventory**.
 - **Details per spool:** Material, subtype, brand, up to four colors with name and opacity, nozzle temperature, light transmission (TD value, for example for HueForge), weights, location and place, slicer profile, note.
 - **What is left, and why:** The remaining filament follows from the last weighing, the empty weight and the consumption since then. The dialog shows the calculation.
 - **Colors:** Pick any color, type a color code or choose from a list: basic colors and the colors of your own spools.
+- **Materials as buttons:** Every material stands above the list with its number of spools; one click shows only this one.
 - **Search and filters:** Free text or exact conditions: `material:PETG left<200g`, `color:red`, `is:weigh`, `dried>90d`, `no:location`, with a minus in front for “not”.
 - **Columns and views:** 22 columns to choose from. Filters and sorting can be saved as a view and are available in every browser.
+- **Up to 1000 spools:** That is how many the memory holds; used-up ones count until you delete them.
+- **Numbers:** Every spool gets a number of its own. If you like, Spulwart gives out the numbers of deleted spools again, so that they stay short on labels: Settings → General → Spools. _(not yet tested on the device)_
+- **Pages:** 20 spools per page, or 50, 100 or all if you like. Search, filters, sorting, labels and the table always cover all pages. The browser fetches only what has changed.
 - **Drying per spool:** Spulwart remembers when a spool was last dried. If an AMS heats long enough, it enters this by itself for all spools inside, no matter who started the drying. A traffic light shows, depending on the material, when it is time again. Dry locations and an AMS with little humidity stretch the time. _(not yet tested on the device)_
 - **Last used:** The last counted print of every spool. `lastused>180d` finds what has been lying around for long. _(not yet tested on the device)_
 - **Stock:** Several identical, unused spools share one row. **Split off** turns one of them into a single spool.
 - **Table:** Download the list as shown as a CSV file for Excel and LibreOffice.
 - **Always up to date:** What happens on the display or in another browser shows up by itself within a few seconds in **Inventory**, **Storage** and **Statistics**: new spools, weights, tags. _(not yet tested on the device)_
 - **Labels:** Print labels with a QR code, number, material, color and more, for one spool or for the whole list as shown. On rolls from 30 × 20 to 62 × 29 mm, in a size of your own or on A4 sheets. The QR code opens the spool in the browser like its NFC tag. _(not yet tested on the device)_
+- **Label printer through Home Assistant:** A Niimbot B1 prints the label right away, from the browser or with the printer symbol on the display. [How to set it up](guide.md#printing-labels-through-home-assistant). _(not yet tested on the device)_
 - **Price:** Enter what the full spool costs. This gives the value of your stock and the cost of every print. You choose the currency. _(not yet tested on the device)_
 - **Duplicate and use up:** Use a spool as a template; mark empty spools as used up and show them again if you want to.
 - **Import from SpoolEase:** Reads the inventory from the old SD card or from files, with a preview. Spools already imported are skipped.
@@ -70,15 +77,15 @@ Key figures and charts across all spools.
 
 ## NFC tags
 
-For NTAG213, 215 and 216.
+For NTAG213, 215 and 216. The [flow after scanning](scan-flow.md) shows step by step what happens then.
 
 - **Recognize:** Hold a tag to the reader and the spool's card opens. A spool can have up to three tags, for example one on each side.
-- **Unknown tag:** Add a new spool with it (details from the tag, from an AMS slot or just the material) or give it to an existing one. Spools you have added in the last 24 hours are at the top of the list, marked “new”. _(not yet tested on the device)_
-- **Second tag:** After linking, the display asks for the tag on the other side. Can be turned off. _(not yet tested on the device)_
+- **Unknown tag:** Add a new spool with it (details from the tag, from an AMS slot or just the material) or give it to an existing one. Spools you have added in the last 24 hours are at the top of the list, marked “new”. If Spulwart wrote the tag for a spool that no longer knows it, it offers to link the two again. _(not yet tested on the device)_
+- **Second tag:** After linking, the display asks for the tag on the other side. If an unknown tag comes then, it asks whether that one belongs to this spool; it could already be the next one. Can be turned off. _(not yet tested on the device)_
 - **Like an existing spool:** A new spool takes over all details of another one, even of one that is used up. Whatever matches the tag or the weight is at the top. _(not yet tested on the device)_
 - **View tag:** Shows what is on the tag and how it differs from the saved spool. _(not yet tested on the device)_
 - **Write:** Stores the spool's address and its details in the open OpenSpool format. Your phone opens the spool's page with the tag. Tags are never locked.
-- **Erase:** Clears the tag and unlinks it from the spool.
+- **Erase:** Clears the tag and unlinks it from the spool. The display asks first.
 - **Tags on storage locations:** At the device they let you put spools away; your phone opens the location in the browser.
 - **Bambu spools at your own reader:** Reads material, color, weight and ID. You enter the base key this needs yourself; Spulwart does not include it. _(not yet tested on the device)_
 - **OpenPrintTag:** Is read if the data is on an NTAG. The PN532 cannot read the original tags (ISO 15693). _(not yet tested on the device)_
@@ -89,9 +96,10 @@ For NTAG213, 215 and 216.
 
 The reader sits next to the scale: scanning and weighing is one movement.
 
-- **Save automatically:** The weight of the spool you scanned or just took out is saved as soon as it is steady. Can be turned off.
+- **Save automatically:** The weight of the spool you scanned or just took out is saved as soon as it is steady. The tag scanned last always counts, and a weight already saved for one spool is not given to another while the first is still on the scale. Can be turned off.
 - **New or already opened?** When you weigh a spool for the first time and its empty weight is missing, Spulwart asks: for a new, full spool it works out the empty weight, for an opened one it takes that of your other spools of the same brand. The weight is already saved by then, and you can answer later. _(not yet tested on the device)_
-- **Empty weight of an empty spool:** **Empty** on the display saves the weight on the scale as the empty weight and marks the spool as used up.
+- **Empty weight of an empty spool:** **Spool is empty** on the display asks first, saves the weight on the scale as the empty weight and marks the spool as used up.
+- **Used up, but not empty after all:** If you scan a spool that counts as used up, its card says so, also when you open it by its number. One tap on **Use again** brings it back; before that, Spulwart puts it neither into the AMS nor into storage. _(not yet tested on the device)_
 - **Empty weight for the whole brand:** Once you have weighed an empty spool of a brand, Spulwart enters its empty weight, if you want, for all other spools of this brand and size that still lack it. _(not yet tested on the device)_
 - **Estimating with a ruler:** Measure three diameters, and Spulwart estimates how much filament is on an opened spool. An estimated value is marked with “≈” until a weighed one replaces it. _(not yet tested on the device)_
 - **Your own spool types:** Enter name and empty weight once, then just pick them in the spool dialog.
@@ -151,7 +159,7 @@ The [guide](guide.md#9-track-consumption) explains where the numbers come from.
 
 - **From the print file:** Grams per filament and slot, deducted from each spool at the end of the print. Read directly from the printer's storage.
 - **During the print:** Shows how much each spool has lost so far and how much it will be according to the file.
-- **When a print is cancelled:** Counted up to the layer reached, calculated from the G-code.
+- **When a print is cancelled:** Counted up to the layer reached, calculated from the G-code. Nothing counts before the first layer, even if the printer already reports progress.
 - **Automatic refill:** If a spool runs empty and the printer goes on with another spool of the same filament, that spool gets a line of its own “refill from layer n”, and each spool is charged with its part. The spool that ran empty is set to 0 g if the printer reported it empty; otherwise its part is calculated and it goes on the “please weigh” list if the layers are not known.
 - **Without a print file:** The spools involved go on the “please weigh” list.
 - **History:** The latest prints with the amount deducted from each spool and, if a price is entered, the cost. Each spool also counts how much has been printed with it in total.
@@ -174,7 +182,7 @@ For Shelly plugs that power the printer and the power adapters of the AMS.
 
 For home automation and your own programs, under **Settings → APIs**. The rack light is set up there too.
 
-- **Home Assistant:** Print state, progress, active slot, remaining weight per slot, scale and inventory over MQTT. Home Assistant sets everything up by itself. Reports only, no commands. _(not yet tested on the device)_
+- **Home Assistant:** Print state, progress, active slot, remaining weight per slot, scale and inventory over MQTT. Home Assistant sets everything up by itself. Reports only, no commands; labels take their own way without MQTT. _(not yet tested on the device)_
 - **Access keys:** Up to eight, each with a name and the right to “read” or “read and change”, deleted one by one. They never give access to settings, updates or control of a print. _(not yet tested on the device)_
 - **OpenAPI:** A description of the interface to download from the device.
 

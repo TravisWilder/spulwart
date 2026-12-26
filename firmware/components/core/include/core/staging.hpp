@@ -8,6 +8,7 @@
 // - A spool is assigned only once the AMS has finished reading it and it has been in place for
 //   kSettleUs. If someone else has assigned the slot by then (Bambu tag, user), that stands.
 // - An empty slot to which the user has already assigned a spool keeps it.
+// - Only the tag scanned last counts: an unknown one takes the spool before it out of the hand.
 // - Scanned beats removed: a removed spool never displaces a scanned one, and only a
 //   scanned one replaces the assignment that is still left from the previous spool.
 // - Two slots filled at the same time: ask instead of guessing.
@@ -70,6 +71,9 @@ public:
     // Share the hand with other trackers (nullptr = own hand). Call before first use.
     void share(Hand *hand) { shared_ = hand; }
     void scanned(uint32_t spool, int64_t now);
+    // A tag was scanned that belongs to no spool in use: whatever was scanned before is no longer in the
+    // hand. A spool that is already in a slot is still assigned.
+    void put_down() { clear(); }
     // Stored or discarded: no longer assign it.
     void forget(uint32_t spool);
     // Someone has assigned the slot (spool 0 = cleared): done.

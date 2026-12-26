@@ -8,15 +8,15 @@
 
 #include <cstdint>
 
-#include "core/ndef.hpp"
 #include "core/staging.hpp"
 #include "slotset.hpp"
 
 namespace staging {
 
-// New tag on the reader, reported before the display gets it (reader task; RAM only). If it does not
-// belong to a spool yet, it applies to one that is added with it within the time limit.
-void scanned(const char *uid, const core::ndef::TagData &tag);
+// New tag on the reader, reported before the display gets it (RAM only). It replaces the spool scanned
+// before. If it does not belong to a spool yet, it applies to one that is added with it within the time
+// limit. A spool marked as used up does not wait for a slot.
+void scanned(const char *uid);
 // Spool stored, deleted or discarded.
 void forget(uint32_t spool);
 // From ams::assign, outside its lock.

@@ -103,7 +103,7 @@ struct Current {
     int mapping_count = 0;  // raw, for diagnostics
     uint16_t mapping[core::job::kMaxFilaments] = {};
     LayerState layers = LayerState::None;
-    int layer = 0;          // highest reported layer of the job
+    int layer = 0;          // layer the job has reached, -1 = not known
     int layer_count = 0;    // from the G-code
     float live[kMaxLines] = {};   // used so far (by layer, otherwise by progress); only if grams >= 0
     bool live_exact[kMaxLines] = {};
@@ -140,6 +140,7 @@ struct Record {
 };
 inline constexpr int kHistory = 10;
 std::vector<Record> history(int printer);   // newest first
+void spools(std::vector<uint32_t> &out);     // adds every spool of the running jobs and of the history, all printers
 
 #if CONFIG_SPULWART_DEV_API
 // Test run: reads the G-code of a print file n times in the task "usage", without booking anything.

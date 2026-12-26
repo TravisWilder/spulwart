@@ -31,6 +31,8 @@ int printer_arg(httpd_req_t *req);
 // Summary of all printers that are set up, so that the web app can switch between them.
 void put_printers(JsonArray list);
 void register_light(httpd_handle_t server);
+// Labels through Home Assistant (web_label.cpp).
+void register_label(httpd_handle_t server);
 // Smart plug of the printer (web_plug.cpp); put_plug writes nothing if none is set up.
 void register_plug(httpd_handle_t server);
 void put_plug(JsonObject out, int printer, int unit = -1);   // unit: AMS HT, otherwise the plug of the printer

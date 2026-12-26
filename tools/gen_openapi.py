@@ -21,6 +21,8 @@ def post(summary, body, schema, extra=None):
                      "responses": {"200": answer(schema), "400": answer(ref("Error"), "Invalid value")} | errors | (extra or {})}}
 missing = {"404": answer(ref("Error"), "Not found")}
 printer_param = {"name": "printer", "in": "query", "schema": I, "description": "Number from 'printers' in /api/status, default 0 (the first one)"}
+def query_param(name, text, low, high=None):
+    return {"name": name, "in": "query", "schema": I | {"minimum": low} | ({"maximum": high} if high else {}), "description": text}
 id_param = {"name": "id", "in": "query", "required": True, "schema": I}
 by_id = obj({"id": I}, ["id"])
 ok = ref("Ok")
@@ -56,7 +58,11 @@ doc = {
     "security": [{"key": []}],
     "paths": {
         "/api/status": get("Device, printer, trays, scale", d({"type": "object"}, "device, net, printer, printers (all set up, with id), sd, inventory, nfc, scale"), [printer_param]),
-        "/api/spools": get("All spools", obj({"spools": arr(ref("Spool"))})),
+        "/api/spools": get("All spools, or one page of them",
+                           obj({"total": d(I, "Spools in the inventory"), "generation": d(I, "Grows with every change of the inventory"), "next_id": I, "spools": arr(ref("Spool")),
+                                "since": d(I, "Only in an answer that holds just the changes"), "removed": d(arr(I), "Only together with since: numbers of deleted spools")}),
+                           [query_param("offset", "Skip this many spools, default 0", 0), query_param("limit", "Spools per page, 1 to 200; left out = all", 1, 200),
+                            query_param("since", "A generation from an earlier answer: only what was changed after it. If that is too long ago, the answer is an ordinary one without 'since'.", 0)]),
         "/api/spools/export": {"get": {"summary": "Whole inventory as a file (JSON lines)", "responses":
                                        {"200": {"description": "OK", "content": {"application/x-ndjson": {"schema": S}}}} | errors}},
         "/api/spool/save": post("Create or change a spool. Fields that are left out keep their value.", ref("Spool"), ref("Spool"), missing),

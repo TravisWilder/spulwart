@@ -1,5 +1,8 @@
 // REST API of the inventory.
 //   GET  /api/spools                 all spools; generation = change counter, as inventory in /api/live
+//        ?offset=0&limit=20          one page of them (1 to 200); "total" says how many there are
+//        ?since=<generation>         only what was changed since then: "since", "spools", "removed":[ids]. Too long
+//                                    ago or before a restart: answered like without it, "since" is missing then
 //   POST /api/spool/save             create (without id) or change (with id)
 //   POST /api/spool/delete           {"id":N}
 //   POST /api/spool/duplicate        {"id":N} -> new spool
@@ -11,6 +14,9 @@
 //   POST /api/location/delete        {"name":".."}
 //   POST /api/spool/store            {"id":N, "location":"..", "place":n}  (without location: suggestion)
 //   GET  /api/spool/suggest?id=N     {"location":"..", "place":n}
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -106,21 +112,64 @@ bool read_json(httpd_req_t *req, JsonDocument &doc)
     return read_body(req, body, 4096) && !deserializeJson(doc, body);
 }
 
+// A number in the query. false = present, but none.
+bool query_number(const char *query, const char *key, bool &found, uint32_t &out)
+{
+    char text[16], *end = nullptr;
+    const esp_err_t err = httpd_query_key_value(query, key, text, sizeof(text));
+    found = err == ESP_OK;
+    if (err == ESP_ERR_NOT_FOUND) return true;
+    if (!found || !isdigit(static_cast<unsigned char>(text[0]))) return false;
+    errno = 0;
+    const unsigned long long v = strtoull(text, &end, 10);
+    if (*end != '\0' || errno != 0 || v > UINT32_MAX) return false;
+    out = static_cast<uint32_t>(v);
+    return true;
+}
+
+bool add_spools(ChunkWriter &w, const core::Inventory::List &list, bool &first)
+{
+    for (const core::Spool &s : list) {
+        if (!w.add((first ? "" : ",") + spool_json(s))) return false;
+        first = false;
+    }
+    return true;
+}
+
 esp_err_t get_spools(httpd_req_t *req)
 {
     if (!authorized(req)) return deny(req);
-    uint32_t next_id = 0;
-    const uint32_t generation = inv::generation();   // before the copy: a change in between is fetched with the next one
-    const core::Inventory::List list = inv::snapshot(&next_id);
+    constexpr uint32_t kMaxLimit = 200, kBlock = 20;
+    char query[80] = {};
+    const esp_err_t q = httpd_req_get_url_query_str(req, query, sizeof(query));
+    uint32_t offset = 0, limit = UINT32_MAX, since = 0;
+    bool has_offset, has_limit, has_since;
+    if ((q != ESP_OK && q != ESP_ERR_NOT_FOUND) || !query_number(query, "offset", has_offset, offset) || !query_number(query, "limit", has_limit, limit) ||
+        !query_number(query, "since", has_since, since) || (has_limit && (limit < 1 || limit > kMaxLimit))) {
+        return send_error(req, "400 Bad Request", "bad_request");
+    }
+    std::vector<uint32_t> removed;
+    inv::Page p;
+    const bool delta = has_since && inv::changes(since, p, removed);
+    // Never a copy of the whole inventory: with many spools there is no room for it.
+    if (!delta) p = inv::page(offset, std::min(limit, kBlock));
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     ChunkWriter w(req);
-    bool ok = w.add("{\"next_id\":" + std::to_string(next_id) + ",\"generation\":" + std::to_string(generation) + ",\"spools\":[");
+    std::string head = "{\"next_id\":" + std::to_string(p.next_id) + ",\"generation\":" + std::to_string(p.generation) + ",\"total\":" + std::to_string(p.total);
+    if (delta) {
+        head += ",\"since\":" + std::to_string(since) + ",\"removed\":[";
+        for (size_t i = 0; i < removed.size(); i++) head += (i ? "," : "") + std::to_string(removed[i]);
+        head += ']';
+    }
     bool first = true;
-    for (const core::Spool &s : list) {
-        if (!ok) break;
-        ok = w.add((first ? "" : ",") + spool_json(s));
-        first = false;
+    bool ok = w.add(head + ",\"spools\":[") && add_spools(w, p.spools, first);
+    // The rest in blocks. If something changes meanwhile, the reader sees it from the generation: it is the one
+    // of the first block, so /api/live shows a newer one.
+    for (uint32_t sent = p.spools.size(); ok && !delta && !p.spools.empty() && sent < limit; sent += p.spools.size()) {
+        const uint32_t last = p.spools.back().id;
+        p = inv::page(offset + sent, std::min(limit - sent, kBlock), last);
+        ok = add_spools(w, p.spools, first);
     }
     if (ok) ok = w.add("]}");
     return ok ? w.finish() : ESP_FAIL;
@@ -226,7 +275,7 @@ esp_err_t get_export(httpd_req_t *req)
 {
     if (!authorized(req)) return deny(req);
     uint32_t next_id = 0;
-    const core::Inventory::List list = inv::snapshot(&next_id);
+    inv::read([&](const core::Inventory &i) { next_id = i.next_id(); });
     httpd_resp_set_type(req, "application/x-ndjson");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"spulwart-inventory.jsonl\"");
@@ -236,10 +285,7 @@ esp_err_t get_export(httpd_req_t *req)
         if (!ok) break;
         ok = w.add(core::location_line(l) + "\n");
     }
-    for (const core::Spool &s : list) {
-        if (!ok) break;
-        ok = w.add(core::spool_line(s) + "\n");
-    }
+    ok = ok && inv::each_spool([&](const core::Spool &s) { return w.add(core::spool_line(s) + "\n"); });
     return ok ? w.finish() : ESP_FAIL;
 }
 
@@ -266,7 +312,7 @@ esp_err_t post_import(httpd_req_t *req)
         return send_error(req, "413 Payload Too Large", "size");
     }
 
-    std::vector<core::Spool, core::PsramAlloc<core::Spool>> staged;
+    core::Inventory::List staged;   // emptied while the spools move on: never three lists at a time
     std::vector<core::Location, core::PsramAlloc<core::Location>> staged_locs;
     std::vector<ImportError> errors;
     int line_no = 0;
@@ -345,9 +391,12 @@ esp_err_t post_import(httpd_req_t *req)
         core::Inventory next;
         next.set_next_id(file_next_id);
         for (const core::Location &l : staged_locs) next.put_location_raw(l, "", 0);
-        for (core::Spool &s : staged) {
+        for (; !staged.empty(); staged.pop_front()) {
+            core::Spool &s = staged.front();
             core::Result r;
-            if (s.id != 0 && next.find(s.id) == nullptr && next.tags_free(s, 0)) {
+            if (next.size() >= core::Inventory::kMaxSpools) {
+                r = core::Result::Full;
+            } else if (s.id != 0 && next.find(s.id) == nullptr && next.tags_free(s, 0)) {
                 r = next.put_raw(s);
             } else {
                 const int64_t created = s.created;
@@ -374,7 +423,8 @@ esp_err_t post_import(httpd_req_t *req)
                 inv::put_location(l, "");
             }
         }
-        for (core::Spool &s : staged) {
+        for (; !staged.empty(); staged.pop_front()) {
+            core::Spool &s = staged.front();
             core::Result r = inv::add(s, s.created);
             if ((r == core::Result::NoPlace || r == core::Result::Invalid) && s.place != 0) {
                 s.place = 0;

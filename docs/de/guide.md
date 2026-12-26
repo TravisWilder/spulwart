@@ -200,11 +200,13 @@ Klebst du einen NFC-Tag an das Regal und trägst ihn beim Ort ein, räumst du vi
 
 1. Klebe einen NFC-Tag auf die Spule und halte ihn an den Leser.
 2. Tippe auf **Neue Spule**.
-3. Steckt die Spule schon im AMS, tippe auf ihr Fach: Material und Farbe kommen von dort. Sonst wähle nur das Material und ergänze den Rest im Browser.
+3. Wähle das Material und ergänze den Rest später im Browser. Steckt die Spule schon im AMS, tippe auf **Aus einem AMS-Fach** und dann auf ihr Fach: Material und Farbe kommen von dort. Vertippt? **Rückgängig** steht gleich danach oben auf der Karte.
 4. Lege die Spule auf die Waage. Fehlt ihr Leergewicht, fragt Spulwart, ob sie neu oder [schon angebrochen](#angebrochene-spulen) ist. Bei einer neuen, vollen rechnet es das Leergewicht aus.
-5. **Tag beschreiben** speichert Adresse und Angaben auf dem Tag. Danach öffnet auch das Telefon damit die Seite der Spule.
+5. **Tag beschreiben** speichert Adresse und Angaben auf dem Tag. Bei einem leeren Tag steht der Knopf auf der Karte der Spule, sonst unter **Tag ansehen**. Danach öffnet auch das Telefon damit die Seite der Spule.
 
-![Neue Spule am Display anlegen: Angaben aus einem AMS-Fach übernehmen oder nur das Material wählen.](img/d-new-spool.png)
+Nach dem Anlegen fragt das Display nach dem Tag auf der anderen Seite. Hat die Spule nur einen, tippe auf **Fertig** oder scanne gleich die nächste Spule: Bei einem unbekannten Tag fragt Spulwart, ob er zur selben Spule gehört oder zu einer anderen. _(am Gerät noch nicht geprüft)_
+
+![Neue Spule am Display anlegen: das Material wählen, eine vorhandene Spule als Vorlage nehmen oder die Angaben aus einem AMS-Fach.](img/d-new-spool.png)
 
 ### Im Browser
 
@@ -218,17 +220,19 @@ Stecke die alte SD-Karte ein und öffne **Einstellungen → Sicherung → Von Sp
 
 ## 8 Der tägliche Ablauf
 
+Zum Nachschlagen: Jede Karte am Display, jede Eingabe und wohin sie führt, steht unter [Ablauf nach dem Scannen](scan-flow.md).
+
 ### Spule einlegen
 
 1. Halte die Spule an den Leser.
 2. Stecke sie innerhalb von zwei Minuten in ein leeres Fach. Mehr ist nicht zu tun: Spulwart erkennt das Fach und stellt es mit Schreibzugriff auch am Drucker ein.
 
-Andersherum geht es auch: erst das Fach antippen, dann die Spule scannen. Ohne Tag wählst du sie über **Spule wählen** oder im Browser auf der Seite **Status**: Ein Fach ohne Spule tippst du an, bei einem belegten nimmst du den kleinen Knopf rechts oben an der Spule.
+Andersherum geht es auch: erst das Fach antippen, dann die Spule scannen. Für ein AMS HT, in dem die Spule nicht eingefädelt ist, und für externe Spulen gibt es auf der Karte der Spule **Fach wählen**. Hast du dabei eine andere Spule ersetzt, holt **Rückgängig** sie zwei Minuten lang zurück. Ohne Tag wählst du sie über **Spule wählen** oder im Browser auf der Seite **Status**: Ein Fach ohne Spule tippst du an, bei einem belegten nimmst du den kleinen Knopf rechts oben an der Spule.
 
 ### Spule herausnehmen
 
 1. Zieh sie heraus. Ihre Karte erscheint von selbst.
-2. Lege sie auf die Waage. Das Gewicht wird übernommen, sobald es ruhig steht.
+2. Lege sie auf die Waage. Das Gewicht wird übernommen, sobald es ruhig steht. Steht dort **Auf der Waage liegt noch Spule 5**, nimm erst diese ab.
 3. Tippe auf **Einlagern**. Das Display schlägt den Ort vor und zeigt danach groß die Nummer des Platzes.
 
 ![Spule 2 eingelagert: Regal, Platz 4.](img/d-stored.png)
@@ -240,7 +244,7 @@ _(am Gerät noch nicht geprüft)_
 Was auf einer angebrochenen Spule noch drauf ist, weiß Spulwart erst, wenn es ihr Leergewicht kennt. Lege sie auf die Waage und scanne sie: Das Gewicht wird gespeichert, danach fragt Spulwart **neu oder angebrochen**.
 
 - **Du hast schon eine leere Spule dieser Marke gewogen:** Spulwart schlägt deren Leergewicht vor, ein Tipp genügt.
-- **Du hast noch keine leere:** Wähle **Später**. Sobald die erste Spule der Marke leer ist und du sie mit **Leer** wiegst, bietet Spulwart an, das Leergewicht bei allen anderen nachzutragen. Im Browser steht das Angebot über dem Inventar.
+- **Du hast noch keine leere:** Wähle **Später**. Sobald die erste Spule der Marke leer ist und du sie mit **Spule ist leer** wiegst, bietet Spulwart an, das Leergewicht bei allen anderen nachzutragen. Im Browser steht das Angebot über dem Inventar.
 - **Du willst es gleich wissen:** Öffne die Spule im Browser und wähle **Mit dem Lineal schätzen**. Miss den Durchmesser von Rand, Filament und Kern; Spulwart sagt dir auch, wie weit es danebenliegen kann. Am genauesten wird es mit einer fast leeren Spule.
 
 Geschätzte Werte tragen das Zeichen „≈“. Ein gewogenes Leergewicht ersetzt sie.
@@ -267,9 +271,26 @@ _(am Gerät noch nicht geprüft)_
 
 Der QR-Code enthält die Adresse der Spule in deinem Netz. Änderst du den Namen des Geräts, stimmen alte Etiketten nicht mehr.
 
+### Etiketten über Home Assistant drucken
+
+_(am Gerät noch nicht geprüft)_
+
+Betreibst du Home Assistant und einen Etikettendrucker Niimbot B1, druckt Spulwart ohne Druckfenster, auch vom Display aus. Home Assistant braucht dafür die Integration [hass-niimbot](https://github.com/eigger/hass-niimbot) und Bluetooth in der Nähe des Druckers, zum Beispiel über einen ESP32 als Bluetooth-Proxy. Ein MQTT-Broker ist nicht nötig.
+
+1. Öffne **Einstellungen → APIs → Home Assistant** und kopiere unter **Etiketten drucken** den Text der Automation.
+2. Lege in Home Assistant eine neue Automation an, wähle **Als YAML bearbeiten** und füge den Text ein. Statt `DRUCKER` trägst du die Gerätekennung deines Druckers ein. Sie ist der letzte Teil der Adresse, wenn du in Home Assistant die Seite des Druckers öffnest.
+3. Trage in Spulwart IP-Adresse und Port von Home Assistant ein, zum Beispiel `192.0.2.10:8123`, und speichere. Spulwart ergänzt die Kennung aus der Automation und findet selbst heraus, ob es http oder https ist.
+4. **Test senden** druckt ein Etikett mit „Spulwart Test“.
+
+Danach gibt es im Etikettenfenster als Papier zusätzlich **Etikettendrucker über Home Assistant**, mit Größen bis 50 mm Breite, Druckdichte und Exemplaren. Höchstens 20 Spulen gehen auf einmal. Am Display druckt das kleine Druckersymbol neben dem X, auf der Karte einer Spule und nach dem Scannen ihres Tags. Es nimmt die Größe und die Angaben vom letzten Druck im Browser.
+
+„Gesendet“ heißt: Home Assistant hat das Etikett bekommen. Ob es gedruckt wurde, erfährt Spulwart nicht. Kommt keins, sieh in Home Assistant bei der Automation unter **Traces** nach. Wer die Kennung kennt, kann drucken; Spulwart zeigt sie deshalb nach dem Speichern nicht mehr an. Bei https wird die Verbindung verschlüsselt, das Zertifikat aber nicht geprüft, weil es im Heimnetz selten zur IP-Adresse passt.
+
 ### Spule ist leer
 
-Lege die leere Spule auf die Waage und tippe auf **Leer**. Sie gilt dann als aufgebraucht, und ihr Gewicht wird als Leergewicht gemerkt. Das hilft bei allen Spulen derselben Marke: Fehlt es bei anderen noch, trägt Spulwart es dort auf Wunsch nach.
+Scanne die leere Spule, tippe auf **Spule ist leer** und lege sie auf die Waage. Nach **Ja, sie ist leer** gilt sie als aufgebraucht, ihr Fach wird frei, und ihr Gewicht wird als Leergewicht gemerkt. Das hilft bei allen Spulen derselben Marke: Fehlt es bei anderen noch, trägt Spulwart es dort auf Wunsch nach.
+
+War das ein Versehen, scanne die Spule noch einmal oder öffne sie über ihre Nummer und tippe auf **Wieder in Benutzung**. _(am Gerät noch nicht geprüft)_
 
 ### Spule ohne Tag öffnen
 

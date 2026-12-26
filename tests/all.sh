@@ -37,6 +37,7 @@ step core tests/run.sh & pids+=($!)
 step display tests/ui.sh & pids+=($!)
 step plug tests/plug.sh & pids+=($!)
 step ha tests/ha.sh & pids+=($!)
+step labels tests/labels.sh & pids+=($!)
 step slots tests/slots.sh & pids+=($!)
 step scale tests/scale.sh & pids+=($!)
 step settings tests/settings.sh & pids+=($!)
@@ -49,6 +50,6 @@ else
   rc=1
 fi
 for p in "${pids[@]}"; do wait "$p" || rc=1; done
-grep -h ' checks, ' $L/core.log $L/display.log $L/scale.log $L/plug.log $L/ha.log $L/slots.log $L/settings.log $L/ota.log
+grep -h ' checks, ' $L/core.log $L/display.log $L/scale.log $L/plug.log $L/ha.log $L/labels.log $L/slots.log $L/settings.log $L/ota.log
 grep -E '^# (pass|fail) ' $L/web.log | paste -sd' '
 exit "${rc:-0}"

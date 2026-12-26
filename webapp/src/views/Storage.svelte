@@ -2,7 +2,7 @@
   import Swatches from './Swatches.svelte';
   import { onMount, tick } from 'svelte';
   import { api } from '../lib/api.svelte.js';
-  import { followInventory } from '../lib/live.svelte.js';
+  import { fetchSpools, followInventory } from '../lib/live.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
   import { watchNfc } from '../lib/nfc.svelte.js';
   import { sameName, spoolsAt, freePlaces, ranges, slotMap, whereIs } from '../lib/storage.js';
@@ -22,7 +22,7 @@
   let target = $state({});     // spool -> location chosen for storing ('' = suggestion)
 
   const load = followInventory(async () => {
-    const [l, s, a] = await Promise.all([api('/api/locations'), api('/api/spools'), api('/api/ams')]);
+    const [l, s, a] = await Promise.all([api('/api/locations'), fetchSpools(), api('/api/ams')]);
     if (l.ok) { locations = l.data.locations; setLight(l.data); }
     if (s.ok) spools = s.data.spools;
     if (a.ok) slots = slotMap(a.data);

@@ -285,4 +285,17 @@ int header_layers(const char *data, size_t n)
     return p < n ? r : 0;   // cut off at the end: number may be incomplete
 }
 
+float share(const Layers *table, int col, const Span &s, bool *exact)
+{
+    *exact = true;
+    if (!s.finished && !s.handed_over && s.counts_layers && s.to_layer == 0) return 0;
+    if (table != nullptr && (s.finished || s.handed_over || s.to_layer > 0)) {
+        const float from = s.from_layer > 0 ? table->fraction(col, s.from_layer) : 0;
+        const float to = s.handed_over || !s.finished ? table->fraction(col, s.to_layer) : 1;
+        return to > from ? to - from : 0;
+    }
+    *exact = false;
+    return s.to_percent > s.from_percent ? static_cast<float>(s.to_percent - s.from_percent) / 100.0f : 0;
+}
+
 }  // namespace core::gcode

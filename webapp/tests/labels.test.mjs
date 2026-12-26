@@ -1,7 +1,7 @@
 // Labels: settings, layout and pages. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FIELDS, ROLLS, SHEETS, labelSize, layout, pages, spoolUrl, validLabel } from '../src/lib/labels.js';
+import { FIELDS, ROLLS, SHEETS, automation, hookUrl, labelSize, layout, newHookId, pages, spoolUrl, validLabel } from '../src/lib/labels.js';
 
 const spool = { id: 17, material: 'PETG', subtype: 'Basic', brand: 'Musterfilament', color_name: 'Mitternachtsblau', nozzle_min_c: 230, nozzle_max_c: 250,
   label_g: 1000, location: 'Regal A', place: 3, note: 'nur für Halter' };
@@ -55,4 +55,17 @@ test('pages: one label each, or a sheet that may already be used in part', () =>
   for (const g of Object.values(SHEETS)) {   // fits on A4
     assert.ok(g.left + g.cols * g.w + (g.cols - 1) * g.gx <= 210 && g.top + g.rows * g.h + (g.rows - 1) * g.gy <= 297);
   }
+});
+
+test('Home Assistant: the ID is added to an address without one', () => {
+  const id = newHookId();
+  assert.match(id, /^spulwart-[0-9a-f]{32}$/);
+  assert.notEqual(id, newHookId());
+  const tail = `/api/webhook/${id}`;
+  for (const [typed, want] of [['192.0.2.7:8123', '192.0.2.7:8123'], [' ha.test:8123/ ', 'ha.test:8123'], ['ha.test', 'ha.test:8123'], ['https://192.0.2.7:8123/', 'https://192.0.2.7:8123'],
+    ['HTTP://ha.test:8123/lovelace/0', 'http://ha.test:8123'], ['https://ha.test', 'https://ha.test']]) assert.equal(hookUrl(typed, id), want + tail);
+  assert.equal(hookUrl('http://ha.test:8123/api/webhook/own', id), 'http://ha.test:8123/api/webhook/own');
+  assert.equal(hookUrl('  ', id), '');
+  assert.ok(automation(id, 'N', 'P').includes(`webhook_id: "${id}"`) && automation(id, 'N', 'P').includes('data: "{{ trigger.json.data }}"'));
+  assert.equal(validLabel({ kind: 'ha' }).kind, 'ha');
 });

@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte';
   import { api, today } from '../lib/api.svelte.js';
-  import { followInventory } from '../lib/live.svelte.js';
+  import { fetchSpools, followInventory } from '../lib/live.svelte.js';
   import { t, fmt, ui } from '../lib/i18n.svelte.js';
   import SpoolDialog from './SpoolDialog.svelte';
   import LabelDialog from './LabelDialog.svelte';
@@ -14,6 +14,7 @@
   import { dryState, dryText } from '../lib/care.js';
   import { parseFilter } from '../lib/filter.js';
   import { COLUMNS, sortSpools } from '../lib/columns.js';
+  import { pageOf, SIZES } from '../lib/pages.js';
   import { filterOf } from '../lib/route.js';
   import { money, views, loadViews, saveViews, MAX_VIEWS } from '../lib/views.svelte.js';
   import { editedInSlot } from '../lib/slots.js';
@@ -31,7 +32,7 @@
   let slotKeys = $state({});   // spool -> identifier of the slot
 
   const load = followInventory(async () => {
-    const r = await api('/api/spools');
+    const r = await fetchSpools();
     if (r.ok) spools = r.data.spools;
     loaded = true;
     // Address from a spool tag (…/#spool=17): open this spool.
@@ -64,12 +65,34 @@
   // Shelf light: light up the spool's place.
   async function point(s) { error = await show({ spool: s.id }); }
 
-  const materials = $derived([...new Set(spools.map((s) => s.material))].sort());
+  // Buttons above the list: every material that is in it, with the number of rows. The chosen one stays even without any.
+  const materials = $derived.by(() => {
+    const n = new Map(material ? [[material, 0]] : []);
+    for (const s of spools) if (showArchived || !s.archived) n.set(s.material, (n.get(s.material) ?? 0) + 1);
+    return [...n].sort(([a], [b]) => a.localeCompare(b));
+  });
 
   const filter = $derived(parseFilter(query));
   const ctx = $derived({ slots, low: views.low, care: views.care });
   const shown = $derived(sortSpools(
     spools.filter((s) => (showArchived || !s.archived) && (!material || s.material === material) && filter.test(s, ctx)), sort, slots));
+
+  // Pages: only for looking at the list. Search, filters, sorting, labels and the table to download take all of it.
+  const SIZE = 'inv_page';
+  const stored = () => { try { return Number(localStorage.getItem(SIZE) ?? SIZES[0]); } catch { return SIZES[0]; } };
+  let size = $state(SIZES.includes(stored()) ? stored() : SIZES[0]);
+  let wanted = $state(1);
+  const part = $derived(pageOf(shown, wanted, size));
+  let top = $state();
+  $effect(() => { void [query, material, showArchived, sort, size]; wanted = 1; });
+  function turn(to) {
+    wanted = to;
+    if (top?.getBoundingClientRect().top < 110) top.scrollIntoView();   // the header of the page stays above it (.count)
+  }
+  function resize(n) {
+    size = n;
+    try { localStorage.setItem(SIZE, String(n)); } catch { /* private window: until the page is closed */ }
+  }
 
   // Saved views: filter, sort order and "Show used up" under one name.
   const current = $derived(views.list.find((v) => v.q === query.trim() && v.archived === showArchived && v.sort.key === sort.key && v.sort.dir === sort.dir && !material));
@@ -212,13 +235,17 @@
   <h2>{t('inventory')}</h2>
   <div class="row" style="margin-top:0">
     <input style="flex:3;min-width:200px" type="search" placeholder={t('search')} bind:value={query}>
-    <select style="flex:1;min-width:140px" bind:value={material}>
-      <option value="">{t('all_materials')}</option>
-      {#each materials as m (m)}<option value={m}>{m}</option>{/each}
-    </select>
     <label class="check"><input type="checkbox" bind:checked={showArchived}> {t('show_archived')}</label>
     <button onclick={() => (editing = {})}>{t('new_spool')}</button>
   </div>
+  {#if materials.length > 1}
+    <div class="materials" role="group" aria-label={t('material')}>
+      <button class={['small', material && 'sec']} aria-pressed={!material} onclick={() => (material = '')}>{t('all_materials')}</button>
+      {#each materials as [m, n] (m)}
+        <button class={['small', m !== material && 'sec']} aria-pressed={m === material} onclick={() => (material = m === material ? '' : m)}>{m} <span class="n">{n}</span></button>
+      {/each}
+    </div>
+  {/if}
   <div class="views">
     {#each views.list as v (v.name)}
       <span class={['view', current?.name === v.name && 'on']}>
@@ -297,7 +324,7 @@
   {#if loaded && spools.length === 0}
     <p class="hint">{t('no_spools')}</p>
   {:else if loaded}
-    <div class="hint count"><span>{t('count', { n: shown.length, t: spools.length })}</span>
+    <div class="hint count" bind:this={top}><span>{t('count', { n: shown.length, t: spools.length })}</span>
       <span class="tools"><button class="small sec" onclick={() => (labels = true)} disabled={!shown.length} title={t('label_button_hint')}>{t('labels')}</button>
       <button class="small sec" onclick={exportCsv} disabled={!shown.length} title={t('csv_hint')}>{t('csv_export')}</button></span></div>
     <div class="table-wrap">
@@ -313,7 +340,7 @@
           </tr>
         </thead>
         <tbody>
-          {#each shown as s (s.id)}
+          {#each part.rows as s (s.id)}
             <tr class={{ archived: s.archived }} ondblclick={() => (editing = s)}>
               <td class="num id">{s.id}</td>
               {#each views.columns as k (k)}
@@ -352,6 +379,19 @@
         </tbody>
       </table>
     </div>
+    {#if shown.length > SIZES[0]}
+      <nav class="pager" aria-label={t('page_nav')}>
+        {#if part.pages > 1}
+          <button class="small sec" disabled={part.page === 1} onclick={() => turn(part.page - 1)}>{t('page_prev')}</button>
+          <span role="status">{t('page_of', { p: part.page, n: part.pages })} <span class="hint">({part.first}–{part.last})</span></span>
+          <button class="small sec" disabled={part.page === part.pages} onclick={() => turn(part.page + 1)}>{t('page_next')}</button>
+        {/if}
+        <label class="size">{t('page_size')}
+          <select value={size} onchange={(e) => resize(Number(e.currentTarget.value))}>
+            {#each SIZES as n (n)}<option value={n}>{n || t('page_all')}</option>{/each}
+          </select></label>
+      </nav>
+    {/if}
   {:else}
     <p class="hint">{t('working')}</p>
   {/if}
@@ -365,11 +405,16 @@
 
 <style>
   .tools { display: inline-flex; gap: 6px; }
+  .pager { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; font-size: 13px; }
+  .size { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 0 auto; }
+  .size select { width: auto; padding-block: 4px; }
   .scan { margin-top: 10px; gap: 8px 12px; }
-  .count { margin: 10px 0 4px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .count { scroll-margin-top: 110px; margin: 10px 0 4px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
   td.rest .meter { width: 64px; margin-left: auto; }
   td.actions { width: 1%; }
   .views { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+  .materials { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .materials .n { opacity: 0.65; margin-left: 2px; }
   .view { display: inline-flex; }
   .view.on button { border-color: var(--acc); }
   .view .x { margin-left: -1px; padding-inline: 8px; }

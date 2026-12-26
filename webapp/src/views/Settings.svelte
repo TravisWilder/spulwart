@@ -13,6 +13,7 @@
   import PricePanel from './PricePanel.svelte';
   import PrinterSettings from './PrinterSettings.svelte';
   import ControlAccess from './ControlAccess.svelte';
+  import HaLabels from './HaLabels.svelte';
   import HaPanel from './HaPanel.svelte';
   import LightPanel from './LightPanel.svelte';
   import AccessPanel from './AccessPanel.svelte';
@@ -31,11 +32,12 @@
     web: { plain: ['web_open'], secret: ['web_password'] },
     display: { plain: ['screen_off', 'brightness', 'rotated', 'ask_second', 'ask_place'], secret: [] },
     language: { plain: ['timezone', 'timezone_name'], secret: [] },
+    spools: { plain: ['reuse_numbers'], secret: [] },
     network: { plain: ['wifi_ssid', 'hostname'], secret: ['wifi_pass'] },
     printer: { plain: ['printer_name', 'printer_host', 'printer_serial'], secret: ['printer_code'] },
   };
   const defaults = {
-    web_password: '', web_open: false, screen_off: 300, brightness: 80, rotated: false, ask_second: true, ask_place: true, timezone: '', timezone_name: '',
+    web_password: '', web_open: false, screen_off: 300, brightness: 80, rotated: false, ask_second: true, ask_place: true, reuse_numbers: false, timezone: '', timezone_name: '',
     wifi_ssid: '', wifi_pass: '', hostname: '',
     printer_name: '', printer_host: '', printer_serial: '', printer_code: '',
   };
@@ -83,7 +85,7 @@
     const names = firstSetup ? Object.keys(forms) : [form];
     const body = {};
     for (const k of names.flatMap((n) => forms[n].plain)) {
-      if (firstSetup && (k === 'web_open' || forms.display.plain.includes(k))) continue;   // only configurable once the password is set
+      if (firstSetup && (k === 'web_open' || [...forms.display.plain, ...forms.spools.plain].includes(k))) continue;   // only configurable once the password is set
       body[k] = typeof f[k] === 'string' ? f[k].trim() : f[k];
     }
     const secrets = names.flatMap((n) => forms[n].secret);
@@ -285,10 +287,28 @@
         {@render savebar('language')}
       </form>
     </section>
+  {:else if shown === 'spools'}
+    <section>
+      <h2>{t('part_spools')}</h2>
+      <form onsubmit={(e) => save(e, 'spools')}>
+        <div class="group">
+          <div class="group-head">
+            <h3>{t('num_title')}</h3>
+            <p class="hint">{t('num_desc')}</p>
+          </div>
+          <div class="fields">
+            <label class="check wide"><input type="checkbox" bind:checked={f.reuse_numbers}> {t('num_reuse')}</label>
+            {#if f.reuse_numbers}<div class="callout warn wide">{t('num_warn')}</div>{/if}
+          </div>
+        </div>
+        {@render savebar('spools')}
+      </form>
+    </section>
   {:else if shown === 'keys'}
     <AccessPanel />
   {:else if shown === 'ha'}
     <HaPanel />
+    <HaLabels />
   {:else if shown === 'light'}
     <LightPanel />
   {:else if sub === 'network'}

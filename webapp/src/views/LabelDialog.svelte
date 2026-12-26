@@ -1,10 +1,13 @@
 <script>
   // Labels with a QR code: paper, fields, preview, print through the browser. The settings are kept on the
   // device for all browsers. While printing, only the labels are shown (app.css, "Labels").
+  // Or through Home Assistant (kind "ha"): the device calculates and sends the label (core/label.cpp), the preview
+  // draws what it would send, and the display prints with the size and the fields chosen here.
   import { onMount, tick, untrack } from 'svelte';
   import { api } from '../lib/api.svelte.js';
   import { fmt, t } from '../lib/i18n.svelte.js';
-  import { FIELDS, ROLLS, SHEETS, labelSize, layout, pages, spoolUrl, validLabel } from '../lib/labels.js';
+  import { FIELDS, HA_LIMIT, HA_ROLLS, ROLLS, SHEETS, labelSize, layout, pages, spoolUrl, validLabel } from '../lib/labels.js';
+  import { labelOrder } from '../lib/labelorder.js';
   import { qr, qrPath } from '../lib/qr.js';
   import { loadViews, saveViews, views } from '../lib/views.svelte.js';
 
@@ -19,21 +22,62 @@
   let dlg, head;
 
   const TITLE = { material: 'material', brand: 'brand', color: 'color_name', note: 'note' };
-  const isPreset = (w, h) => ROLLS.some(([a, b]) => a === w && b === h);
+  const ha = $derived(o.kind === 'ha');
+  let haOn = $state(false);     // the address of the webhook is stored
+  let b = $state({ w: 50, h: 30, fields: [], density: 3 });   // format for Home Assistant, kept apart
+  let copies = $state(1);
+  let seen = $state(null);      // what the device would send
+  let sending = $state(false);
+  let note = $state('');
+  const use = $derived(ha ? b : o);   // what the inputs change
+  const rolls = $derived(ha ? HA_ROLLS : ROLLS);
+  const within = (v, [min, max]) => Number(v) >= min && Number(v) <= max;
+  const haValid = $derived(within(b.w, HA_LIMIT.w) && within(b.h, HA_LIMIT.h) && within(copies, [1, HA_LIMIT.copies]));
+
+  const isPreset = (w, h, list = ROLLS) => list.some(([a, b]) => a === w && b === h);
   let custom = $state(untrack(() => !isPreset(o.w, o.h)));
-  const paper = $derived(o.kind === 'sheet' ? o.sheet : custom ? 'custom' : `${o.w}x${o.h}`);
+  const paper = $derived(o.kind === 'sheet' ? o.sheet : custom ? 'custom' : `${use.w}x${use.h}`);
   function choose(v) {
     if (o.kind === 'sheet') { o.sheet = v; return; }
     custom = v === 'custom';
-    if (!custom) [o.w, o.h] = v.split('x').map(Number);
+    if (!custom) [use.w, use.h] = v.split('x').map(Number);
   }
-  const toggle = (f) => (o.fields = FIELDS.filter((x) => (x === f) !== o.fields.includes(x)));
+  const toggle = (f) => (use.fields = FIELDS.filter((x) => (x === f) !== use.fields.includes(x)));
+  function kind(v) {
+    o.kind = v;
+    custom = v !== 'sheet' && !isPreset(use.w, use.h, rolls);
+    error = note = '';
+  }
+
+  // Preview: ask the device, a moment after the last change.
+  $effect(() => {
+    if (!ha || !haOn || !haValid || !b.fields.length || !first) return;
+    const path = `/api/label/preview?spool=${first.id}&w=${Number(b.w)}&h=${Number(b.h)}&fields=${b.fields.join()}`;
+    const timer = setTimeout(async () => {
+      const r = await api(path);
+      if (r.ok) seen = r.data;
+    }, 200);
+    return () => clearTimeout(timer);
+  });
+
+  async function send() {
+    sending = true;
+    error = '';
+    note = t('halabel_sending');
+    const format = { w: Number(b.w), h: Number(b.h), fields: $state.snapshot(b.fields), density: Number(b.density) };
+    const r = await labelOrder('/api/label/print', { spools: picked.map((s) => s.id), copies: Number(copies), format });
+    sending = false;
+    note = r.error ? '' : t('halabel_sent', { n: r.sent });
+    if (r.error) { error = t(r.error) + (r.sent ? ` ${t('halabel_part', { n: r.sent, t: r.total })}` : ''); return; }
+    const kept = await saveViews(() => ({ label: { ...valid, kind: 'ha' } }));
+    if (!kept.ok) error = t(kept.data.error || 'failed');
+  }
 
   const valid = $derived(validLabel(o));   // what is typed may be out of range for a moment
   const picked = $derived(list.filter((s) => chosen.includes(s.id)));
   const sheets = $derived(pages(picked, valid, o.kind === 'sheet' ? skip : 0));
   const first = $derived(picked[0] ?? list[0]);
-  const size = $derived(labelSize(valid));
+  const size = $derived(ha ? [seen ? seen.width / 8 : 50, seen ? seen.height / 8 : 30] : labelSize(valid));
   const zoom = $derived(Math.min(320 / (size[0] * 3.78), 220 / (size[1] * 3.78)));   // px of the preview
 
   // The part of the page that is printed lives next to the app, not inside the dialog.
@@ -57,10 +101,16 @@
   onMount(async () => {
     dlg.showModal();
     head.focus({ preventScroll: true });
-    const [r] = await Promise.all([api('/api/status'), views.loaded ? null : loadViews()]);
+    const [r, l] = await Promise.all([api('/api/status'), api('/api/label'), views.loaded ? null : loadViews()]);
     host = r.ok ? r.data.net.hostname : location.hostname;
     o = validLabel($state.snapshot(views.label));
-    custom = !isPreset(o.w, o.h);
+    if (l.ok && l.data.on) {
+      haOn = true;
+      b = l.data.format;
+    } else if (o.kind === 'ha') {
+      o.kind = 'roll';
+    }
+    kind(o.kind);
   });
 </script>
 
@@ -78,7 +128,7 @@
 {/snippet}
 
 <dialog bind:this={dlg} class="labels-dlg" {onclose}>
-  <form onsubmit={(e) => { e.preventDefault(); print(); }}>
+  <form onsubmit={(e) => { e.preventDefault(); if (ha) send(); else print(); }}>
     <div class="dlg-head">
       <h2 bind:this={head} tabindex="-1">{list.length === 1 ? `${t('label_one')} #${list[0].id}` : t('labels')}</h2>
       <button type="button" class="sec icon" title={t('close')} aria-label={t('close')} onclick={() => dlg.close()}>
@@ -88,36 +138,58 @@
     <div class="dlg-body cols">
       <div class="set">
         <label for="label_kind">{t('label_kind')}</label>
-        <select id="label_kind" bind:value={o.kind}><option value="roll">{t('label_roll')}</option><option value="sheet">{t('label_sheet')}</option></select>
+        <select id="label_kind" value={o.kind} onchange={(e) => kind(e.currentTarget.value)}>
+          <option value="roll">{t('label_roll')}</option><option value="sheet">{t('label_sheet')}</option>
+          {#if haOn}<option value="ha">{t('label_ha')}</option>{/if}
+        </select>
         <label for="label_paper">{t('label_size')}</label>
         <select id="label_paper" value={paper} onchange={(e) => choose(e.currentTarget.value)}>
           {#if o.kind === 'sheet'}
             {#each Object.entries(SHEETS) as [k, g] (k)}<option value={k}>{t('label_sheet_n', { n: g.cols * g.rows, w: fmt(g.w, g.w % 1 ? 1 : 0), h: fmt(g.h, g.h % 1 ? 1 : 0) })}</option>{/each}
           {:else}
-            {#each ROLLS as [w, h] (`${w}x${h}`)}<option value={`${w}x${h}`}>{w} × {h} mm</option>{/each}
+            {#each rolls as [w, h] (`${w}x${h}`)}<option value={`${w}x${h}`}>{w} × {h} mm</option>{/each}
             <option value="custom">{t('label_custom')}</option>
           {/if}
         </select>
-        {#if o.kind === 'roll' && custom}
+        {#if o.kind !== 'sheet' && custom}
           <div class="pair">
-            <div><label for="label_w">{t('label_w')}</label><input id="label_w" type="number" min="15" max="200" step="0.1" required bind:value={o.w}></div>
-            <div><label for="label_h">{t('label_h')}</label><input id="label_h" type="number" min="10" max="280" step="0.1" required bind:value={o.h}></div>
+            <div><label for="label_w">{t('label_w')}</label><input id="label_w" type="number" min={ha ? HA_LIMIT.w[0] : 15} max={ha ? HA_LIMIT.w[1] : 200} step="0.1" required bind:value={use.w}></div>
+            <div><label for="label_h">{t('label_h')}</label><input id="label_h" type="number" min={ha ? HA_LIMIT.h[0] : 10} max={ha ? HA_LIMIT.h[1] : 280} step="0.1" required bind:value={use.h}></div>
           </div>
         {:else if o.kind === 'sheet'}
           <label for="label_skip">{t('label_skip')}</label>
           <input id="label_skip" type="number" min="0" max={SHEETS[o.sheet].cols * SHEETS[o.sheet].rows - 1} bind:value={skip}>
         {/if}
+        {#if ha}
+          <div class="pair">
+            <div><label for="label_density">{t('label_density')}</label>
+              <select id="label_density" bind:value={b.density}>{#each [1, 2, 3, 4, 5] as d (d)}<option value={d}>{d}</option>{/each}</select></div>
+            <div><label for="label_copies">{t('label_copies')}</label><input id="label_copies" type="number" min="1" max={HA_LIMIT.copies} required bind:value={copies}></div>
+          </div>
+        {/if}
         <fieldset>
           <legend>{t('label_fields')}</legend>
           {#each FIELDS as f (f)}
-            <label class="check"><input type="checkbox" checked={o.fields.includes(f)} onchange={() => toggle(f)}> {t(TITLE[f] ?? 'label_f_' + f)}</label>
+            <label class="check"><input type="checkbox" checked={use.fields.includes(f)} onchange={() => toggle(f)}> {t(TITLE[f] ?? 'label_f_' + f)}</label>
           {/each}
         </fieldset>
       </div>
       <div class="see">
         <div class="cap">{t('label_preview')}</div>
         <div class="preview" style="width:{size[0] * 3.78 * zoom}px;height:{size[1] * 3.78 * zoom}px">
-          <div style="transform:scale({zoom});transform-origin:0 0">{@render label(first)}</div>
+          {#if !ha}
+            <div style="transform:scale({zoom});transform-origin:0 0">{@render label(first)}</div>
+          {:else if seen}
+            <svg class="sent" viewBox="0 0 {seen.width} {seen.height}" role="img" aria-label={t('label_preview')}>
+              {#each seen.payload as e, i (i)}
+                {#if e.type === 'qrcode'}
+                  <path transform="translate({e.x} {e.y}) scale({e.boxsize})" shape-rendering="crispEdges" d={qrPath(qr(e.data))} />
+                {:else}
+                  <text x={e.align === 'center' ? e.x + e.width / 2 : e.x} y={e.y + e.size * 1.05} font-size={e.size} text-anchor={e.align === 'center' ? 'middle' : 'start'}>{e.value}</text>
+                {/if}
+              {/each}
+            </svg>
+          {/if}
         </div>
         {#if list.length > 1}
           <div class="which"><span class="cap">{t('label_which', { n: picked.length, t: list.length })}</span>
@@ -130,12 +202,14 @@
           </div>
         {/if}
       </div>
-      <p class="hint wide">{t('label_hint')}</p>
+      <p class="hint wide">{t(ha ? 'label_ha_hint' : 'label_hint')}</p>
     </div>
     <div class="dlg-foot">
-      <button type="submit" disabled={!picked.length || !o.fields.length || !host}>{t('label_print')}</button>
+      <button type="submit" disabled={!picked.length || !use.fields.length || !host || (ha && (sending || picked.length > HA_LIMIT.spools))}>{t('label_print')}</button>
       <button type="button" class="sec" onclick={() => dlg.close()}>{t('close')}</button>
-      <span class="hint">{sheets.length === 1 ? t('label_page') : t('label_pages', { n: sheets.length })}</span>
+      {#if !ha}<span class="hint">{sheets.length === 1 ? t('label_page') : t('label_pages', { n: sheets.length })}</span>
+      {:else if picked.length > HA_LIMIT.spools}<span class="msg err">{t('label_many')}</span>
+      {:else if note}<span class="msg ok" role="status">{note}</span>{/if}
       {#if error}<span class="msg err">{error}</span>{/if}
     </div>
   </form>
@@ -159,6 +233,7 @@
   fieldset .check { margin: 4px 0; }
   .see { min-width: 0; padding-top: 8px; }
   .preview { margin: 6px 0 0; border-radius: 4px; box-shadow: 0 0 0 1px var(--line); background: #fff; overflow: hidden; }
+  .sent { display: block; width: 100%; height: 100%; font-family: system-ui, sans-serif; font-weight: 700; fill: #000; }
   .which { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; }
   .which .cap { margin-right: auto; }
   .list { max-height: 190px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }

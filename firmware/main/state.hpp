@@ -154,6 +154,7 @@ struct Scale {
     bool auto_capture = true;   // capture the weight automatically after the scan
     bool cal_zero_set = false;  // calibration: zero point stored, reference missing
     uint32_t target = 0;        // spool whose weight would be captured right now
+    uint32_t booked = 0;        // spool that is still on the scale with its weight saved, 0 = none
     uint32_t capture_seq = 0;   // increases with every capture
     uint32_t last_spool = 0;
     int32_t last_g = 0;

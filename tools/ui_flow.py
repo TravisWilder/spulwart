@@ -35,7 +35,7 @@ class Device:
         self.cfg = {"wifi_ssid": "Testnetz", "wifi_pass_set": True, "hostname": "spulwart", "timezone": "CET-1CEST,M3.5.0,M10.5.0/3", "timezone_name": "",
                     "lang": "de", "printer_name": "Drucker", "printer_host": "printer.test", "printer_serial": "TEST0001",
                     "printer_code_set": True, "printer_pin": "ab" * 32, "slicer_set": False, "slicer_crl_set": False,
-                    "web_open": True, "screen_off": 300, "brightness": 80, "rotated": False, "ask_second": True, "ask_place": True}
+                    "web_open": True, "screen_off": 300, "brightness": 80, "rotated": False, "ask_second": True, "ask_place": True, "reuse_numbers": False}
         self.posts = []
         self.online_at = 0.0
         self.cmd_seq = 0
@@ -72,6 +72,8 @@ class Device:
         self.tray_more = {}      # further fields of a tray in /api/status, by its number
         self.generation = 100    # change counter of the inventory
         self.spool_reads = 0     # how often the list was fetched
+        self.spool_queries = []
+        self.states = {}         # generation -> spools as they were sent then
         self.deleted = set()     # spools missing in the list although a slot still names them
         base = {"material": "PLA", "subtype": "", "brand": "Beispiel", "color_name": "Blau", "colors": ["#203070"], "tag": "", "note": "",
                 "label_g": 1000, "empty_g": -1, "gross_g": -1, "remaining_g": 800, "location": "", "place": 0, "archived": False}
@@ -87,6 +89,9 @@ class Device:
         self.goal = 0
         self.printer_more = {}      # further fields of printer in /api/status
         self.finding = None
+        self.label = {"on": False, "url_set": False, "seq": 0, "sent": 0, "total": 0,   # /api/label
+                      "format": {"w": 50, "h": 30, "density": 3, "fields": ["qr", "number", "material"]}}
+        self.label_polls, self.label_error = 0, ""
 
     def brief(self):   # short form of all printers
         return [{"id": p["id"], "name": p["name"], "link": "online", "job_state": self.job if p["id"] == 0 else "PAUSE", "percent": 40,
@@ -216,7 +221,17 @@ class Device:
             return route.fulfill(json={"ok": True, "restart": False, "logged_out": False})
         if path == "/api/spools":
             self.spool_reads += 1
-            return route.fulfill(json={"generation": self.generation, "spools": [s for s in self.spools if s["id"] not in self.deleted]})
+            self.spool_queries.append(query)
+            here = [s for s in self.spools if s["id"] not in self.deleted]
+            q = {k: int(v[0]) for k, v in parse_qs(query).items()}
+            base = {"generation": self.generation, "total": len(here)}
+            if q.get("since") in self.states:   # only what is different from what was sent then
+                old = self.states[q["since"]]
+                ids = {s["id"] for s in here}
+                return route.fulfill(json=base | {"since": q["since"], "removed": [i for i in old if i not in ids],
+                                                  "spools": [s for s in here if old.get(s["id"]) != json.dumps(s)]})
+            self.states[self.generation] = {s["id"]: json.dumps(s) for s in here}
+            return route.fulfill(json=base | {"spools": here[q.get("offset", 0):][:q.get("limit", 9999)]})
         if path == "/api/nfc":
             return route.fulfill(json=self.nfc) if self.nfc else route.fulfill(status=404, json={"error": "not_found"})
         if path == "/api/ams":
@@ -326,6 +341,33 @@ class Device:
             return route.fulfill(json={"ok": True})
         if path == "/api/plug/after":
             self.plug["after"] = "wait_end" if body["on"] else "off"
+            return route.fulfill(json={"ok": True})
+        if path == "/api/label" and req.method == "GET":
+            r = self.label | {"busy": self.label_polls > 0}
+            self.label_polls = max(0, self.label_polls - 1)
+            return route.fulfill(json=r)
+        if path == "/api/label":
+            if self.label["url_set"] and body["url"] and "/" not in body["url"].split("://")[-1]:
+                body = {"url": body["url"] + "/api/webhook/stored"}   # like the device: the stored ID stays
+            bad = body["url"] and not re.fullmatch(r"(https?://)?[\w.:-]+/api/webhook/[\w-]+", body["url"])
+            if bad:
+                return route.fulfill(status=400, json={"error": "label_url"})
+            self.label |= {"on": bool(body["url"]), "url_set": bool(body["url"]), "host": body["url"].split("/api/webhook/")[0]}
+            return route.fulfill(json={"ok": True})
+        if path == "/api/label/preview":
+            q = parse_qs(query)
+            w, h = min(384, round(float(q["w"][0]) * 8)), round(float(q["h"][0]) * 8)
+            box = min(5, h // 36)
+            text = {"type": "text_fit", "value": f"#{q['spool'][0]}", "x": 40 + 29 * box, "y": h // 2 - 50, "width": 150, "height": 100, "size": 60}
+            code = {"type": "qrcode", "data": f"http://spulwart.local/#spool={q['spool'][0]}", "x": 14, "y": (h - 29 * box) // 2, "boxsize": box}
+            return route.fulfill(json={"width": w, "height": h, "payload": [code, text] if "qr" in q["fields"][0].split(",") else [text]})
+        if path in ("/api/label/print", "/api/label/test"):
+            n = len(body.get("spools", [0]))
+            self.label |= {"seq": self.label["seq"] + 1, "total": n, "sent": 0 if self.label_error else n, "format": body.get("format", self.label["format"])}
+            self.label.pop("error", None)
+            if self.label_error:
+                self.label["error"] = self.label_error
+            self.label_polls = 1
             return route.fulfill(json={"ok": True})
         if path == "/api/light" and req.method == "GET":
             return route.fulfill(json=self.light)
@@ -493,6 +535,13 @@ def test_forms(browser):
     expect(page.get_by_text("Gespeichert.")).to_be_visible()
     assert dev.posts[-1][1]["ask_second"] is True and dev.posts[-1][1]["ask_place"] is False, dev.posts[-1]
     assert dev.posts[-1][1]["screen_off"] == 0 and "timezone" not in dev.posts[-1][1], dev.posts[-1]   # only its own fields
+    page.get_by_role("link", name="Spulen", exact=True).click()
+    page.get_by_label("Nummern gelöschter Spulen wieder vergeben").check()
+    expect(page.get_by_text("Entferne vorher")).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-numbers.png")
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    expect(page.get_by_text("Gespeichert.")).to_be_visible()
+    assert dev.posts[-1] == ("/api/config", {"reuse_numbers": True}), dev.posts[-1]
 
 
 def test_timezone(browser):
@@ -898,6 +947,85 @@ def test_follow_inventory(browser):
         other.spools.append(other.spools[1] | {"id": 6, "remaining_g": 50})
         other.generation += 1
         expect(p2.get_by_role("link", name=there).first).to_be_visible(timeout=6000)
+
+
+# Many spools: read in parts, shown in pages; search and sorting go over all of them. A change brings only itself.
+def test_pages(browser):
+    dev = Device()
+    dev.spools = [dev.spools[0] | {"id": i, "color_name": f"Farbe {i}"} for i in range(1, 251)]
+    asked = dev.spool_queries
+    page = open_page(browser, dev, "#inventory")
+    rows = page.locator("table.inv tbody tr")
+    pager = page.get_by_role("navigation", name="Seiten")
+    expect(page.get_by_text("250 von 250")).to_be_visible()
+    expect(rows).to_have_count(20)
+    assert asked == ["limit=100", "offset=100&limit=100", "offset=200&limit=100"], asked
+    expect(pager).to_contain_text("Seite 1 von 13")
+    expect(pager.get_by_role("button", name="Zurück")).to_be_disabled()
+    page.screenshot(path=f"{OUT}/flow-pages.png", full_page=True)
+    pager.get_by_role("button", name="Weiter").click()
+    expect(rows.first).to_contain_text("Farbe 21")
+    expect(pager).to_contain_text("(21–40)")
+    # Weighed elsewhere: only this spool is sent, the page stays.
+    dev.spools[24] = dev.spools[24] | {"remaining_g": 123}
+    dev.generation += 1
+    expect(rows.nth(4)).to_contain_text("123 g", timeout=6000)
+    assert asked[3:] == ["limit=100&since=100"], asked
+    expect(pager).to_contain_text("Seite 2 von 13")
+    # The search finds what is on another page and starts at the first one.
+    search = page.get_by_placeholder("Suchen (Material")
+    search.fill('"Farbe 24"')
+    expect(page.get_by_text("11 von 250")).to_be_visible()   # 24 and 240 to 249
+    expect(pager).to_have_count(0)
+    search.fill("")
+    page.get_by_role("columnheader", name="Nr").click()
+    expect(rows.first).to_contain_text("Farbe 250")
+    pager.get_by_label("je Seite").select_option("0")
+    expect(rows).to_have_count(250)
+    pager.get_by_label("je Seite").select_option("50")
+    expect(pager).to_contain_text("Seite 1 von 5")
+    page.reload()
+    expect(rows).to_have_count(50)   # remembered in this browser
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    pager.scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-pages-phone.png")
+    pager.get_by_role("button", name="Weiter").click()   # the new page starts below the header
+    count = page.get_by_text("250 von 250")
+    expect(count).to_be_in_viewport()
+    assert count.bounding_box()["y"] >= page.locator("header").first.bounding_box()["height"], count.bounding_box()
+
+
+# Materials as buttons above the list: one tap shows only this one, another tap (or "Alle") everything again.
+def test_materials(browser):
+    dev = Device()
+    dev.spools = [dev.spools[0] | {"id": i, "material": m, "archived": m == "TPU", "color_name": f"Farbe {i}"}
+                  for i, m in enumerate(["PLA"] * 25 + ["PETG"] * 3 + ["ABS", "TPU"], 1)]
+    page = open_page(browser, dev, "#inventory")
+    rows = page.locator("table.inv tbody tr")
+    group = page.get_by_role("group", name="Material")
+    expect(group.get_by_role("button")).to_have_text(["Alle", re.compile("ABS 1"), re.compile("PETG 3"), re.compile("PLA 25")])   # used up ones are not shown
+    page.get_by_role("navigation", name="Seiten").get_by_role("button", name="Weiter").click()
+    petg = group.get_by_role("button", name="PETG")
+    petg.click()
+    expect(rows).to_have_count(3)
+    expect(petg).to_have_attribute("aria-pressed", "true")
+    page.screenshot(path=f"{OUT}/flow-materials.png")
+    petg.click()
+    expect(rows).to_have_count(20)
+    group.get_by_role("button", name="ABS").click()
+    expect(rows).to_have_count(1)
+    page.get_by_label("Aufgebrauchte zeigen").check()
+    expect(group.get_by_role("button", name="TPU")).to_be_visible()
+    # Saved as a view, the material becomes part of the filter.
+    dev.prompt = "Nur ABS"
+    page.get_by_role("button", name="Ansicht merken").click()
+    expect(page.get_by_role("button", name="Nur ABS", exact=True)).to_be_visible()
+    expect(rows).to_have_count(1)
+    expect(group.get_by_role("button", name="Alle")).to_have_attribute("aria-pressed", "true")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    page.screenshot(path=f"{OUT}/flow-materials-phone.png")
 
 
 def test_saved_in_slot(browser):
@@ -1977,6 +2105,32 @@ def test_update_bar_input(browser):
     expect(page.locator("header .lamp")).to_have_class(re.compile("lost"), timeout=12000)
 
 
+# What was saved is no longer unsaved input: the page reloads by itself, even while the form is still open.
+def test_update_bar_saved(browser):
+    dev = Device()
+    page = open_page(browser, dev, "#settings/apis")
+    page.get_by_role("link", name="Home Assistant").click()
+    address = page.get_by_label("Adresse von Home Assistant")
+    save = page.locator("form").filter(has=address).get_by_role("button", name="Speichern")
+    bar = page.locator("header .bar")
+    address.fill("ha test")
+    save.click()   # refused: still unsaved
+    expect(page.get_by_text("Diese Adresse geht nicht.")).to_be_visible()
+    page.wait_for_timeout(4500)
+    dev.live = {"version": "9.9.8", "uptime_s": 7}
+    expect(bar.get_by_role("button", name="Neu laden")).to_be_visible(timeout=6000)
+    address.fill("ha.test:8123")
+    with page.expect_navigation(timeout=8000):
+        save.click()   # saved: nothing to lose any more
+    expect(bar).to_have_count(0)
+    address.fill("192.0.2.10")
+    save.click()
+    expect(page.get_by_text("Adresse gespeichert: 192.0.2.10:8123")).to_be_visible()
+    page.wait_for_timeout(4500)
+    with page.expect_navigation(timeout=8000):
+        dev.live = {"version": "9.9.9", "uptime_s": 7}
+
+
 def test_first_setup(browser):
     dev = Device(password_set=False)
     page = open_page(browser, dev)
@@ -2195,7 +2349,94 @@ def test_labels(browser):
     assert pdf_pages(page) == [(25, 40)], pdf_pages(page)
 
 
-TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_follow_inventory, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_info, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_first_setup, test_setup_code, test_status, test_safe_mode, test_theme, test_price, test_labels)
+# Labels through Home Assistant: set it up, choose, preview from the device, print, errors.
+def test_ha_labels(browser):
+    dev = Device()
+    dev.spools = [dev.spools[0] | {"id": i, "color_name": f"Farbe {i}"} for i in range(1, 27)]
+    page = open_page(browser, dev, "#inventory")
+    page.get_by_role("button", name="Etiketten").click()
+    dlg = page.get_by_role("dialog")
+    expect(dlg.get_by_text("Spulen: 26 von 26 ausgewählt")).to_be_visible()
+    expect(dlg.get_by_label("Papier").locator("option")).to_have_count(2)   # not set up: not offered
+    dlg.get_by_role("button", name="Schließen").last.click()
+    page.get_by_role("button", name="Einstellungen").click()
+    page.get_by_role("link", name="APIs").click()
+    page.get_by_role("link", name="Home Assistant").click()
+    code = page.get_by_label("Automation für Home Assistant")
+    hook = re.search(r'webhook_id: "(spulwart-[0-9a-f]{32})"', code.text_content()).group(1)
+    expect(page.get_by_role("button", name="Test senden")).to_have_count(0)
+    page.reload()
+    expect(code).to_contain_text(hook)   # may be in Home Assistant already
+    address = page.get_by_label("Adresse von Home Assistant")
+    save = page.locator("form").filter(has=address).get_by_role("button", name="Speichern")
+    address.fill("ha test")
+    save.click()
+    expect(page.get_by_text("Diese Adresse geht nicht.")).to_be_visible()
+    address.fill("ha.test:8123")
+    expect(address).to_have_attribute("maxlength", "255")
+    assert address.get_attribute("type") != "password"   # the ID stands readable above it anyway
+    save.click()
+    expect(page.get_by_text("Adresse gespeichert: ha.test:8123")).to_be_visible()
+    assert dev.posts[-1] == ("/api/label", {"url": f"ha.test:8123/api/webhook/{hook}"}), dev.posts[-1]
+    expect(address).to_have_value("")
+    page.get_by_role("button", name="Test senden").click()
+    expect(page.get_by_text("Kommt kein Etikett")).to_be_visible()
+    assert dev.posts[-1] == ("/api/label/test", {}), dev.posts[-1]
+    page.screenshot(path=f"{OUT}/flow-ha-labels.png", full_page=True)
+    page.reload()
+    expect(page.get_by_text("Adresse gespeichert")).to_be_visible()
+    expect(code).to_contain_text("DEINE-KENNUNG")   # the stored one is never shown again
+    expect(page.get_by_text("Die Kennung bleibt")).to_be_visible()
+    address.fill("192.0.2.10")   # only the address changes: no new ID, the device keeps its own
+    save.click()
+    expect(page.get_by_text("Adresse gespeichert: 192.0.2.10:8123")).to_be_visible()
+    assert dev.posts[-1] == ("/api/label", {"url": "192.0.2.10:8123"}), dev.posts[-1]
+    expect(code).to_contain_text("DEINE-KENNUNG")
+    # Print: more than 20 at once are refused, the size and the fields go along.
+    page.get_by_role("button", name="Inventar", exact=True).click()
+    page.get_by_role("button", name="Etiketten").click()
+    dlg.get_by_label("Papier").select_option(label="Etikettendrucker über Home Assistant")
+    expect(dlg.get_by_text("Höchstens 20 Spulen auf einmal.")).to_be_visible()
+    expect(dlg.get_by_role("button", name="Drucken")).to_be_disabled()
+    dlg.get_by_role("button", name="Keine").click()
+    for i in (3, 5):
+        dlg.get_by_role("checkbox", name=re.compile(f"^#{i} ")).check()
+    expect(dlg.get_by_role("img", name="Vorschau")).to_contain_text("#3")
+    dlg.get_by_label("Größe").select_option(label="40 × 20 mm")
+    dlg.get_by_label("Farbname").check()
+    dlg.get_by_label("Druckdichte").select_option("4")
+    dlg.get_by_label("Exemplare").fill("2")
+    page.wait_for_timeout(400)
+    page.screenshot(path=f"{OUT}/flow-ha-label-print.png")
+    dlg.get_by_role("button", name="Drucken").click()
+    expect(dlg.get_by_text("An Home Assistant gesendet: 2")).to_be_visible()
+    sent = [b for p, b in dev.posts if p == "/api/label/print"][-1]
+    assert sent == {"spools": [3, 5], "copies": 2, "format": {"w": 40, "h": 20, "density": 4, "fields": ["qr", "number", "material", "color"]}}, sent
+    page.wait_for_function("true")
+    assert dev.store["views"]["label"]["kind"] == "ha" and dev.store["views"]["label"]["w"] == 50, dev.store   # the roll for the browser stays
+    dev.label_error = "label_connect"
+    dlg.get_by_role("button", name="Drucken").click()
+    expect(dlg.get_by_text("Unter dieser Adresse antwortet kein Home Assistant.")).to_be_visible()
+    dlg.get_by_label("Größe").select_option(label="eigene Größe")
+    dlg.get_by_label("Breite mm").fill("60")   # wider than the printer
+    dlg.get_by_role("button", name="Drucken").click()
+    page.wait_for_timeout(200)
+    assert len([1 for p, _ in dev.posts if p == "/api/label/print"]) == 2
+    dlg.get_by_role("button", name="Schließen").last.click()
+    # Next time it is chosen again; removed, it is no longer offered.
+    page.get_by_role("row").filter(has_text="Farbe 7").get_by_role("button", name="Bearbeiten").click()
+    page.get_by_role("button", name="Etikett", exact=True).click()
+    one = page.get_by_role("dialog").last
+    expect(one.get_by_label("Papier")).to_have_value("ha")
+    expect(one.get_by_label("Größe")).to_have_value("40x20")
+    dev.label |= {"on": False, "url_set": False}
+    page.reload()
+    page.get_by_role("button", name="Etiketten").click()
+    expect(dlg.get_by_text("Spulen: 26 von 26 ausgewählt")).to_be_visible()
+    expect(dlg.get_by_label("Papier")).to_have_value("roll")
+
+
+TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_follow_inventory, test_pages, test_materials, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_info, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_update_bar_saved, test_first_setup, test_setup_code, test_status, test_safe_mode, test_theme, test_price, test_labels, test_ha_labels)
 
 
 def run(test):

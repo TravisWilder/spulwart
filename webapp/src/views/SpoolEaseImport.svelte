@@ -1,6 +1,7 @@
 <script>
   // Import of a SpoolEase inventory: read, preview, then append.
   import { api, upload, session } from '../lib/api.svelte.js';
+  import { fetchSpools } from '../lib/live.svelte.js';
   import { t } from '../lib/i18n.svelte.js';
   import Swatches from './Swatches.svelte';
   import { convert, toJsonl } from '../lib/spoolease.js';
@@ -27,7 +28,7 @@
   async function prepare(src) {
     result = null;
     if (src.db === null) { msg = { text: t('se_no_db'), ok: false }; return; }
-    const r = await api('/api/spools');
+    const r = await fetchSpools();
     if (!r.ok) { msg = { text: `${t('failed')} ${t(r.data.error || String(r.status))}`, ok: false }; return; }
     const labels = { rack: t('se_rack'), bay: t('se_bay'), shelf: t('se_shelf'), position: t('se_position'), container: t('se_container') };
     result = convert({ ...src, existing: r.data.spools, labels });

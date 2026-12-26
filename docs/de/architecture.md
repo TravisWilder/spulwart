@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.44.11; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.45.0; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -29,7 +29,7 @@ Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) 
 | Compiler | GCC 15.2, auf Geschwindigkeit optimiert (`-O2`) |
 | Touch-Oberfläche | LVGL 9 |
 | Weboberfläche | Svelte 5, eine einzige Datei in der Firmware |
-| Größe des Images | rund 2,6 MB, 43 Prozent der Partition sind noch frei |
+| Größe des Images | rund 2,6 MB, 42 Prozent der Partition sind noch frei |
 
 ## Das Firmware-Image
 
@@ -130,7 +130,7 @@ Hinter diesen Teilen steckt keine Bibliothek:
 - **Drucker:** Deutung der Berichte, Befehle und Unterschriften, aufgesetzt auf die MQTT-Bibliothek
 - **Steckdose und Regallicht:** die Schnittstellen von Shelly und WLED
 - **WLAN über USB:** das offene Protokoll [Improv](https://www.improv-wifi.com/serial/)
-- **Etiketten:** QR-Codes nach ISO/IEC 18004 im Browser
+- **Etiketten:** QR-Codes nach ISO/IEC 18004 im Browser. Für den Druck über Home Assistant berechnet `core/label` das ganze Etikett
 
 ## Quelltext
 
@@ -184,7 +184,7 @@ Oft gibt es an beiden Stellen Dateien mit demselben Namen: `core/plug.hpp` kennt
 | `inventory` | Spulen und Lagerorte im Arbeitsspeicher und im Flash |
 | `nfc`, `scale` | Leser und Waage. `core/weigh` entscheidet, ob ein Gewicht zur Spule passt, `core/health` erkennt Störungen von Leser und Waage |
 | `spooltypes` | Eigene Spulenarten und bekannte Leergewichte |
-| `plug`, `light`, `ha` | Steckdose, Regallicht, Home Assistant |
+| `plug`, `light`, `ha`, `labels` | Steckdose, Regallicht, Home Assistant, Etiketten an Home Assistant |
 | `ui`, `i18n` | Touch-Oberfläche und ihre Texte |
 | `web`, `web_*`, `apikeys` | Webserver, eine Datei je Gebiet der Schnittstelle, Zugriffsschlüssel |
 | `ota`, `updater` | Firmware schreiben, Update von den Releases oder aus eigener Quelle |
@@ -219,6 +219,7 @@ Touch-Oberfläche, Leser und Waage laufen auf Kern 1, das WLAN und die meisten N
 | `ha` | 0 | 3 | 6 KB | Home Assistant, nur wenn ein Broker eingetragen ist, dazu ein eigener MQTT-Task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Steckdosen, nur wenn eine eingerichtet ist |
 | `light` | 0 | 3 | 6 KB, PSRAM | Regallicht, nur bei Gebrauch |
+| `labels` | beliebig | 3 | 10 KB, PSRAM | Etiketten an Home Assistant, ab dem ersten Etikett |
 | `improv` | beliebig | 3 | 5 KB | WLAN über USB, nur bis ein Netz gespeichert ist |
 | `care` | 0 | 1 | 6 KB, PSRAM | Trocknung je Spule, ein Blick je Minute |
 | `backup` | 0 | 2 | 6 KB | SD-Karte, nur wenn eine steckt |
@@ -259,6 +260,7 @@ Jede Änderung am Inventar hängt zuerst eine Zeile an das Protokoll an. Nach 20
 | Steckdose (Shelly) | zur Steckdose | HTTP | Passwort der Steckdose, unverschlüsselt |
 | Regallicht (WLED) | zum Licht | HTTP | keiner |
 | Home Assistant | zum Broker | MQTT, üblich Port 1883 | Benutzer und Passwort, unverschlüsselt |
+| Etiketten | zu Home Assistant | HTTP oder HTTPS, Webhook | geheime Kennung in der Adresse, bei HTTPS verschlüsselt ohne Prüfung des Zertifikats |
 | Name `spulwart.local` | im eigenen Netz | mDNS | keiner |
 | Uhrzeit | zu `pool.ntp.org` | SNTP | keiner |
 | Update | zu den Releases des Projekts bei GitHub oder zur Adresse, die du einträgst | HTTPS | TLS und Unterschrift |
@@ -286,10 +288,11 @@ Ins Internet führen nur die Uhrzeit und das Update: Einmal am Tag fragt das Ger
 
 ## Web-App
 
-- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 533 KB. Gepackt belegt sie 170 KB im Image, und so liefert das Gerät sie auch aus.
+- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 546 KB. Gepackt belegt sie 173 KB im Image, und so liefert das Gerät sie auch aus.
 - **Nichts von außen:** keine Schriften, Skripte oder Bilder von anderen Servern.
 - **Aktuelle Werte:** Die Seite fragt sie regelmäßig ab, je nach Seite alle 1 bis 5 Sekunden, und pausiert, solange sie verdeckt ist. WebSockets gibt es nicht.
 - **Schnittstelle:** JSON unter `/api/`. Der Teil, der eigenen Programmen offensteht, ist als OpenAPI 3.1 beschrieben; herunterladen kannst du die Beschreibung vom Gerät unter `/api/openapi.json`.
+- **Spulenliste in Teilen:** `/api/spools?offset=0&limit=20` liefert eine Seite, `?since=<generation>` nur die Änderungen seit einer früheren Antwort. So lädt der Browser das Inventar einmal und danach nur einzelne Spulen; das Gerät kopiert nie die ganze Liste.
 
 ## Bauen und Testen
 

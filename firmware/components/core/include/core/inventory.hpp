@@ -12,6 +12,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,13 +28,16 @@ const char *result_name(Result r);
 
 class Inventory {
 public:
-    using List = std::vector<Spool, PsramAlloc<Spool>>;
+    // In blocks, not in one piece: a vector needs up to three times the room while it grows.
+    using List = std::deque<Spool, PsramAlloc<Spool>>;
     using LocList = std::vector<Location, PsramAlloc<Location>>;
-    static constexpr size_t kMaxSpools = 2000;
+    static constexpr size_t kMaxSpools = 1000;   // 0.75 MB of the PSRAM; twice that while importing
+    static constexpr size_t kMaxStored = 2000;   // what is stored already is read in any case
     static constexpr size_t kMaxLocations = 100;
 
-    // New spool; assigns the ID. s.id is overwritten.
-    Result add(Spool &s, int64_t now);
+    // New spool; assigns the ID. s.id is overwritten. Without `blocked` a number is never given out twice. With it
+    // the lowest free one is taken, except for the numbers in it (still in use elsewhere).
+    Result add(Spool &s, int64_t now, const std::vector<uint32_t> *blocked = nullptr);
     // Replaces the spool with the same ID; created is kept.
     // A different gross weight is a new weighing: consumption starts at zero again, unless
     // weighing_undone says that s brings back an earlier weight together with its consumption.
@@ -43,7 +47,7 @@ public:
     Result remove(uint32_t id);
     // Split one spool off the stock `id`; tag (may be empty) goes to the new spool.
     // The rest stays a stock; when one spool is left, it becomes a normal spool.
-    Result split(uint32_t id, const char *tag, int64_t now, Spool &out);
+    Result split(uint32_t id, const char *tag, int64_t now, Spool &out, const std::vector<uint32_t> *blocked = nullptr);
     // Insert or replace without checks (loading, log, import).
     Result put_raw(const Spool &s);
     void clear();
@@ -87,8 +91,12 @@ public:
     // Store: set location and place, out = false. place 0 = choose the place automatically
     // (its own place is kept, otherwise the lowest free one).
     Result store(uint32_t spool, const char *location, uint16_t place, int64_t now);
+    // A spool marked as used up is in use again. It is not in storage; its place is only kept if it is
+    // still free, and a rest of 0 g becomes "unknown" until it is weighed.
+    Result reuse(uint32_t spool, int64_t now);
 
 private:
+    uint32_t free_number(const std::vector<uint32_t> &blocked) const;   // below next_id_, 0 = none
     Spool *find_mut(uint32_t id);
     int location_index(const char *name) const;
     Result check_place(Spool &s, const Spool *cur) const;

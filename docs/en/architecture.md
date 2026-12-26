@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.44.11; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.45.0; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -29,7 +29,7 @@ Source code, tests and documentation were created with the help of artificial in
 | Compiler | GCC 15.2, optimized for speed (`-O2`) |
 | Touch interface | LVGL 9 |
 | Web interface | Svelte 5, one single file inside the firmware |
-| Image size | about 2.6 MB, 43 percent of the partition is still free |
+| Image size | about 2.6 MB, 42 percent of the partition is still free |
 
 ## The firmware image
 
@@ -130,7 +130,7 @@ There is no library behind these parts:
 - **Printer:** interpretation of the reports, commands and signatures on top of the MQTT library
 - **Smart plug and shelf light:** the interfaces of Shelly and WLED
 - **Wi-Fi over USB:** the open protocol [Improv](https://www.improv-wifi.com/serial/)
-- **Labels:** QR codes according to ISO/IEC 18004 in the browser
+- **Labels:** QR codes according to ISO/IEC 18004 in the browser. For printing through Home Assistant, `core/label` calculates the whole label
 
 ## Source code
 
@@ -184,7 +184,7 @@ Often there are files with the same name in both places: `core/plug.hpp` knows t
 | `inventory` | Spools and locations in memory and on flash |
 | `nfc`, `scale` | Reader and scale. `core/weigh` decides whether a weight fits the spool, `core/health` detects faults of reader and scale |
 | `spooltypes` | Your own spool types and known empty weights |
-| `plug`, `light`, `ha` | Smart plug, shelf light, Home Assistant |
+| `plug`, `light`, `ha`, `labels` | Smart plug, shelf light, Home Assistant, labels to Home Assistant |
 | `ui`, `i18n` | Touch interface and its texts |
 | `web`, `web_*`, `apikeys` | Web server, one file per area of the API, access keys |
 | `ota`, `updater` | Write firmware, update from the releases or an own source |
@@ -219,6 +219,7 @@ The touch interface, reader and scale run on core 1, Wi-Fi and most network serv
 | `ha` | 0 | 3 | 6 KB | Home Assistant, only if a broker is entered, plus its own MQTT task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Smart plugs, only if one is set up |
 | `light` | 0 | 3 | 6 KB, PSRAM | Shelf light, only when used |
+| `labels` | any | 3 | 10 KB, PSRAM | Labels to Home Assistant, from the first label on |
 | `improv` | any | 3 | 5 KB | Wi-Fi over USB, only until a network is stored |
 | `care` | 0 | 1 | 6 KB, PSRAM | Drying per spool, one look per minute |
 | `backup` | 0 | 2 | 6 KB | SD card, only if one is inserted |
@@ -259,6 +260,7 @@ Every change to the inventory first adds one line to the log. After 200 lines Sp
 | Smart plug (Shelly) | to the plug | HTTP | Password of the plug, no encryption |
 | Shelf light (WLED) | to the light | HTTP | none |
 | Home Assistant | to the broker | MQTT, port 1883 by default | User and password, no encryption |
+| Labels | to Home Assistant | HTTP or HTTPS, webhook | secret ID in the address, with HTTPS encrypted without checking the certificate |
 | Name `spulwart.local` | on the local network | mDNS | none |
 | Time | to `pool.ntp.org` | SNTP | none |
 | Update | to the project's releases on GitHub, or to the address you enter | HTTPS | TLS and signature |
@@ -286,10 +288,11 @@ Only the time and the update lead to the internet: once a day the device asks fo
 
 ## Web app
 
-- **One file:** Vite packs script and styles into a single HTML file of about 533 KB. Compressed it takes 170 KB in the image, and the device delivers it that way.
+- **One file:** Vite packs script and styles into a single HTML file of about 546 KB. Compressed it takes 173 KB in the image, and the device delivers it that way.
 - **Nothing from outside:** no fonts, scripts or images from other servers.
 - **Current values:** the page asks for them regularly, every 1 to 5 seconds depending on the page, and pauses while it is hidden. There are no WebSockets.
 - **API:** JSON under `/api/`. The part that is open to your own programs is described as OpenAPI 3.1; you can download it from the device at `/api/openapi.json`.
+- **Spool list in parts:** `/api/spools?offset=0&limit=20` returns one page, `?since=<generation>` only the changes since an earlier answer. The browser loads the inventory once and after that only single spools; the device never copies the whole list.
 
 ## Build and tests
 
