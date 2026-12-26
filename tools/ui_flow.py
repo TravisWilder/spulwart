@@ -1594,6 +1594,8 @@ def test_usage(browser):
     rows = page.locator(".usage-hist li")
     expect(rows).to_have_count(3)
     expect(rows.first).to_contain_text("Zeit unbekannt")
+    dev.history[2]["name"] = ""      # started from the printer's storage, file not found
+    expect(rows.nth(2)).to_contain_text("Druck ohne Namen", timeout=8000)
     left = [rows.nth(i).locator(".what").bounding_box()["x"] for i in range(3)]
     assert max(left) - min(left) < 1, left   # one column
     expect(page.get_by_text("Extern", exact=True)).to_be_visible()
@@ -1853,6 +1855,13 @@ def test_slot_dialog(browser):
     expect(trays.nth(0)).not_to_contain_text("455 g")
     # Without a spool there is nothing to exchange: the tile itself opens the list.
     expect(page.get_by_role("button", name="A1: Andere Spule zuweisen")).to_have_count(0)
+    # A spool that lies in an AMS HT without being fed: shown like any other, with a note instead of its color.
+    dev.tray_more = {3: {"loaded": False, "present": False, "unfed": True, "spool_id": 2, "spool_g": 800, "spool_full": 1000, "spool_color": "Blau"}}
+    expect(trays.nth(3)).to_contain_text(re.compile(r"800 g\s*PETG\s*nicht eingefädelt"), timeout=6000)
+    page.screenshot(path=f"{OUT}/flow-slot-unfed.png")
+    dev.tray_more = {3: {"loaded": False, "present": False, "spool_id": 2}}      # assigned, but not inserted yet
+    expect(trays.nth(3)).to_contain_text("leer", timeout=6000)
+    dev.tray_more = {}
     # Tapping a spool edits it right here; closing or saving leads back to the status.
     trays.nth(1).click()
     expect(page.get_by_label("Farbname")).to_have_value("Blau")
@@ -2032,6 +2041,11 @@ def test_status(browser):
     expect(page.get_by_title("Düse links")).to_have_text("L")
     # Header of the printer: state and temperatures, without a box for a print that does not exist.
     expect(page.locator(".facts")).to_contain_text(re.compile(r"Düse L 31°\s*Düse R 30°\s*Bett 28°\s*Kammer 27°"))
+    # What is heating shows its target, too; 0 or missing means that the heater is off.
+    more = dev.printer_more
+    dev.printer_more = more | {"targets": {"nozzle_right": 220, "bed": 55}}
+    expect(page.locator(".facts")).to_contain_text(re.compile(r"Düse L 31°\s*Düse R 30 / 220°\s*Bett 28 / 55°\s*Kammer 27°"), timeout=6000)
+    dev.printer_more = more
     expect(page.locator(".head .state")).to_have_text("bereit")
     expect(page.locator(".job")).to_have_count(0)
     # Slots: how full, number and weight, name of the color; without a spool the way to assign one.

@@ -89,6 +89,12 @@ void assign(uint16_t slot, uint32_t spool)
 }
 uint32_t previous(uint16_t slot) { return fake::prev.count(slot) ? fake::prev[slot] : 0; }
 bool reserved(uint16_t) { return false; }
+bool unfed(uint16_t slot, char *material, size_t cap)
+{
+    const core::Spool *s = core::slot::ht(slot) ? fake::invent->find(spool_in(slot)) : nullptr;
+    if (s != nullptr && material != nullptr) strlcpy(material, s->material, cap);
+    return s != nullptr;
+}
 void forget_spool(uint32_t spool) { staging::forget(spool); }
 bool tray(uint16_t slot, state::Tray &out)
 {
@@ -1297,6 +1303,28 @@ int main(int argc, char **argv)
         with([](state::Printer &p) { p.units[1].humidity_pct = 39; });
         CHECK(ui::g_dry_temp == 50 && on_card("39 %"));
         ui::close_card();
+        // AMS HT with a spool whose filament is not in the feeder: the printer calls the slot empty, the material of
+        // the spool sets the limit all the same. Nothing assigned: a spool can be chosen, but nothing is sent.
+        {
+            const state::Tray before = state::get(0).printer.units[3].trays[0];
+            const uint16_t ht = ams::key(0, 128, 0);
+            with([](state::Printer &p) { p.units[3].trays[0] = {.id = 0, .present = 0}; });
+            tap_slot(ht);
+            CHECK(on_card(i18n::tr(i18n::kEmptySlot)) && fully_visible(i18n::tr(i18n::kChooseSpool)) && !on_card(i18n::tr(i18n::kSlotUnfed)));
+            ui::close_card();
+            CHECK(tap(ui::g_main, "AMS HT-A") && !on_card("50 °C"));
+            ui::close_card();
+            ams::assign(ht, pla);
+            run(600);
+            tap_slot(ht);
+            CHECK(on_card(i18n::tr(i18n::kSlotUnfed)) && fully_visible(i18n::tr(i18n::kUnassign)) && !on_card(i18n::tr(i18n::kSetAtPrinter)));
+            shot(de ? "48a-nicht-eingefaedelt-de" : "48a-nicht-eingefaedelt-en");
+            ui::close_card();
+            CHECK(tap(ui::g_main, "AMS HT-A") && on_card("45 °C") && on_card("50 °C") && on_card("PLA"));
+            ui::close_card();
+            ams::assign(ht, 0);
+            with([&](state::Printer &p) { p.units[3].trays[0] = before; });
+        }
         // Choosing a slot: names as on the printer, the widest one fits into its column.
         ui::open_picker(1);
         run(80);

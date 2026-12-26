@@ -414,6 +414,7 @@ enum Key : uint16_t {
     kSafeText,
     kSafeLeave,
     kPickNew,
+    kSlotUnfed,
     kKeyCount
 };
 

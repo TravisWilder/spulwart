@@ -59,6 +59,7 @@ void put_slot(JsonObject o, const state::Tray &t, uint16_t slot, const core::Inv
     o["name"] = name;
     o["loaded"] = t.loaded;
     if (t.present >= 0) o["present"] = t.present == 1;   // inserted, even if the printer does not know the spool
+    if (!t.filled() && ams::unfed(slot)) o["unfed"] = true;   // its spool lies in an AMS HT, not in the feeder
     if (slot == active) o["active"] = true;   // filament is loaded in the extruder
     if (t.loaded) {
         char color[8];

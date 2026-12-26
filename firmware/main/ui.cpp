@@ -22,6 +22,7 @@
 #include "core/ndef.hpp"
 #include "core/pick.hpp"
 #include "core/scale.hpp"
+#include "core/vacant.hpp"
 #include "core/weigh.hpp"
 #include "autodry.hpp"
 #include "drying.hpp"
@@ -2459,6 +2460,7 @@ void open_slot_card(uint16_t slot, const state::Tray &t)
     const bool offer = has_bambu && bi.spool == 0;
     // External spool holders don't report whether a spool is present: always offer selecting and setting.
     const bool usable = t.filled() || core::slot::external(slot);
+    const bool choose = usable || core::vacant::may_lie(slot);   // may lie in an AMS HT without being fed
     lv_obj_t *card = open_card(CardKind::Slot, offer ? kWarn : (known ? kAccent : kDim));
     lv_obj_t *c = card_body(card);
     g_card_slot = slot;
@@ -2473,7 +2475,7 @@ void open_slot_card(uint16_t slot, const state::Tray &t)
             snprintf(buf, sizeof(buf), "%s  ·  %s", name, t.material);
         }
     } else {
-        snprintf(buf, sizeof(buf), "%s  ·  %s", name, tr(t.filled() ? i18n::kSlotUnset : i18n::kEmptySlot));
+        snprintf(buf, sizeof(buf), "%s  ·  %s", name, tr(t.filled() ? i18n::kSlotUnset : ams::unfed(slot) ? i18n::kSlotUnfed : i18n::kEmptySlot));
     }
     label(c, buf, &sw_font_14, kDim);
     if (g_assigned_spool != 0) {
@@ -2521,7 +2523,7 @@ void open_slot_card(uint16_t slot, const state::Tray &t)
         if (!bambu::candidates(slot, 1).empty()) acts[n++] = {tr(i18n::kBambuAssign), open_bambu_picker};
     }
     if (known && usable && can_write) acts[n++] = {tr(i18n::kSetAtPrinter), on_set_at_printer, kAccent};
-    if (!offer && usable) {
+    if (!offer && choose) {
         acts[n++] = {tr(known ? i18n::kOtherSpool : i18n::kChooseSpool), open_slot_spool_picker, known ? kLine : kAccent};
     }
     if (known) acts[n++] = {tr(i18n::kUnassign), on_unassign};
@@ -5190,14 +5192,15 @@ uint32_t dry_sig(const state::Printer &p)
     sig_val(h, p.can_write);
     const state::Unit *u = drying::find(p, g_dry_unit);
     if (u == nullptr) return h;
-    const core::dry::Plan plan = drying::plan(*u);
+    const drying::Load load(g_shown_printer, *u);
+    const core::dry::Plan plan = drying::plan(*u, load);
     const int temp = std::isnan(u->temp_c) ? -1000 : static_cast<int>(u->temp_c);
     for (int v : {temp, u->humidity_pct, u->dry_min, int{u->dry_temp}, int{u->dry_hours}, int{u->dry_reasons}, plan.temp, plan.hours,
                   plan.max_temp, plan.limit_tray}) {
         sig_val(h, v);
     }
     for (int i = 0; i < u->tray_count; i++) {   // only the material in the slot that sets the limit is named
-        if (u->trays[i].id == plan.limit_tray) sig_str(h, u->trays[i].loaded ? u->trays[i].material : "?");
+        if (u->trays[i].id == plan.limit_tray) sig_str(h, load.material(plan.limit_tray));
     }
     return h;
 }
@@ -5322,7 +5325,8 @@ void show_dry_card(const state::Printer &p)
         }
         if (online && p.can_write) acts[na++] = {tr(i18n::kDryStop), on_dry_send, kBad};
     } else {
-        const core::dry::Plan plan = drying::plan(*u);
+        const drying::Load load(g_shown_printer, *u);
+        const core::dry::Plan plan = drying::plan(*u, load);
         if (g_dry_temp == 0) g_dry_temp = plan.temp, g_dry_hours = plan.hours;
         g_dry_temp = std::clamp(g_dry_temp, core::dry::kMinTemp, plan.max_temp);
         g_dry_hours = std::clamp(g_dry_hours, core::dry::kMinHours, core::dry::kMaxHours);
@@ -5340,7 +5344,7 @@ void show_dry_card(const state::Printer &p)
             if (t.id != plan.limit_tray) continue;
             char where[16];
             ams::short_name(ams::key(g_shown_printer, u->id, t.id), where, sizeof(where));
-            if (t.loaded) snprintf(buf, sizeof(buf), tr(i18n::kDryLimit), plan.max_temp, where, t.material);
+            if (const char *m = load.material(t.id); m[0] != '\0') snprintf(buf, sizeof(buf), tr(i18n::kDryLimit), plan.max_temp, where, m);
             else snprintf(buf, sizeof(buf), tr(i18n::kDryLimitUnknown), plan.max_temp, where);
             wrapped_label(buf, &sw_font_14, kDim);
         }

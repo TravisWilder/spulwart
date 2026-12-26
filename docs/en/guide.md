@@ -285,6 +285,8 @@ Tap **No.** on the display and enter its number.
 
 Only the AMS 2 Pro and AMS HT can do this, some models only with their own power adapter. It needs the write access from step 4.
 
+**AMS HT, so that the spool turns:** put it in without feeding the filament. The printer then reports the slot as empty. Assign the spool to it all the same: tap slot HT-A, then scan or choose it. It is shown there as **not fed in**, and Spulwart knows its material and enters the date after drying. The assignment stays until you feed the filament. If you had to pull the filament out for drying first, assign the spool once more afterwards. If you take it out again without feeding it, store it or clear the assignment. _(not yet tested on the device)_
+
 ![Drying in AMS-A: 45 °C, 12 hours, at most 50 °C because of PLA.](img/d-drying.png)
 
 > [!WARNING]
@@ -297,7 +299,7 @@ Spulwart can watch the humidity in the AMS units and dry the damp ones. Without 
 1. Under **Settings → Printer**, open your printer's tab and switch on the monitoring at **Automatic drying**. The target depends on the material: 30 % for PLA, ABS and ASA, 20 % for everything else. You can change it for each AMS or leave an AMS out.
 2. Spulwart judges right away when you switch this on: every AMS at least 10 percentage points above its target is shown as too damp on the display and on the **Status** page. After that, it has to stay that way for an hour, so that a briefly opened lid triggers nothing. **Status** names the time at which the suggestion will come.
 3. Tap the notice, then **Approve**. Spulwart starts one AMS after another and lets several dry at the same time if the printer reports enough power. The AMS HT always has its own power supply; the printer powers one AMS 2 Pro, and according to Bambu Lab every further one needs its own adapter. If adapters are on a Shelly, [Spulwart switches it as well](#switching-the-power-adapters-of-the-ams).
-4. Drying goes in stages, so that no AMS heats longer than needed: a stage takes half as long as manual drying suggests, usually 6 hours instead of 12. Then the AMS cools down for at least two hours, and Spulwart measures. Only if the target is not reached yet does the next stage follow. Meanwhile it is already the next AMS's turn if there is not enough power for all of them.
+4. Drying goes in stages, so that no AMS heats longer than needed: a stage takes half as long as manual drying suggests, usually 6 hours instead of 12. Then the AMS cools down for at least two hours, and Spulwart measures. Only if the target is not reached yet does the next stage follow. Meanwhile it is already the next AMS's turn if there is not enough power for all of them. If you stop a drying right after the start, before the AMS gets warm, there is no cooling down, and you can approve it again at once.
 5. If the target is not reached after four stages, more heating does not help: replace the desiccant and check the lid.
 
 **During a print** Spulwart only dries AMS units from which that print takes no filament. If a print needs an AMS that Spulwart is drying, Spulwart ends the drying there and continues it after the print. Whether an AMS can heat during a print depends on the printer and its firmware (H2C from 01.02.00.00 according to Bambu Lab); if it cannot, Spulwart waits until the end. _(not yet tested on the device)_

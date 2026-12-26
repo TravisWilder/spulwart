@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.44.5; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.44.11; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -216,7 +216,7 @@ Touch-Oberfläche, Leser und Waage laufen auf Kern 1, das WLAN und die meisten N
 | MQTT | beliebig | 5 | 10 KB | Berichte empfangen, ein Task je Drucker |
 | `prn_write` | beliebig | 4 | 12 KB, PSRAM | Befehle unterschreiben und senden |
 | Webserver | 0 | 5 | 10 KB | Web-App und Schnittstelle |
-| `ha` | 0 | 3 | 6 KB | Home Assistant, dazu ein eigener MQTT-Task |
+| `ha` | 0 | 3 | 6 KB | Home Assistant, nur wenn ein Broker eingetragen ist, dazu ein eigener MQTT-Task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Steckdosen, nur wenn eine eingerichtet ist |
 | `light` | 0 | 3 | 6 KB, PSRAM | Regallicht, nur bei Gebrauch |
 | `improv` | beliebig | 3 | 5 KB | WLAN über USB, nur bis ein Netz gespeichert ist |
@@ -309,6 +309,8 @@ Alle Bauschritte laufen in Containern. Außer Docker muss nichts installiert sei
 | `display` | Die echte `ui.cpp` mit LVGL am PC: spielt Bedienungen durch und speichert Bilder |
 | `scale` | Die echte `scale.cpp` mit einer simulierten Wägezelle |
 | `plug` | Die echte `plug.cpp` gegen simulierte Shellys |
+| `ha` | Die echte `ha.cpp` gegen einen simulierten Broker |
+| `slots` | Die echten `ams.cpp`, `care.cpp`, `slotset.cpp` und `staging.cpp` mit einem simulierten Drucker: wie lange eine Spule zugeordnet bleibt, auch über einen Neustart |
 | `settings` | Die echte `settings.cpp`: Nach dem Löschen der Einrichtung steht kein Passwort und kein Schlüssel mehr im Flash |
 | `ota` | Die echte `ota.cpp` mit einem simulierten Flash: Das Image kommt Byte für Byte an, der Fortschritt läuft gleichmäßig |
 | `web` | Bau, `svelte-check` und Tests der Logik der Web-App |

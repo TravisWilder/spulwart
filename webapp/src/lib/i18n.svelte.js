@@ -1,6 +1,9 @@
 // Texts of the web app in German and English. The code contains only keys.
 const T = {
   de: {
+    usage_unnamed: "Druck ohne Namen",
+    slot_unfed: "nicht eingefädelt",
+    slot_unfed_hint: "Die Spule liegt im AMS HT, ihr Filament ist nicht eingefädelt. So dreht sie sich beim Trocknen.",
     slot_edit: "Spule bearbeiten",
     set_adapter: "Netzteil {u}",
     adapter_own: "Hat ein eigenes Netzteil",
@@ -926,6 +929,9 @@ const T = {
     jobs: { IDLE: 'bereit', PREPARE: 'Vorbereitung', RUNNING: 'druckt', PAUSE: 'pausiert', FINISH: 'fertig', FAILED: 'bereit', SLICING: 'slict' },
   },
   en: {
+    usage_unnamed: "Print without a name",
+    slot_unfed: "not fed in",
+    slot_unfed_hint: "The spool lies in the AMS HT, its filament is not fed in. That way it turns while drying.",
     slot_edit: "Edit the spool",
     set_adapter: "Power adapter {u}",
     adapter_own: "Has a power adapter of its own",

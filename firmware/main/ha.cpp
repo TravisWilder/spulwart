@@ -28,6 +28,7 @@
 #include "json_alloc.hpp"
 #include "mqtt_client.h"
 #include "net.hpp"
+#include "safemode.hpp"
 #include "settings.hpp"
 #include "state.hpp"
 #include "psram.hpp"
@@ -44,6 +45,9 @@ constexpr uint32_t kNotifyDisconnected = 1u << 4;
 constexpr int kTickMs = 2000;
 constexpr int64_t kRefreshUs = 300LL * 1000 * 1000;   // send again after 5 min at the latest
 
+// The task (6 KB of internal RAM) exists only while a broker is configured. g_task_mu is held while it is created
+// and while it decides to end, so that no change of the settings gets lost in between.
+std::mutex g_task_mu;
 TaskHandle_t g_task = nullptr;
 std::mutex g_mu;
 Status g_status;
@@ -624,17 +628,30 @@ bool run(const Config &c)
     return remove;
 }
 
-void task(void *)
+// No broker configured any more: true = nothing new has arrived, the task ends.
+bool finish()
 {
-    g_work = static_cast<Work *>(heap_caps_malloc(sizeof(Work), MALLOC_CAP_SPIRAM));
-    if (g_work == nullptr) {
-        ESP_LOGE(TAG, "out of memory");
-        vTaskDelete(nullptr);
-        return;
-    }
-    new (g_work) Work();
+    std::lock_guard<std::mutex> lock(g_task_mu);
+    uint32_t bits = 0;
+    xTaskNotifyWait(0, UINT32_MAX, &bits, 0);
+    if ((bits & kNotifyReload) != 0) return false;   // changed again in the meantime: look at the settings once more
+    set_link(Link::Off);
+    g_work->~Work();
+    heap_caps_free(g_work);
+    g_work = nullptr;
+    g_task = nullptr;   // from now on reload() starts a new one
+    return true;
+}
+
+// Runs until the broker is removed from the settings.
+void serve()
+{
     for (;;) {
         const Config c = load_config();
+        if (c.host.empty()) {
+            if (finish()) return;
+            continue;
+        }
         {
             std::lock_guard<std::mutex> lock(g_mu);
             strlcpy(g_status.node, c.node.c_str(), sizeof(g_status.node));
@@ -642,24 +659,14 @@ void task(void *)
         }
         g_work->last_state.clear();
         g_work->slots.clear();
-        if (c.host.empty()) {
-            set_link(Link::Off);
-            uint32_t bits = 0;
-            while (!(bits & (kNotifyReload | kNotifyRemove))) xTaskNotifyWait(0, UINT32_MAX, &bits, portMAX_DELAY);
-            continue;
-        }
         set_link(Link::WaitingForNetwork);
-        bool reload = false;
-        while (!net::wait_connected(pdMS_TO_TICKS(1000))) {
-            uint32_t bits = 0;
-            if (xTaskNotifyWait(0, 0, &bits, 0) == pdTRUE && (bits & (kNotifyReload | kNotifyRemove))) {
-                reload = true;
-                break;
-            }
-        }
-        if (reload) {
-            uint32_t bits = 0;
+        // Take the bits right away: they are only cleared together with a new notification. Looking first and clearing
+        // with a second call leaves them behind, and finish() would take them for a new change again and again.
+        uint32_t bits = 0;
+        while (!(bits & (kNotifyReload | kNotifyRemove)) && !net::wait_connected(pdMS_TO_TICKS(1000))) {
             xTaskNotifyWait(0, UINT32_MAX, &bits, 0);
+        }
+        if (bits & (kNotifyReload | kNotifyRemove)) {
             if (bits & kNotifyRemove) settings::erase(settings::kHaHost);
             continue;
         }
@@ -670,16 +677,50 @@ void task(void *)
     }
 }
 
-}  // namespace
-
-void start()
+void task(void *)
 {
-    xTaskCreatePinnedToCore(task, "ha", 6144, nullptr, 3, &g_task, 0);
+    serve();
+    vTaskDelete(nullptr);   // here, not in serve(): its objects have to be gone by then
 }
 
-void reload() { notify(kNotifyReload); }
+// Call with g_task_mu held. The stack stays in the internal RAM: the task reads and writes the settings.
+void start_task()
+{
+    void *mem = heap_caps_malloc(sizeof(Work), MALLOC_CAP_SPIRAM);
+    if (mem != nullptr) {
+        g_work = new (mem) Work();
+        if (xTaskCreatePinnedToCore(task, "ha", 6144, nullptr, 3, &g_task, 0) == pdPASS) return;
+        g_work->~Work();
+        heap_caps_free(mem);
+        g_work = nullptr;
+        g_task = nullptr;
+    }
+    ESP_LOGE(TAG, "out of memory");
+    set_link(Link::Error, "init");
+}
 
-void remove_and_disable() { notify(kNotifyRemove); }
+}  // namespace
+
+void start() { reload(); }
+
+void reload()
+{
+    if (safemode::active()) return;
+    std::lock_guard<std::mutex> lock(g_task_mu);
+    if (g_task != nullptr) {
+        notify(kNotifyReload);
+    } else if (settings::get_str(settings::kHaHost).empty()) {
+        set_link(Link::Off);
+    } else {
+        start_task();
+    }
+}
+
+void remove_and_disable()
+{
+    std::lock_guard<std::mutex> lock(g_task_mu);
+    notify(kNotifyRemove);   // without a task no broker is configured
+}
 
 Status status()
 {

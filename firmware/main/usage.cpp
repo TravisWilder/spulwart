@@ -601,6 +601,14 @@ void date_records_locked(Ctx *g)
     save_history_locked(g);
 }
 
+// Name of the job, otherwise of its print file, empty as long as that is not known.
+void title_locked(const Ctx *g, char *out, size_t cap)
+{
+    const Persist &c = g->cur;
+    if (c.job.name[0] != '\0') strlcpy(out, c.job.name, cap);
+    else core::job::file_title(c.file, out, cap);
+}
+
 void account_locked(Ctx *g, Outcome outcome)
 {
     Persist &c = g->cur;
@@ -611,7 +619,7 @@ void account_locked(Ctx *g, Outcome outcome)
     // Clock not set yet (e.g. the print ended during a restart): time since the start as a negative
     // number, date_records_locked() turns it into the time of day.
     rec.time = synced ? static_cast<int64_t>(time(nullptr)) : -1 - esp_timer_get_time() / 1000000;
-    strlcpy(rec.name, c.job.name, sizeof(rec.name));
+    title_locked(g, rec.name, sizeof(rec.name));
     rec.outcome = outcome;
     rec.source = c.source;
     rec.percent = static_cast<uint8_t>(percent < 0 ? 0 : percent > 100 ? 100 : percent);
@@ -734,6 +742,16 @@ bool waiting_locked(Ctx *g, core::job::Event e)
     return false;
 }
 
+// A running print without a name: display and web app take it from the state.
+void show_title_locked(Ctx *g)
+{
+    if (!g->tracker.active() || g->cur.job.name[0] != '\0') return;
+    char title[sizeof(state::Printer::job_name)];
+    title_locked(g, title, sizeof(title));
+    if (state::read_printer(g->printer, [&](const state::Printer &p) { return strcmp(p.job_name, title) == 0; })) return;
+    state::update_printer(g->printer, [&](state::Printer &p) { strlcpy(p.job_name, title, sizeof(p.job_name)); });
+}
+
 void finish_or_defer_locked(Ctx *g, core::job::Event e)
 {
     g->ending_since_us = esp_timer_get_time();
@@ -752,6 +770,9 @@ bool hint_valid_locked(Ctx *g)
 {
     return g->hint[0] != '\0' && g->started_us != 0 && g->hint_us > g->started_us - 600LL * 1000000;
 }
+
+// Is there something to read for the worker: the print file or (after a restart) only its layer table?
+bool work_wanted(const Ctx *g) { return g->fetch_wanted || g->layers_wanted; }
 
 void wake_worker(Ctx *g)
 {
@@ -1151,7 +1172,7 @@ void worker(void *arg)
         bool full = false;
         {
             std::lock_guard<std::mutex> lock(g->mu);
-            if (!g->fetch_wanted && !g->layers_wanted) continue;
+            if (!work_wanted(g)) continue;
             full = g->fetch_wanted;
             g->fetch_wanted = false;
             g->layers_wanted = false;
@@ -1313,7 +1334,7 @@ Ctx *ensure(int printer)
     // Lowest priority above idle: the file can wait, display, saving, NFC and scale go first.
     // This way its pauses (ftps.cpp) belong to the idle task, which the watchdog monitors.
     xTaskCreatePinnedToCoreWithCaps(worker, "usage", 8192, g, 1, &g->worker, 1, MALLOC_CAP_SPIRAM);
-    if (g->fetch_wanted) wake_worker(g);
+    if (work_wanted(g)) wake_worker(g);   // a print goes on after a restart
     g_ctx[printer] = g;
     return g;
 }
@@ -1423,6 +1444,7 @@ void on_report(int printer, const core::job::Report &r)
     retry_search_locked(g);
     if (g->dirty && (g->tracker.active() || g->ending)) save_job_locked(g);
     if (g->ending && !waiting_locked(g, g->end_event)) account_locked(g, outcome_of(g->end_event));
+    show_title_locked(g);
     judge_stock_locked(g);
 }
 
@@ -1447,6 +1469,7 @@ void poll(int printer)
     if (g->dirty && (g->tracker.active() || g->ending)) save_job_locked(g);
     if (g->ending && !waiting_locked(g, g->end_event)) account_locked(g, outcome_of(g->end_event));
     date_records_locked(g);
+    show_title_locked(g);
     judge_stock_locked(g);
 }
 
@@ -1495,7 +1518,7 @@ Current current(int printer)
     out.active = g->tracker.active() || g->ending;
     if (!out.active) return out;
     const Persist &c = g->cur;
-    strlcpy(out.name, c.job.name, sizeof(out.name));
+    title_locked(g, out.name, sizeof(out.name));
     out.plate = c.job.plate;
     out.percent = c.job.percent;
     out.source = c.source;

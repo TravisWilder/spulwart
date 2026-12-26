@@ -371,6 +371,8 @@ JsonDocument make_filter()
     for (const char *k : {"id", "snow", "info", "temp"}) ei[k] = true;
     p["nozzle_temper"] = true;
     p["bed_temper"] = true;        // older printers; the H2 packs both like the nozzles
+    p["nozzle_target_temper"] = true;
+    p["bed_target_temper"] = true;
     p["chamber_temper"] = true;
     p["device"]["bed"]["info"]["temp"] = true;
     p["device"]["ctc"]["info"]["temp"] = true;
@@ -527,6 +529,20 @@ uint16_t slot_of_extruder(int printer, uint16_t a, const state::Printer &pr)
 }
 
 // Active slot from ams.tray_now or device.extruder; missing fields keep their value.
+// Actual and target temperature in one number (H2 printers: extruders, bed, chamber).
+void heat_from_packed(JsonVariantConst v, int16_t &now, int16_t &target)
+{
+    const int64_t raw = v.as<int64_t>();
+    now = static_cast<int16_t>(core::plug::temp_from_packed(raw));
+    target = static_cast<int16_t>(core::plug::target_from_packed(raw));
+}
+
+// A target in a field of its own (older printers); reports are often only changes.
+void heat_target(JsonVariantConst v, int16_t &target)
+{
+    if (!v.isNull()) target = static_cast<int16_t>(std::max(core::plug::temp_from_plain(to_float(v)), 0));
+}
+
 void apply_active(int printer, JsonObjectConst p, state::Printer &pr)
 {
     JsonVariantConst tn = p["ams"]["tray_now"];
@@ -547,7 +563,7 @@ void apply_active(int printer, JsonObjectConst p, state::Printer &pr)
             }
             if (!e["snow"].isNull()) pr.ext[k].snow = e["snow"].as<uint32_t>();
             if (!e["info"].isNull()) pr.ext[k].info = e["info"].as<uint32_t>();
-            if (!e["temp"].isNull()) pr.ext_temp[k] = static_cast<int16_t>(core::plug::temp_from_packed(e["temp"].as<int64_t>()));
+            if (!e["temp"].isNull()) heat_from_packed(e["temp"], pr.ext_temp[k], pr.ext_target[k]);
         }
     }
     pr.active_slot = slot_of_extruder(printer, core::extruder::active(pr.ext_state, pr.ext, pr.ext_count, pr.tray_now), pr);
@@ -655,14 +671,16 @@ void apply_report(Conn &cn, const char *data, size_t len)
         if (!p["nozzle_temper"].isNull()) {
             pr.nozzle_c = static_cast<int16_t>(core::plug::temp_from_plain(to_float(p["nozzle_temper"])));
         }
+        heat_target(p["nozzle_target_temper"], pr.nozzle_target);
         // Source of the field names: ha-bambulab (H2), OpenBambuAPI (older printers).
         if (JsonVariantConst v = p["device"]["bed"]["info"]["temp"]; !v.isNull()) {
-            pr.bed_c = static_cast<int16_t>(core::plug::temp_from_packed(v.as<int64_t>()));
-        } else if (!p["bed_temper"].isNull()) {
-            pr.bed_c = static_cast<int16_t>(core::plug::temp_from_plain(to_float(p["bed_temper"])));
+            heat_from_packed(v, pr.bed_c, pr.bed_target);
+        } else {
+            if (!p["bed_temper"].isNull()) pr.bed_c = static_cast<int16_t>(core::plug::temp_from_plain(to_float(p["bed_temper"])));
+            heat_target(p["bed_target_temper"], pr.bed_target);
         }
         if (JsonVariantConst v = p["device"]["ctc"]["info"]["temp"]; !v.isNull()) {
-            pr.chamber_c = static_cast<int16_t>(core::plug::temp_from_packed(v.as<int64_t>()));
+            heat_from_packed(v, pr.chamber_c, pr.chamber_target);
         } else if (!p["chamber_temper"].isNull()) {
             const int c = core::plug::temp_from_plain(to_float(p["chamber_temper"]));
             pr.chamber_c = static_cast<int16_t>(c == 5 ? core::plug::kUnknownC : c);   // constant 5: a printer without this sensor
@@ -670,8 +688,9 @@ void apply_report(Conn &cn, const char *data, size_t len)
         if (p["upgrade_state"]["status"].is<const char *>()) {
             pr.updating = core::plug::updating(p["upgrade_state"]["status"].as<const char *>());
         }
-        if (p["subtask_name"].is<const char *>()) {
-            strlcpy(pr.job_name, p["subtask_name"].as<const char *>(), sizeof(pr.job_name));
+        // Without a name usage.cpp shows the one of the print file.
+        if (const char *name = p["subtask_name"]; name != nullptr && core::job::name_counts(name, pr.job_state)) {
+            strlcpy(pr.job_name, name, sizeof(pr.job_name));
         }
         if (!p["mc_percent"].isNull()) pr.percent = to_int(p["mc_percent"]);
         if (!p["mc_remaining_time"].isNull()) pr.remaining_min = to_int(p["mc_remaining_time"]);
@@ -861,6 +880,8 @@ void on_mqtt(void *arg, esp_event_base_t, int32_t id, void *data)
             p.job_fresh = p.updating = false;
             p.nozzle_c = p.bed_c = p.chamber_c = -1;
             for (int16_t &t : p.ext_temp) t = -1;
+            p.nozzle_target = p.bed_target = p.chamber_target = 0;
+            for (int16_t &t : p.ext_target) t = 0;
         });
         xTaskNotify(cn.task, kNotifyConnected, eSetBits);
         break;
@@ -1647,16 +1668,17 @@ Dry dry_start(int printer, int unit, int temp, int hours)
     const Dry r = state::read_printer(printer, [&](const state::Printer &p) {
         const state::Unit *u = drying::find(p, unit);
         if (u == nullptr) return Dry::NoUnit;
-        const core::dry::Plan plan = drying::plan(*u);
+        const drying::Load load(printer, *u);
+        const core::dry::Plan plan = drying::plan(*u, load);
         switch (core::dry::check(plan, temp, hours)) {
         case core::dry::Check::Unsupported: return Dry::Unsupported;
         case core::dry::Check::Range: return Dry::Range;
         case core::dry::Check::TooHot: return Dry::TooHot;
         case core::dry::Check::Ok: break;
         }
-        for (int i = 0; i < u->tray_count; i++) {
-            const state::Tray &t = u->trays[i];
-            if (t.loaded && (w.dry.filament[0] == '\0' || t.id == plan.limit_tray)) strlcpy(w.dry.filament, t.material, sizeof(w.dry.filament));
+        for (size_t i = 0; i < load.count; i++) {
+            const core::dry::Loaded &t = load.list[i];
+            if (t.material[0] != '\0' && (w.dry.filament[0] == '\0' || t.tray == plan.limit_tray)) strlcpy(w.dry.filament, t.material, sizeof(w.dry.filament));
         }
         return Dry::Sent;
     });

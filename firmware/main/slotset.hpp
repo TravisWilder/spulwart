@@ -28,6 +28,8 @@ Result assigned(uint16_t slot);
 
 // After every report, outside the state lock: catch up on waiting slots.
 void observe();
+// At the start, after ams::start(): a spool that lies in an AMS HT without being fed waits on.
+void resume();
 
 // For the slot card: what a slot that had to wait (Waiting, Printing) waits for now, or how it ended.
 struct Progress {

@@ -70,7 +70,7 @@
 </div>
 <div class="facts">
   {#if online}
-    {#each tempsOf(printer.temps) as [key, c] (key)}<span class="fact">{t('temp_' + key)} <b>{c}°</b></span>{/each}
+    {#each tempsOf(printer.temps, printer.targets) as [key, c, target] (key)}<span class="fact">{t('temp_' + key)} <b>{c}{target ? '' : '°'}</b>{target ? ` / ${target}°` : ''}</span>{/each}
   {/if}
   {#each plugs.toReversed() as { p, name } (p.unit ?? 'printer')}
     <span class={['fact', !p.known && p.error || p.fault ? 'bad' : '']}>

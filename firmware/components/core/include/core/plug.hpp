@@ -91,6 +91,8 @@ const char *state_name(AutoOff::State s);   // "off", "wait_end", "wait_cool"
 // Temperature of a nozzle from device.extruder.info[].temp (H2 printers): upper 16 bits target,
 // lower 16 bits actual. Source: ha-bambulab (public description of the report).
 int temp_from_packed(int64_t raw);
+// The target in the same number; 0 = heater off (or nonsense).
+int target_from_packed(int64_t raw);
 // The same from a plain number (older printers); NaN and nonsense are kUnknownC.
 int temp_from_plain(float c);
 

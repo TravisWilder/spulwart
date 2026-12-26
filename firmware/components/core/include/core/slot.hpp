@@ -22,6 +22,7 @@ constexpr int printer_of(uint16_t slot) { return (slot >> 4) & 0xF; }
 constexpr int unit_of(uint16_t slot) { return slot >> 8; }
 constexpr int tray_of(uint16_t slot) { return slot & 0xF; }
 constexpr bool external(uint16_t slot) { return slot != kNone && unit_of(slot) == kExternal; }
+constexpr bool ht(uint16_t slot) { return unit_of(slot) >= 128 && unit_of(slot) != kExternal; }   // of an AMS HT
 
 // Convert a value from the printer ("snow", "mapping", active slot); kNone stays kNone.
 constexpr uint16_t from_printer(uint16_t raw, int printer)

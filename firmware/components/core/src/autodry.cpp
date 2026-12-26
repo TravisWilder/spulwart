@@ -195,6 +195,12 @@ bool Auto::retry(int unit)
     return true;
 }
 
+bool Auto::judged(int unit, int64_t now) const
+{
+    const Track *t = find(unit);
+    return t == nullptr || t->phase != Phase::Cooling || t->own || now - t->since >= kCoolMaxS;
+}
+
 void Auto::drop_approvals()
 {
     withdraw();
@@ -262,8 +268,12 @@ Step Auto::step(const View &v, int64_t now)
             load |= bit;
             if (t.phase != Phase::Drying) {
                 // Also ours if the AMS reports it only after kStartS.
-                t.own = t.phase == Phase::Starting || (t.phase == Phase::Queued && (t.tries > 0 || (refused_ & bit) != 0));
-                if (!t.own) t.base_temp = Unit::kNoTemp;   // already warm by now
+                const bool own = t.phase == Phase::Starting || (t.phase == Phase::Queued && (t.tries > 0 || (refused_ & bit) != 0));
+                // Withdrawn right after the start, before the AMS reported it: no longer ours, but the temperature
+                // before it is known.
+                const bool withdrawn = t.phase == Phase::Due && t.own && now - t.since < kStartS;
+                t.own = own;
+                if (!own && !withdrawn) t.base_temp = Unit::kNoTemp;   // already warm by now
                 enter(t, Phase::Drying);
             }
             t.tries = 0;
@@ -295,6 +305,18 @@ Step Auto::step(const View &v, int64_t now)
                 report(What::Stopped, u);
             } else if (t.own) {
                 t.pass++;
+            }
+            if (t.off_since - t.since < kBriefS) {
+                // Stopped before it got warm: nothing has to cool down. The temperature says so, or, if the one
+                // before is unknown, its beginning was seen here and it was far from its end: an AMS that was
+                // already drying on connecting may be hot.
+                const bool cold = t.base_temp != Unit::kNoTemp
+                                      ? u.temp != Unit::kNoTemp && u.temp <= t.base_temp + kCoolDelta
+                                      : t.since - fresh_since_ >= kReportS && t.off_since < t.heat_end - kEarlyS;
+                if (cold) {
+                    enter(t, t.approved_until > now ? Phase::Queued : watched && u.rh >= start_at - kSlack ? Phase::Due : Phase::Idle);
+                    break;
+                }
             }
             enter(t, Phase::Cooling);
             t.since = t.off_since;

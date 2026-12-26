@@ -424,6 +424,7 @@ constexpr Entry kTexts[] = {
     {"Das Gerät ist mehrmals kurz nach dem Start abgestürzt. Drucker, Steckdosen, Trocknen, Waage und NFC-Leser sind aus. In der Web-App kannst du Einstellungen ändern, das Log lesen und ein Update einspielen.", "The device crashed several times shortly after starting. Printer, smart plugs, drying, scale and NFC reader are off. In the web interface you can change settings, read the log and install an update."},
     {"Normal starten", "Start normally"},
     {"neu", "new"},
+    {"nicht eingefädelt", "not fed in"},
 };
 static_assert(sizeof(kTexts) / sizeof(kTexts[0]) == kKeyCount, "i18n: text table incomplete");
 

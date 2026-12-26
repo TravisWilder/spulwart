@@ -7,6 +7,9 @@
 #                            asks for it. The device refuses to switch off while printing, drying or hot
 #   tools/api.sh spool-profile GFL99 'Generic PLA' 9 11   give these spools this filament profile and its name;
 #                            changes the inventory (and the slot, if a spool is in one): only when the owner asks
+#   tools/api.sh dry-plan 10 switch the drying schedule on, from 10 points above the target ("off": switch it off);
+#                            days and hours stay as they are: only when the owner asks
+#   tools/api.sh dry-stop 1 2  end the drying of these AMS (0 = AMS-A, 1 = AMS-B, 128 = AMS HT-A): only when the owner asks
 #   tools/api.sh watch 50    for 50 s, show the header state (/api/live) every second
 #                            with its response time, using a single sign-in
 #   tools/api.sh drying 600  for 600 s, read drying state and printer replies every 3 s
@@ -32,7 +35,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 PATH_ARG=${1:?path missing, e.g. /api/ams}
-case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|job|load|export|open|printer-on|printer-off|spool-profile) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
+case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|job|load|export|open|printer-on|printer-off|spool-profile|dry-plan|dry-stop) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
 ENV_FILE=$ROOT/.env; [ -f "$ENV_FILE" ] || ENV_FILE=$(dirname "$ROOT")/.env   # in the project or one level above
 [ -f "$ENV_FILE" ] || { echo ".env is missing" >&2; exit 1; }
 
@@ -79,6 +82,28 @@ if [ "$PATH_ARG" = spool-profile ]; then
     printf 'spool %s: ' "$id"
     curl -sS --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' -o /dev/null -w 'HTTP %{http_code}\n' \
          --data "{\"id\":$id,\"profile_id\":\"$profile\",\"slicer_profile\":\"$name\"}" "$BASE/api/spool/save"
+  done
+  exit
+fi
+if [ "$PATH_ARG" = dry-plan ]; then
+  [[ ${2:-} =~ ^(off|[0-9]{1,2})$ ]] || { echo "usage: dry-plan <points above the target>|off" >&2; exit 2; }
+  body=$(curl -sS -f --max-time 15 -b "$JAR" "$BASE/api/drying" | python3 -c '
+import json, sys
+p = json.load(sys.stdin)["printers"][0]; plan = p["plan"]; plan["on"] = sys.argv[1] != "off"
+if plan["on"]: plan["margin"] = int(sys.argv[1])
+print(json.dumps({"printer": p["printer"], "plan": plan}))' "$2")
+  echo "$body"
+  curl -sS --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' -w '\nHTTP %{http_code}\n' --data "$body" "$BASE/api/drying/settings"
+  exit
+fi
+if [ "$PATH_ARG" = dry-stop ]; then
+  shift; [ $# -ge 1 ] || { echo "usage: dry-stop <AMS id> ..." >&2; exit 2; }
+  for id in "$@"; do
+    [[ $id =~ ^[0-9]{1,3}$ ]] || { echo "not an AMS id: $id" >&2; exit 2; }
+    printf 'AMS %s: ' "$id"
+    curl -sS --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' -w ' HTTP %{http_code}\n' \
+         --data "{\"printer\":0,\"unit\":$id,\"stop\":true}" "$BASE/api/printer/drying"
+    sleep 3   # one command after the other
   done
   exit
 fi

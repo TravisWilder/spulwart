@@ -1279,6 +1279,8 @@ static void test_plug()
     CHECK(a.state() == S::Off && !strcmp(state_name(S::WaitCool), "wait_cool") && !strcmp(block_name(Block::Hot), "hot"));
 
     CHECK(temp_from_packed((int64_t{220} << 16) | 187) == 187 && temp_from_packed(28) == 28);
+    CHECK(target_from_packed((int64_t{220} << 16) | 187) == 220 && target_from_packed(28) == 0);   // 0 = heater off
+    CHECK(target_from_packed(-1) == 0 && target_from_packed(0xFFFF0000) == 0 && target_from_packed((int64_t{60} << 16) | 0xFFFF) == 60);
     CHECK(updating("FLASHING") && updating("DOWNLOADING") && !updating("IDLE") && !updating("") && !updating("UPGRADE_SUCCESS"));
     CHECK(temp_from_packed(-1) == kUnknownC && temp_from_packed(0xFFFF) == kUnknownC);
     CHECK(temp_from_plain(27.9f) == 27 && temp_from_plain(0) == 0 && temp_from_plain(-1) == kUnknownC && temp_from_plain(NAN) == kUnknownC);
@@ -2444,6 +2446,21 @@ static void test_file_scan()
     CHECK(core::gcode::header_layers(head.data(), head.size()) == 995);
     CHECK(core::gcode::header_layers(head.data(), head.find("995") + 2) == 0);   // truncated
     CHECK(core::gcode::header_layers("G1 X1\n", 6) == 0);
+}
+
+void test_job_title()
+{
+    const auto title = [](const char *file, size_t cap = 64) {
+        char out[64];
+        core::job::file_title(file, out, cap);
+        return std::string(out);
+    };
+    CHECK(title("Halter rechts.gcode.3mf") == "Halter rechts" && title("Halter.3mf") == "Halter" && title("plate_1.gcode") == "plate_1");
+    CHECK(title("") == "" && title("Halter") == "Halter" && title(".3mf") == ".3mf" && title("a.3mf.gcode.3mf") == "a.3mf");
+    CHECK(title("Halter rechts.gcode.3mf", 7) == "Halter");
+    // A print without a name keeps the title from its file until the printer is idle.
+    CHECK(core::job::name_counts("Halter", "RUNNING") && core::job::name_counts("", "IDLE"));
+    CHECK(!core::job::name_counts("", "RUNNING") && !core::job::name_counts("", "FAILED") && !core::job::name_counts("", "FINISH"));
 }
 
 void test_search_retry()
@@ -3890,6 +3907,89 @@ void test_autodry()
     CHECK(run(d, 90).start < 0 && phase(d, 128) == Phase::Drying);
     v.units[2].left_min = 0;
     CHECK(run(d, 120).start == 0 && phase(d, 128) == Phase::Cooling && d.find(128)->pass == 0);
+    // Stopped before it got warm: nothing has to cool down, the AMS is not set aside.
+    {
+        const auto fresh_due = [&](Auto &x) {
+            fill();
+            v.units[1].rh = v.units[2].rh = 20;
+            run(x, 2 * hour);
+            CHECK(phase(x, 0) == Phase::Due && x.approve(now) == 1 && x.step(v, now += 10).start == 0);
+        };
+        int units[kMaxUnits];
+        // Halted after 3 s, before the AMS reports the drying (2026-12-25: counted as somebody else's, 6 h of cooling).
+        Auto x;
+        fresh_due(x);
+        CHECK(x.halt(units) == 1 && units[0] == 0);
+        v.units[0].left_min = 360;
+        x.step(v, now += 10);
+        CHECK(phase(x, 0) == Phase::Drying && !x.find(0)->own);
+        v.units[0].left_min = 0;
+        CHECK(run(x, 120).start < 0 && phase(x, 0) == Phase::Due && x.approve(now) == 1 && x.step(v, now += 10).start == 0);
+        // Whatever remaining time it reports while it stops.
+        x.halt(units);
+        v.units[0].left_min = 1;
+        x.step(v, now += 10);
+        v.units[0].left_min = 0;
+        CHECK(run(x, 120).start < 0 && phase(x, 0) == Phase::Due);
+        // The same right after connecting to the printer.
+        Auto early;
+        fresh_due(early);
+        v.fresh = false;
+        early.step(v, now += 10);
+        v.fresh = true;
+        early.step(v, now += 10);
+        early.halt(units);
+        v.units[0].left_min = 360;
+        early.step(v, now += 10);
+        v.units[0].left_min = 0;
+        CHECK(run(early, 120).start < 0 && phase(early, 0) == Phase::Due);
+        // Stopped just after the first report: remembered as stopped, and due again.
+        Auto y;
+        fresh_due(y);
+        v.units[0].left_min = 360;
+        y.step(v, now += 10);
+        CHECK(phase(y, 0) == Phase::Drying && y.find(0)->own);
+        y.halt(units);
+        v.units[0].left_min = 0;
+        s = run(y, 120);
+        CHECK(has(s, What::Stopped, 0) && phase(y, 0) == Phase::Due && y.find(0)->note == Note::Stopped && y.find(0)->pass == 0);
+        // Already warm by then: it has to cool down.
+        Auto warm;
+        fresh_due(warm);
+        v.units[0].left_min = 360;
+        warm.step(v, now += 10);
+        v.units[0].left_min = 0;
+        v.units[0].temp = 34;
+        run(warm, 120);
+        CHECK(phase(warm, 0) == Phase::Cooling);
+        // Started and stopped at the printer: the same, if its beginning was seen.
+        Auto z;
+        fill();
+        run(z, 2 * hour);
+        v.units[2].left_min = 720;
+        z.step(v, now += 10);
+        v.units[2].left_min = 0;
+        run(z, 120);
+        CHECK(phase(z, 128) == Phase::Idle && phase(z, 0) == Phase::Due);
+        // Already drying when the connection comes up, over soon after: nobody knows how warm it is.
+        Auto joined;
+        v.units[2].left_min = 700;
+        joined.step(v, now += 10);
+        v.units[2].left_min = 0;
+        run(joined, 120);
+        CHECK(phase(joined, 128) == Phase::Cooling);
+        // Its last few minutes: over as planned, not stopped.
+        Auto last;
+        run(last, 600);
+        v.units[2].left_min = 1;
+        last.step(v, now += 10);
+        v.units[2].left_min = 0;
+        run(last, 120);
+        CHECK(phase(last, 128) == Phase::Cooling);
+        // The last cold value says nothing about an AMS that somebody else has dried, until it has been judged anew.
+        CHECK(!last.judged(128, now) && last.judged(0, now) && last.judged(77, now) && last.judged(128, now + Auto::kCoolMaxS));
+        fill();
+    }
     // Several at the same time: whoever has power joins, one start at a time, each after a look at new reports.
     {
         fill();
@@ -5061,6 +5161,7 @@ int main()
     test_enough();
     test_improv();
     test_pbkdf2();
+    test_job_title();
     test_search_retry();
     test_file_scan();
     test_filament();

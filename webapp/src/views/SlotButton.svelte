@@ -3,34 +3,37 @@
   // the weight that is left in the middle.
   // Tap: edit the spool, or assign one if there is none. The small button at the
   // top right puts another spool into the slot; at the top left is the nozzle the slot is loaded in.
+  // A spool that lies in an AMS HT without being fed (tray.unfed) keeps the dashed ring of an empty slot.
   import { t } from '../lib/i18n.svelte.js';
   import { textColor } from '../lib/slots.js';
-  import { amountOf, isLow, levelOf } from '../lib/tile.js';
+  import { amountOf, isLow, levelOf, shows } from '../lib/tile.js';
   import { views } from '../lib/views.svelte.js';
 
   let { tray, active = false, nozzles = [], onclick, onchange } = $props();
 
-  const level = $derived(tray.loaded ? levelOf(tray) : null);
-  const amount = $derived(tray.loaded ? amountOf(tray) : '');
+  const there = $derived(shows(tray));
+  const level = $derived(there ? levelOf(tray) : null);
+  const amount = $derived(there ? amountOf(tray) : '');
   const inside = $derived(amount.replace('≈ ', '≈'));   // always one line: "742 g", "≈1000 g"
-  const low = $derived(tray.loaded && isLow(tray, views.low));
+  const low = $derived(there && isLow(tray, views.low));
   const title = $derived([tray.spool_id ? `${t('slot_edit')} (#${tray.spool_id})` : t('slot_choose'), active && t('ams_active'), level === null ? '' : `${level} %`, tray.spool_color].filter(Boolean).join(' · '));
 </script>
 
 <div class="slot">
-<button type="button" class={['tray', !tray.loaded && 'empty', active && 'active']} {title} {onclick}>
+<button type="button" class={['tray', !there && 'empty', active && 'active']} {title} {onclick}>
   <span class="sr">{tray.name}: </span>
   <span class="ring">
     <svg viewBox="0 0 48 48" aria-hidden="true">
       <circle class={['track', !tray.loaded && 'dash']} cx="24" cy="24" r="20" />
-      {#if level}<circle class={['fill', low && 'low']} cx="24" cy="24" r="20" pathLength="100" stroke-dasharray={`${level} 100`} transform="rotate(-90 24 24)" />{/if}
-      {#if tray.loaded}<circle class="disc" cx="24" cy="24" r="17" fill={tray.color} />{#if !inside}<circle class="hub" cx="24" cy="24" r="4" />{/if}{/if}
+      {#if level && !tray.unfed}<circle class={['fill', low && 'low']} cx="24" cy="24" r="20" pathLength="100" stroke-dasharray={`${level} 100`} transform="rotate(-90 24 24)" />{/if}
+      {#if there}<circle class="disc" cx="24" cy="24" r="17" fill={tray.color ?? 'var(--line)'} />{#if !inside}<circle class="hub" cx="24" cy="24" r="4" />{/if}{/if}
     </svg>
-    {#if inside}<span class={['inside', inside.length > 6 && 'long']} style="color:{textColor(tray.color)}">{inside}</span>{/if}
+    {#if inside}<span class={['inside', inside.length > 6 && 'long']} style={tray.color && `color:${textColor(tray.color)}`}>{inside}</span>{/if}
     {#if nozzles.length}<span class="nozzles">{#each nozzles as n (n)}<i title={t('nozzle_side', { side: t('nozzle_' + n) })}>{t(n === 'right' ? 'nozzle_r' : 'nozzle_l')}</i>{/each}</span>{/if}
   </span>
-  <span class="mat">{tray.loaded ? tray.material : t(tray.present ? 'ams_unset' : 'empty')}</span>
-  {#if tray.spool_id}{#if tray.spool_color}<span class="sub">{tray.spool_color}</span>{/if}
+  <span class="mat">{there ? tray.material : t(tray.present ? 'ams_unset' : 'empty')}</span>
+  {#if tray.unfed}<span class="sub" title={t('slot_unfed_hint')}>{t('slot_unfed')}</span>
+  {:else if tray.spool_id}{#if tray.spool_color}<span class="sub">{tray.spool_color}</span>{/if}
   {:else if tray.loaded || tray.present}<span class="sub link">{t('slot_assign')}</span>{/if}
 </button>
 {#if tray.spool_id}<button type="button" class="change" title={t('slot_other')} aria-label={`${tray.name}: ${t('slot_other')}`} onclick={onchange}>

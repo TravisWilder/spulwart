@@ -451,6 +451,7 @@ void put_tray(JsonObject o, const state::Tray &t, uint16_t slot)
     o["slot"] = slot;
     o["name"] = name;
     const uint32_t spool = ams::spool_in(slot);
+    const bool unfed = !t.filled() && ams::unfed(slot);   // lies in an AMS HT, its filament is not in the feeder
     if (spool != 0) {
         o["spool_id"] = spool;
         inv::read([&](const core::Inventory &inv) {
@@ -462,8 +463,17 @@ void put_tray(JsonObject o, const state::Tray &t, uint16_t slot)
             }
             if (s->label_g > 0) o["spool_full"] = s->label_g;
             if (s->color_name[0] != '\0') o["spool_color"] = core::text(s->color_name);
+            if (!unfed) return;
+            // The printer knows nothing about it: material and color of the spool instead.
+            o["material"] = core::text(s->material);
+            if (s->color_count > 0) {
+                char color[8];
+                snprintf(color, sizeof(color), "#%06lx", static_cast<unsigned long>(s->colors[0] & 0xFFFFFF));
+                o["color"] = core::text(color);
+            }
         });
     }
+    if (unfed) o["unfed"] = true;
     o["loaded"] = t.loaded;
     if (t.present >= 0) o["present"] = t.present == 1;   // inserted, even if the printer does not know the spool
     if (t.loaded) {
@@ -481,7 +491,8 @@ void put_drying(JsonObject unit, int printer, const state::Unit &u)
     unit["kind"] = core::dry::kind_name(u.kind);
     if (!drying::shown(u)) return;
     JsonObject o = unit["dry"].to<JsonObject>();
-    const core::dry::Plan plan = drying::plan(u);
+    const drying::Load load(printer, u);
+    const core::dry::Plan plan = drying::plan(u, load);
     if (plan.max_temp > 0) {
         o["temp"] = plan.temp;
         o["hours"] = plan.hours;
@@ -492,7 +503,7 @@ void put_drying(JsonObject unit, int printer, const state::Unit &u)
             char where[16];
             ams::short_name(ams::key(printer, u.id, plan.limit_tray), where, sizeof(where));
             o["limit_slot"] = where;
-            o["limit_material"] = u.trays[i].loaded ? u.trays[i].material : "";
+            o["limit_material"] = core::text(load.material(plan.limit_tray));
         }
     }
     if (u.dry_min > 0) {
@@ -595,18 +606,25 @@ esp_err_t get_status(httpd_req_t *req)
         }
     }
     if (const int c = plug::view_of(s.printer).nozzle_c; c >= 0) pr["nozzle_c"] = c;   // the hottest one
+    // "targets" has the same keys, but only for what is heating.
     JsonObject temps = pr["temps"].to<JsonObject>();
+    const auto temp = [&](const char *key, int c, int target) {
+        if (c < 0) return;
+        temps[key] = c;
+        if (target > 0) pr["targets"][key] = target;
+    };
     if (s.printer.ext_count > 1) {
         for (int i = 0; i < s.printer.ext_count; i++) {
             const uint8_t id = s.printer.ext[i].id;
-            if (s.printer.ext_temp[i] < 0 || id > core::extruder::kLeft) continue;
-            temps[id == core::extruder::kRight ? "nozzle_right" : "nozzle_left"] = s.printer.ext_temp[i];
+            if (id > core::extruder::kLeft) continue;
+            temp(id == core::extruder::kRight ? "nozzle_right" : "nozzle_left", s.printer.ext_temp[i], s.printer.ext_target[i]);
         }
-    } else if (const int c = plug::view_of(s.printer).nozzle_c; c >= 0) {
-        temps["nozzle"] = c;
+    } else {
+        const bool reported = s.printer.ext_count == 1 && s.printer.ext_temp[0] >= 0;
+        temp("nozzle", plug::view_of(s.printer).nozzle_c, reported ? s.printer.ext_target[0] : s.printer.nozzle_target);
     }
-    if (s.printer.bed_c >= 0) temps["bed"] = s.printer.bed_c;
-    if (s.printer.chamber_c >= 0) temps["chamber"] = s.printer.chamber_c;
+    temp("bed", s.printer.bed_c, s.printer.bed_target);
+    temp("chamber", s.printer.chamber_c, s.printer.chamber_target);
     pr["control"] = !s.printer.can_write ? "no_signing" : (may_control(req) ? "ok" : "locked");
     if (s.printer.cmd_seq > 0) {
         pr["cmd_seq"] = s.printer.cmd_seq;

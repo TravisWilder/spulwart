@@ -236,14 +236,9 @@ void look(int printer, ca::View &v, PlanOf (&plan)[ca::kMaxUnits])
         for (int i = 0; i < p.unit_count; i++) {
             const state::Unit &u = p.units[i];
             ca::Unit &o = v.units[i];
-            const core::dry::Plan pl = drying::plan(u);
-            core::dry::Loaded l[state::kTraysPerUnit];
-            size_t n = 0;
-            for (int k = 0; k < u.tray_count && k < state::kTraysPerUnit; k++) {
-                const state::Tray &t = u.trays[k];
-                if (t.present != 0 && t.filled()) l[n++] = {t.id, t.loaded ? t.material : ""};
-            }
-            plan[i] = {pl.temp, ca::stage_hours(pl.hours), ca::goal_for(l, n), u.kind == core::dry::Kind::AmsHt};
+            const drying::Load l(printer, u);
+            const core::dry::Plan pl = drying::plan(u, l);
+            plan[i] = {pl.temp, ca::stage_hours(pl.hours), ca::goal_for(l.list, l.count), u.kind == core::dry::Kind::AmsHt};
             o.id = u.id;
             o.can_dry = pl.max_temp > 0;
             o.rh = u.humidity_pct > 0 ? u.humidity_pct : -1;   // 0 % is no measurement, e.g. an AMS HT without its power supply
@@ -364,7 +359,7 @@ bool serve_power(int printer, Ctx *g, int64_t now)
         const ca::Track *t = g->on ? g->logic.find(l.id) : nullptr;
         const Phase phase = t != nullptr ? t->phase : Phase::Idle;
         const int goal = goal_in_effect(g, l.id, l.suggested);
-        u.damp = n.automatic && goal > 0 && l.rh >= goal + g->plan.margin && phase != Phase::Stuck;
+        u.damp = n.automatic && goal > 0 && l.rh >= goal + g->plan.margin && phase != Phase::Stuck && g->logic.judged(l.id, now);
         u.wants = g->on && g->logic.wants(g->view, l.id, now);
         u.active = u.active || phase == Phase::Starting || (phase == Phase::Drying && t->own);
         u.cooling = phase == Phase::Cooling && t->own;

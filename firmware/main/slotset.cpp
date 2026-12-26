@@ -192,6 +192,13 @@ void observe()
     }
 }
 
+void resume()
+{
+    for (const ams::Entry &e : ams::all()) {
+        if (ams::unfed(e.slot)) later(e.slot, e.spool, false);
+    }
+}
+
 Progress progress(uint16_t slot)
 {
     using Step = Progress::Step;

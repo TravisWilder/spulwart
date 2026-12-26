@@ -19,8 +19,8 @@ struct Status {
     char base[24] = {};         // root of the topics
 };
 
-void start();
-void reload();               // settings changed: reconnect
+void start();                // costs memory only if a broker is configured
+void reload();               // settings changed: reconnect, start or end the task
 void remove_and_disable();   // remove entities from Home Assistant, then turn off
 Status status();
 const char *link_name(Link l);

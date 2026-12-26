@@ -285,6 +285,8 @@ Tippe am Display auf **Nr.** und gib ihre Nummer ein.
 
 Das können nur AMS 2 Pro und AMS HT, je nach Modell mit eigenem Netzteil. Es braucht den Schreibzugriff aus Schritt 4.
 
+**AMS HT, damit sich die Spule dreht:** Lege sie hinein, ohne das Filament einzufädeln. Der Drucker meldet das Fach dann als leer. Weise ihm die Spule trotzdem zu: Fach HT-A antippen, dann scannen oder wählen. Sie steht dort als **nicht eingefädelt**, und Spulwart kennt ihr Material und trägt nach dem Trocknen das Datum ein. Die Zuordnung bleibt, bis du das Filament einfädelst. Hast du es zum Trocknen erst herausgezogen, weise die Spule danach noch einmal zu. Nimmst du sie wieder heraus, ohne sie einzufädeln, lagere sie ein oder hebe die Zuordnung auf. _(am Gerät noch nicht geprüft)_
+
 ![AMS-A trocknen: 45 °C, 12 Stunden, höchstens 50 °C wegen PLA.](img/d-drying.png)
 
 > [!WARNING]
@@ -297,7 +299,7 @@ Spulwart kann die Luftfeuchte in den AMS beobachten und trocknen, was zu feucht 
 1. Schalte unter **Einstellungen → Drucker** im Tab deines Druckers bei **Automatisch trocknen** die Überwachung ein. Das Ziel richtet sich nach dem Material: 30 % für PLA, ABS und ASA, 20 % für alles andere. Du kannst es je AMS ändern oder ein AMS ausnehmen.
 2. Beim Einschalten urteilt Spulwart sofort: Jedes AMS, das mindestens 10 Prozentpunkte über dem Ziel liegt, steht am Display und auf der Seite **Status** als zu feucht. Danach muss es eine Stunde lang so bleiben, damit ein kurz geöffneter Deckel nichts auslöst. **Status** nennt die Uhrzeit, zu der der Vorschlag kommt.
 3. Tippe auf den Hinweis und dann auf **Freigeben**. Spulwart startet ein AMS nach dem anderen und lässt mehrere gleichzeitig trocknen, wenn der Drucker genug Strom dafür meldet. Das AMS HT hat immer sein eigenes Netzteil; ein AMS 2 Pro versorgt der Drucker, jedes weitere braucht laut Bambu Lab einen eigenen Adapter. Hängen Netzteile an einem Shelly, [schaltet Spulwart ihn mit](#netzteile-der-ams-schalten).
-4. Getrocknet wird in Etappen, damit kein AMS unnötig lange heizt: Eine Etappe dauert halb so lang wie das Trocknen von Hand vorschlägt, also meist 6 statt 12 Stunden. Danach kühlt das AMS mindestens zwei Stunden ab, und Spulwart misst. Nur wenn das Ziel noch nicht erreicht ist, folgt die nächste Etappe. Währenddessen ist schon das nächste AMS an der Reihe, falls der Strom nicht für alle reicht.
+4. Getrocknet wird in Etappen, damit kein AMS unnötig lange heizt: Eine Etappe dauert halb so lang wie das Trocknen von Hand vorschlägt, also meist 6 statt 12 Stunden. Danach kühlt das AMS mindestens zwei Stunden ab, und Spulwart misst. Nur wenn das Ziel noch nicht erreicht ist, folgt die nächste Etappe. Währenddessen ist schon das nächste AMS an der Reihe, falls der Strom nicht für alle reicht. Stoppst du ein Trocknen gleich nach dem Start, bevor das AMS warm wird, entfällt das Abkühlen, und du kannst es sofort wieder freigeben.
 5. Ist das Ziel nach vier Etappen nicht erreicht, hilft weiteres Heizen nicht: Tausche das Trockenmittel und prüfe den Deckel.
 
 **Während eines Drucks** trocknet Spulwart nur AMS, aus denen dieser Druck kein Filament zieht. Braucht ein Druck ein AMS, das Spulwart gerade trocknet, beendet Spulwart dort das Trocknen und setzt es nach dem Druck fort. Ob ein AMS während eines Drucks heizen kann, hängt vom Drucker und seiner Firmware ab (H2C laut Bambu Lab ab 01.02.00.00); kann er es nicht, wartet Spulwart bis zum Ende. _(am Gerät noch nicht geprüft)_

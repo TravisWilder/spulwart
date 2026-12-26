@@ -121,6 +121,11 @@ struct Printer {
     int16_t nozzle_c = -1;         // nozzle_temper (the nozzle in use)
     int16_t bed_c = -1;            // heatbed and chamber in degrees, -1 = unknown or not measured
     int16_t chamber_c = -1;
+    // What the printer heats to, in degrees, 0 = heater off or unknown.
+    int16_t ext_target[4] = {};    // per extruder, same order as ext_temp
+    int16_t nozzle_target = 0;     // printers that do not report their extruders
+    int16_t bed_target = 0;
+    int16_t chamber_target = 0;
     bool updating = false;         // printer firmware update in progress (upgrade_state)
     core::cali::Nozzle nozzle[kMaxExtruders];   // installed nozzles (device.nozzle)
 };

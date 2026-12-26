@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.44.5; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.44.11; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -216,7 +216,7 @@ The touch interface, reader and scale run on core 1, Wi-Fi and most network serv
 | MQTT | any | 5 | 10 KB | Receive reports, one task per printer |
 | `prn_write` | any | 4 | 12 KB, PSRAM | Sign and send commands |
 | Web server | 0 | 5 | 10 KB | Web app and API |
-| `ha` | 0 | 3 | 6 KB | Home Assistant, plus its own MQTT task |
+| `ha` | 0 | 3 | 6 KB | Home Assistant, only if a broker is entered, plus its own MQTT task |
 | `plug` | 0 | 2 | 6 KB, PSRAM | Smart plugs, only if one is set up |
 | `light` | 0 | 3 | 6 KB, PSRAM | Shelf light, only when used |
 | `improv` | any | 3 | 5 KB | Wi-Fi over USB, only until a network is stored |
@@ -309,6 +309,8 @@ All build steps run in containers, so nothing but Docker has to be installed.
 | `display` | The real `ui.cpp` with LVGL on the PC: plays through operations and saves pictures |
 | `scale` | The real `scale.cpp` with a simulated load cell |
 | `plug` | The real `plug.cpp` against simulated Shelly plugs |
+| `ha` | The real `ha.cpp` against a simulated broker |
+| `slots` | The real `ams.cpp`, `care.cpp`, `slotset.cpp` and `staging.cpp` with a simulated printer: how long a spool stays assigned, also over a restart |
 | `settings` | The real `settings.cpp`: after erasing the setup, no password or key is left in the flash |
 | `ota` | The real `ota.cpp` with a simulated flash: the image arrives byte for byte, the progress moves steadily |
 | `web` | Build, `svelte-check` and tests of the web app's logic |

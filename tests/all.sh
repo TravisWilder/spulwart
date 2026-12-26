@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build and check everything, independent parts in parallel. Logs in .cache/tests/*.log.
 #   Web app (build, svelte-check, tests) -> then firmware and browser workflows
-#   alongside: core logic, UI, scale, smart plug, settings and update on the PC (needs an earlier build)
+#   alongside: core logic, UI, scale, smart plug, Home Assistant, slots, settings and update on the PC (needs an earlier build)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 L=.cache/tests; mkdir -p $L
@@ -36,6 +36,8 @@ step start_order start_order & pids+=($!)
 step core tests/run.sh & pids+=($!)
 step display tests/ui.sh & pids+=($!)
 step plug tests/plug.sh & pids+=($!)
+step ha tests/ha.sh & pids+=($!)
+step slots tests/slots.sh & pids+=($!)
 step scale tests/scale.sh & pids+=($!)
 step settings tests/settings.sh & pids+=($!)
 step ota tests/ota.sh & pids+=($!)
@@ -47,6 +49,6 @@ else
   rc=1
 fi
 for p in "${pids[@]}"; do wait "$p" || rc=1; done
-grep -h ' checks, ' $L/core.log $L/display.log $L/scale.log $L/plug.log $L/settings.log $L/ota.log
+grep -h ' checks, ' $L/core.log $L/display.log $L/scale.log $L/plug.log $L/ha.log $L/slots.log $L/settings.log $L/ota.log
 grep -E '^# (pass|fail) ' $L/web.log | paste -sd' '
 exit "${rc:-0}"

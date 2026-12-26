@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.44.5. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.44.11. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -124,6 +124,7 @@ Erprobt mit dem Bambu Lab H2C.
 
 - **Namen wie am Drucker:** Die AMS heißen AMS-A, AMS-B und so weiter, ihre Fächer A1 bis A4, B1 bis B4. Ein AMS HT ist AMS HT-A, sein einziges Fach HT-A.
 - **Status:** Zustand, Fortschritt, Schicht, Restzeit und voraussichtliches Ende, dazu die Temperaturen von Düsen, Bett und Kammer, soweit der Drucker sie meldet.
+- **Soll-Temperatur:** Was gerade heizt, steht in der Web-App mit Ist- und Soll-Temperatur da, etwa „Bett 41 / 55°“.
 - **Spulen auf einen Blick:** Im Browser zeigt ein Ring um jede Spule im AMS, wie voll sie ist; er wird gelb, wenn sie zur Neige geht. In der Mitte steht, wie viel noch darauf ist, darunter Material und Farbname. Ein Klick auf die Spule öffnet sie zum Bearbeiten, der kleine Knopf rechts oben daran weist dem Fach eine andere zu. _(am Gerät noch nicht geprüft)_
 - **Einlegen ohne Tippen:** Spule scannen, einstecken: Spulwart erkennt das neu belegte Fach und ordnet sie zu.
 - **Spule von Hand zuordnen:** Am Display oder im Browser. Passendes Material und ähnliche Farbe stehen oben, am Display die zuletzt hier benutzte Spule zuerst, danach neu angelegte.
@@ -154,6 +155,7 @@ Woher die Zahlen kommen, steht in der [Anleitung](guide.md#9-verbrauch-zählen).
 - **Automatischer Nachschub:** Läuft eine Spule leer und der Drucker macht mit einer anderen Spule desselben Filaments weiter, bekommt diese eine eigene Zeile „Nachschub ab Schicht n“, und jede Spule wird mit ihrem Teil belastet. Die leer gelaufene Spule wird auf 0 g gesetzt, wenn der Drucker sie leer gemeldet hat; sonst wird ihr Teil berechnet, und sie kommt auf die Liste „bitte wiegen“, wenn die Schichten nicht bekannt sind.
 - **Ohne Druckdatei:** Die beteiligten Spulen kommen auf die Liste „bitte wiegen“.
 - **Verlauf:** Die letzten Drucke mit abgezogener Menge je Spule und, wenn ein Preis eingetragen ist, den Kosten. Dazu zählt jede Spule, wie viel insgesamt mit ihr gedruckt wurde.
+- **Drucke ohne Namen:** Startest du einen Druck vom Speicher des Druckers, meldet dieser keinen Namen. Spulwart zeigt dann den der Druckdatei.
 
 ## Steckdose
 

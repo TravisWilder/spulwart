@@ -158,6 +158,7 @@ public:
     static constexpr int64_t kEarlyS = 600;            // ended this much before its time: stopped by someone
     static constexpr int64_t kCoolMinS = 2 * 3600, kCoolMaxS = 6 * 3600;
     static constexpr int kCoolDelta = 3;               // cooled down: this close to the temperature before
+    static constexpr int64_t kBriefS = 90;             // stopped this soon after its first report: did not get warm
 
     // now: Unix time. Call every few seconds up to a minute.
     Step step(const View &v, int64_t now);
@@ -175,6 +176,9 @@ public:
     // leave the drying unfinished.
     bool more(const View &v, int64_t now) const;
     bool retry(int unit);              // desiccant replaced: due again
+    // Does its last cold value still hold? Not while it cools down after a drying that was not ours: it may be
+    // dry by now, and only a new report can tell.
+    bool judged(int unit, int64_t now) const;
     // After a power failure: whatever was approved needs a new approval.
     void drop_approvals();
 

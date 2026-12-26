@@ -33,7 +33,7 @@
   <section>
     <h2>{t('usage')}{#if several()}{' · '}<span data-private>{current()?.name}</span>{/if}</h2>
     {#if c.active}
-      <h3>{t('usage_job')}: {c.name}</h3>
+      <h3>{t('usage_job')}{c.name ? `: ${c.name}` : ''}</h3>
       <p class="hint">{t('usage_src_' + c.source, { file: c.file ?? '', plate: c.plate || '?' })}</p>
       {#if c.source === 'file' && c.layers && c.layers !== 'none'}
         <p class="hint">{t('usage_layers_' + c.layers, { n: c.layer_count ?? '?', l: c.layer ?? 0 })}</p>
@@ -70,7 +70,7 @@
         {#each u.history as h, i (i)}
           <li>
             <span class="hint when">{when(h.time)}</span>
-            <span class="what"><span>{h.name}</span>
+            <span class="what"><span>{h.name || t('usage_unnamed')}</span>
               {#each h.items as it, k (k)}
                 <span class="badge" title={it.from_layer !== undefined ? t('usage_refill', { n: it.from_layer }) : undefined}>#{it.spool}
                   {it.g !== undefined ? `−${g1(it.g)} g` : ''}{it.emptied ? ` ${t('usage_emptied')}` : ''}{it.weigh ? ` ${t('usage_weigh')}` : ''}{it.from_layer !== undefined ? ` ${t('usage_from', { n: it.from_layer })}` : ''}</span>

@@ -79,6 +79,11 @@ private:
 };
 
 bool is_active_state(const char *state);
+// Prints started from the printer's storage are reported without a name: the name of the print file
+// stands in, without its ending ("Holder.gcode.3mf" -> "Holder").
+void file_title(const char *file, char *out, size_t cap);
+// Does a reported name replace the one shown? An empty one only while the printer is idle.
+bool name_counts(const char *name, const char *state);
 // Plate from gcode_file (".../plate_2.gcode"), otherwise plate_idx, otherwise 0.
 int plate_of(const char *gcode_file, int plate_idx);
 

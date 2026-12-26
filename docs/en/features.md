@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.44.5. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.44.11. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -124,6 +124,7 @@ Tested with the Bambu Lab H2C.
 
 - **Names as on the printer:** The AMS units are AMS-A, AMS-B and so on, their slots A1 to A4, B1 to B4. An AMS HT is AMS HT-A, its only slot HT-A.
 - **Status:** State, progress, layer, remaining time and expected end, plus the temperatures of nozzles, bed and chamber as far as the printer reports them.
+- **Target temperature:** Whatever is heating shows its actual and its target temperature in the web app, for example “Bed 41 / 55°”.
 - **Spools at a glance:** In the browser a ring around every spool in the AMS shows how full it is; it turns yellow when the spool is running low. In the middle is how much is left, below it are material and color name. Clicking the spool opens it for editing; the small button at its top right assigns another one to the slot. _(not yet tested on the device)_
 - **Loading without tapping:** Scan the spool, put it in: Spulwart notices the newly filled slot and assigns the spool to it.
 - **Assigning a spool by hand:** On the display or in the browser. Matching material and similar colors are at the top; on the display the spool last used here comes first, then newly added ones.
@@ -154,6 +155,7 @@ The [guide](guide.md#9-track-consumption) explains where the numbers come from.
 - **Automatic refill:** If a spool runs empty and the printer goes on with another spool of the same filament, that spool gets a line of its own “refill from layer n”, and each spool is charged with its part. The spool that ran empty is set to 0 g if the printer reported it empty; otherwise its part is calculated and it goes on the “please weigh” list if the layers are not known.
 - **Without a print file:** The spools involved go on the “please weigh” list.
 - **History:** The latest prints with the amount deducted from each spool and, if a price is entered, the cost. Each spool also counts how much has been printed with it in total.
+- **Prints without a name:** If you start a print from the printer's storage, the printer reports no name. Spulwart then shows the one of the print file.
 
 ## Smart plug
 

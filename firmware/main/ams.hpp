@@ -3,7 +3,7 @@
 // The printer only knows material and color per slot; the user sets the
 // assignment to a spool (scan a tag, choose a slot, or in the browser). It is
 // stored in NVS (namespace "ams", not part of the backup) and is released
-// automatically when the slot has been reported empty for a while.
+// automatically when the slot has been reported empty for a while (core/vacant.hpp).
 #pragma once
 
 #include <cstdint>
@@ -25,6 +25,9 @@ uint32_t spool_in(uint16_t slot);           // 0 = none
 bool slot_of(uint32_t spool, uint16_t *slot);
 uint32_t previous(uint16_t slot);           // spool that was here last, 0 = unknown
 bool reserved(uint16_t slot);               // just assigned, the spool is not in the slot yet
+// A slot that the printer reports as empty: does the spool assigned to it lie in an AMS HT, without its filament
+// in the feeder (it is turned while drying)? material: of that spool, "" = unknown. Takes only its own lock.
+bool unfed(uint16_t slot, char *material = nullptr, size_t cap = 0);
 
 // Puts the spool into the slot (and takes it out of any other). spool 0 = clear the slot.
 // The spool then counts as not stored (Spool::out). NVS: only from tasks with an internal stack.
@@ -32,11 +35,12 @@ void assign(uint16_t slot, uint32_t spool);
 // Takes the spool out of every slot (it was stored).
 void forget_spool(uint32_t spool);
 
-// After every printer report: release slots that have been empty for at least 30 s.
+// After every printer report: release slots that have been empty for a while.
 // Called with the state lock held; takes only its own lock.
 void observe(int printer, const state::Printer &p);
 // Afterwards, outside the state lock: report released spools to the inventory
-// (inv::weigh_after_removal). Clearing a slot (assign with 0) reports at once.
+// (inv::weigh_after_removal), and ask it for the material of unfed ones. Clearing a slot (assign with 0)
+// reports at once.
 void process_removed();
 // Printer removed: forget its slots (the spools count as taken out).
 void forget_printer(int printer);

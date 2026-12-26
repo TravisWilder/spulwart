@@ -1,5 +1,6 @@
 #include "core/plug.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 #include "core/jobctl.hpp"
@@ -141,6 +142,11 @@ int temp_from_packed(int64_t raw)
     if (raw < 0) return kUnknownC;
     const int c = static_cast<int>(raw & 0xFFFF);
     return c > 600 ? kUnknownC : c;
+}
+
+int target_from_packed(int64_t raw)
+{
+    return raw < 0 ? 0 : std::max(temp_from_packed((raw >> 16) & 0xFFFF), 0);
 }
 
 int temp_from_plain(float c)

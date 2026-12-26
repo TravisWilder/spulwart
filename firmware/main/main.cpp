@@ -33,6 +33,7 @@
 #include "safemode.hpp"
 #include "psa/crypto.h"
 #include "settings.hpp"
+#include "slotset.hpp"
 #include "state.hpp"
 #include "ui.hpp"
 #include "web.hpp"
@@ -103,6 +104,7 @@ extern "C" void app_main()
     inv::start();
     heap_mark("inventory");
     ams::start();
+    slotset::resume();
     if (!safe) usage::start();
     light::start();
     heap_mark("usage");

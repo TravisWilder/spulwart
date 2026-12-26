@@ -24,6 +24,24 @@ bool is_active_state(const char *s)
            strcmp(s, "SLICING") == 0;
 }
 
+void file_title(const char *file, char *out, size_t cap)
+{
+    if (cap == 0) return;
+    size_t n = strlen(file);
+    for (const char *end : {".3mf", ".gcode"}) {
+        const size_t k = strlen(end);
+        if (n > k && strncmp(file + n - k, end, k) == 0) n -= k;
+    }
+    if (n >= cap) n = cap - 1;
+    memcpy(out, file, n);
+    out[n] = '\0';
+}
+
+bool name_counts(const char *name, const char *state)
+{
+    return name[0] != '\0' || strcmp(state, "IDLE") == 0;
+}
+
 int plate_of(const char *gcode_file, int plate_idx)
 {
     const int p = slice::plate_from_gcode_path(gcode_file);

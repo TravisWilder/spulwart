@@ -62,7 +62,7 @@
             {#each g.trays as tr (tr.slot)}
               <div class="ams-slot">
                 <div class={['tray', tr.bambu?.offer && 'offer', tr.active && 'active']} title={tr.active ? t('ams_active') : undefined} style={tr.loaded ? `background:${tr.color};color:${textColor(tr.color)}` : ''}>
-                  {tr.loaded ? `${tr.material}${tr.remain_pct >= 0 ? ` ${tr.remain_pct}%` : ''}` : t(tr.present ? 'ams_unset' : 'empty')}
+                  {tr.loaded ? `${tr.material}${tr.remain_pct >= 0 ? ` ${tr.remain_pct}%` : ''}` : t(tr.present ? 'ams_unset' : tr.unfed ? 'slot_unfed' : 'empty')}
                 </div>
                 <select value={tr.spool?.id ?? 0} onchange={(e) => run(assignSlot(tr.slot, e.currentTarget.value))}>
                   <option value={0}>–</option>

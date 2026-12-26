@@ -5,6 +5,10 @@ export const unitName = (id) => `${id >= 128 ? 'AMS HT' : 'AMS'}-${String.fromCh
 
 const percent = (v) => Math.min(100, Math.max(0, Math.round(v)));
 
+// Is there a spool to show? What the printer reports, or one that lies in an AMS HT without being fed: it is
+// turned while drying, but the printer calls the slot empty (material and color come from the spool then).
+export const shows = (tr) => !!(tr.loaded || tr.unfed);
+
 // How full the spool in a slot is, in percent: by its weight, otherwise what the printer reports; null = unknown.
 export function levelOf(tr) {
   if (tr.spool_g !== undefined && tr.spool_full > 0) return percent((tr.spool_g * 100) / tr.spool_full);
@@ -23,5 +27,5 @@ export const isLow = (tr, limit) => (tr.spool_g !== undefined ? tr.spool_g < lim
 // How much of the drying is done, in percent; null = not drying or unknown.
 export const dryDone = (dry) => (dry?.left_min && dry.set_hours ? percent(100 - (dry.left_min * 100) / (dry.set_hours * 60)) : null);
 
-// Temperatures in display order: [key of the text, degrees].
-export const tempsOf = (temps) => ['nozzle_left', 'nozzle_right', 'nozzle', 'bed', 'chamber'].filter((k) => temps?.[k] >= 0).map((k) => [k, temps[k]]);
+// Temperatures in display order: [key of the text, degrees, target while heating (else undefined)].
+export const tempsOf = (temps, targets) => ['nozzle_left', 'nozzle_right', 'nozzle', 'bed', 'chamber'].filter((k) => temps?.[k] >= 0).map((k) => [k, temps[k], targets?.[k]]);

@@ -16,6 +16,7 @@
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "inventory.hpp"
+#include "psram.hpp"
 #include "state.hpp"
 
 namespace care {
@@ -30,7 +31,15 @@ struct Watch {
     int unit = -1;
     core::care::Heat heat;
 };
-Watch g_watch[state::kMaxPrinters][state::kMaxUnits];
+struct Watches {
+    Watch of[state::kMaxPrinters][state::kMaxUnits];
+};
+// Only for the task; in PSRAM (1.7 KB).
+Watch (&watches(int printer))[state::kMaxUnits]
+{
+    static Watches &w = keep<Watches>();
+    return w.of[printer];
+}
 
 struct Seen {                        // one AMS in the last report
     int id = -1;
@@ -53,15 +62,14 @@ int look(int printer, Seen (&out)[state::kMaxUnits])
             s = {};
             s.id = u.id;
             s.rh = u.humidity_pct;
-            const core::dry::Plan plan = drying::plan(u);
+            const drying::Load load(printer, u);
+            const core::dry::Plan plan = drying::plan(u, load);
             s.look.left_min = u.dry_min;
             s.look.set_hours = u.dry_hours;
             s.look.temp = u.dry_temp;
             s.look.need_temp = plan.temp;
             s.look.need_hours = core::autodry::stage_hours(plan.hours);
-            for (int k = 0; k < u.tray_count && k < state::kTraysPerUnit; k++) {
-                if (u.trays[k].present != 0 && u.trays[k].filled()) s.trays[s.tray_count++] = u.trays[k].id;
-            }
+            for (size_t k = 0; k < load.count; k++) s.trays[s.tray_count++] = load.list[k].tray;
         }
         return n;
     });
@@ -70,7 +78,7 @@ int look(int printer, Seen (&out)[state::kMaxUnits])
 Watch *watch_of(int printer, int unit)
 {
     Watch *free = nullptr;
-    for (Watch &w : g_watch[printer]) {
+    for (Watch &w : watches(printer)) {
         if (w.unit == unit) return &w;
         if (free == nullptr && w.unit < 0) free = &w;
     }
@@ -80,7 +88,7 @@ Watch *watch_of(int printer, int unit)
 
 void watch_heat(int printer, Seen (&seen)[state::kMaxUnits], int count)
 {
-    for (Watch &w : g_watch[printer]) {   // an AMS that is no longer there makes room
+    for (Watch &w : watches(printer)) {   // an AMS that is no longer there makes room
         if (count > 0 && w.unit >= 0 && std::none_of(seen, seen + count, [&](const Seen &s) { return s.id == w.unit; })) w = {};
     }
     for (int i = 0; i < count; i++) {
@@ -89,7 +97,7 @@ void watch_heat(int printer, Seen (&seen)[state::kMaxUnits], int count)
         if (w == nullptr) continue;
         for (int k = 0; k < s.tray_count; k++) {
             const uint16_t slot = ams::key(printer, s.id, s.trays[k]);
-            if (!ams::reserved(slot)) s.look.spools[s.look.count++] = ams::spool_in(slot);
+            if (ams::unfed(slot) || !ams::reserved(slot)) s.look.spools[s.look.count++] = ams::spool_in(slot);
         }
         uint32_t done[core::care::kMaxSlots];
         const int n = w->heat.feed(s.look, esp_timer_get_time() / 1000000, done);

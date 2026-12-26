@@ -64,7 +64,7 @@
         <p class="reports">
           {#if tray.loaded}
             {t('slot_reports')} <span class="chip" style="background:{tray.color};color:{textColor(tray.color)}">{tray.material}</span>
-          {:else}<span class="hint">{t(tray.present ? 'slot_unset' : 'slot_empty')}</span>{/if}
+          {:else}<span class="hint">{t(tray.present ? 'slot_unset' : tray.unfed ? 'slot_unfed_hint' : 'slot_empty')}</span>{/if}
         </p>
         {#if tray.spool}
           <div class="current">
