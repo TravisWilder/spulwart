@@ -18,8 +18,9 @@
 //    being dried, its drying is stopped; the approval stays, it goes on after the print.
 //  - Schedule (night.hpp): by itself, an AMS above a threshold of its own is approved within the time window;
 //    or approved AMS wait for the window. Either way a drying ends by the end of the window: the printer is
-//    given a shorter duration, so it stops even if this device fails. If someone stops a drying, nothing more is
-//    approved by itself in that window. Stages count across several nights, so kMaxPasses applies there, too.
+//    given a shorter duration, so it stops even if this device fails. An approval by hand outside of the window
+//    applies at once, but only to the first stage: whoever dries at night does not want the next ones by day. If someone stops a drying within the window,
+//    nothing more is approved by itself in it. Stages count across several nights, so kMaxPasses applies there, too.
 //  - After kMaxPasses stages without reaching the target, the AMS is set aside: then the desiccant is
 //    used up or the lid leaks, and more heating does not help.
 //
@@ -88,6 +89,7 @@ struct View {
     int64_t window_start = 0, window_end = 0;   // time window of the schedule while it is open, otherwise 0
     int night_margin = 0;        // approve by itself within the window from this far above the target, 0 = do not
     bool only_window = false;    // approved AMS start only within the window
+    bool later_in_window = false;   // … at least from the second stage on (there is a schedule)
     int count = 0;
     Unit units[kMaxUnits];
     // Has to wait for the end of the print.
@@ -121,7 +123,7 @@ struct Track {
     int64_t above_since = 0;     // too damp since, 0 = is not
     int64_t approved_until = 0;
     int64_t retry_at = 0;
-    int64_t heat_end = 0;        // expected end of the drying
+    int64_t heat_end = 0;        // expected end of the drying; when it is over, its real end
     int64_t off_since = 0;       // reported as off since, 0 = is on
 };
 
@@ -143,7 +145,7 @@ struct Step {
 
 class Auto {
 public:
-    static constexpr int64_t kDampS = 3600;            // an opened lid does not count
+    static constexpr int64_t kDampS = 3600;            // an opened lid does not count; only kReportS if the printer was off that long
     static constexpr int64_t kApprovalS = 72 * 3600;
     static constexpr int kMaxPasses = 4;               // stages, together twice the usual duration
     static constexpr int kMaxTries = 3;
@@ -167,6 +169,8 @@ public:
     int approve(int64_t now);          // number of AMS now queued
     // Withdraws every approval. units: the AMS whose drying was started here and must be stopped; returns their number.
     int halt(int (&units)[kMaxUnits]);
+    // Does the next stage of this AMS have to keep to the time window?
+    static bool bound(const View &v, const Track &t) { return t.night != 0 || v.only_window || (v.later_in_window && t.pass > 0); }
     // Is a start allowed now as far as the time window is concerned?
     bool in_time(const View &v, const Track &t, int64_t now) const;
     // Approved, and nothing but the printer stands in the way of the start.
@@ -194,6 +198,8 @@ private:
     uint32_t load_ = 0;                // is heating
     uint32_t refused_ = 0;             // did not start next to others or during a print
     int64_t load_since_ = 0, busy_since_ = 0, stop_at_ = 0, fresh_since_ = 0;
+    int64_t pause_since_ = 0;          // no reports since, 0 = there are
+    bool rested_ = false;              // that pause lasted kDampS or longer
     bool night_off_ = false;           // someone stopped a drying: nothing by itself until the window is over
     Track *slot(int unit);
     void withdraw();

@@ -24,6 +24,8 @@ esp_err_t get_events(httpd_req_t *req)
         if (e.repeat > 1) o["repeat"] = e.repeat;
         if (e.spool != 0) o["spool"] = e.spool;
         if (e.value != 0) o["value"] = e.value;
+        if (e.temp != core::events::kNoTemp) o["temp"] = e.temp;
+        if (e.rh >= 0) o["rh"] = e.rh;
         if (e.printer != 0) o["printer"] = e.printer;
         if (e.slot != core::events::kNoSlot) {
             char name[16];

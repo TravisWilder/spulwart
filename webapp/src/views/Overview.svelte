@@ -1,11 +1,11 @@
 <script>
   import { api } from '../lib/api.svelte.js';
   import { fetchSpools, followInventory } from '../lib/live.svelte.js';
-  import { t } from '../lib/i18n.svelte.js';
+  import { t, ui } from '../lib/i18n.svelte.js';
   import { countOf, worthOf } from '../lib/spools.js';
   import { money, views, loadViews, saveViews } from '../lib/views.svelte.js';
   import { FIELDS, MEASURES, MAX_CHARTS, chartRows, validCharts } from '../lib/dashboard.js';
-  import { GROUPS, dryAge, dryState, dryText, validLimits } from '../lib/care.js';
+  import { GROUPS, UNDATED, dryAge, dryState, dryText, isUndated, validLimits } from '../lib/care.js';
   import { parseFilter } from '../lib/filter.js';
   import { filterHash } from '../lib/route.js';
 
@@ -34,6 +34,7 @@
   const dampList = $derived(active.map((s) => ({ s, state: dryState(s, views.care) })).filter((x) => x.state in DRY_ORDER)
     .sort((a, b) => DRY_ORDER[a.state] - DRY_ORDER[b.state] || a.s.dried - b.s.dried));
   const anyDried = $derived(active.some((s) => s.dried > 0));
+  const undated = $derived(active.filter(isUndated).length);
   async function setLimit(group, i, e) {
     const next = $state.snapshot(views.care);
     next[group][i] = Number(e.target.value);
@@ -145,6 +146,7 @@
                 {/each}
               </ul>
             {:else}<p class="hint">{t('ov_nothing')}</p>{/if}
+            {#if undated}<p><a href={filterHash(UNDATED[ui.lang])}>{undated === 1 ? t('ov_undated_one') : t('ov_undated', { n: undated })}</a></p>{/if}
             <details>
               <summary>{t('care_limits')}</summary>
               <table class="ov limits">

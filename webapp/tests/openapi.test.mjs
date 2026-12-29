@@ -21,6 +21,15 @@ test('every address exists in the firmware', () => {
   for (const p of Object.keys(doc.paths)) assert.ok(src.includes(`"${p}"`), p);
 });
 
+// A handler too many is only reported in the log of the device, its address answers 404.
+test('the web server has room for all addresses', () => {
+  const src = readdirSync(new URL('main/', root)).filter((f) => /^web.*\.cpp$/.test(f)).map((f) => text(`main/${f}`)).join('\n');
+  const count = src.match(/\{"\/[^"]*", (HTTP_\w+, )?\w+\}|add_route\(server, "\/[^"]*"/g).length;
+  const room = Number(src.match(/max_uri_handlers = (\d+)/)[1]);
+  assert.ok(count > 90, String(count));
+  assert.ok(count <= room, `${count} of ${room}`);
+});
+
 test('references point to existing parts', () => {
   const refs = [...JSON.stringify(doc).matchAll(/"#\/components\/schemas\/(\w+)"/g)].map((m) => m[1]);
   assert.ok(refs.length > 10);

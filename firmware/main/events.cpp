@@ -22,6 +22,8 @@ void add(Kind kind, const With &w)
     e.slot = w.slot;
     e.value = w.value;
     e.printer = static_cast<uint8_t>(w.printer);
+    e.rh = static_cast<int8_t>(w.rh);
+    e.temp = static_cast<int16_t>(w.temp);
     strlcpy(e.text, w.text != nullptr ? w.text : "", sizeof(e.text));
     e.uptime_s = static_cast<uint32_t>(esp_timer_get_time() / 1000000);
     const time_t now = time(nullptr);

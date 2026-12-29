@@ -3,7 +3,7 @@
 import { api } from './api.svelte.js';
 import { fmt } from './i18n.svelte.js';
 import { validLimits } from './care.js';
-import { validColumns } from './columns.js';
+import { validColumns, validSort } from './columns.js';
 import { validCharts } from './dashboard.js';
 import { validLabel } from './labels.js';
 import { validCurrency } from './spools.js';
@@ -19,7 +19,7 @@ export function readViews(d) {
     list: (Array.isArray(d?.views) ? d.views : [])
       .filter((v) => v && typeof v.name === 'string' && v.name)
       .slice(0, MAX_VIEWS)
-      .map((v) => ({ name: v.name.slice(0, 40), q: String(v.q ?? '').slice(0, 200), archived: !!v.archived, sort: { key: String(v.sort?.key ?? 'id'), dir: v.sort?.dir === -1 ? -1 : 1 } })),
+      .map((v) => ({ name: v.name.slice(0, 40), q: String(v.q ?? '').slice(0, 200), archived: !!v.archived, sort: validSort(v.sort) })),
     columns: validColumns(d?.columns),
     charts: validCharts(d?.charts),
     low: low > 0 && low <= 5000 ? low : 150,

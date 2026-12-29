@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { amountOf, dryDone, isLow, levelOf, shows, tempsOf, unitName } from '../src/lib/tile.js';
+import { amountOf, dryDone, isLow, levelOf, shows, tempsOf, tileOf, unitName } from '../src/lib/tile.js';
 
 test('how full a spool is', () => {
   assert.equal(levelOf({ spool_g: 612, spool_full: 1000, remain_pct: 5 }), 61);   // the scale knows better than the printer
@@ -9,6 +9,17 @@ test('how full a spool is', () => {
   assert.equal(levelOf({ spool_g: 300 }), null);   // nominal weight unknown
   assert.equal(levelOf({ remain_pct: 40 }), 40);
   assert.equal(levelOf({}), null);
+});
+
+test('a slot of the inventory page looks like one of the status page', () => {
+  const tr = { slot: 1, name: 'A2', loaded: true, material: 'PLA', color: '#000000', remain_pct: 5 };
+  assert.deepEqual(tileOf(tr, null), tr);
+  const spool = { id: 2, material: 'PLA', color_name: 'Black', colors: ['#111111'], remaining_g: 366, label_g: 1000, empty_est: true };
+  const tile = tileOf(tr, spool);
+  assert.deepEqual([tile.spool_id, tile.spool_color, tile.color, amountOf(tile), levelOf(tile)], [2, 'Black', '#000000', '≈ 366 g', 37]);
+  assert.equal(amountOf(tileOf(tr, { ...spool, remaining_g: -1 })), '5 %');   // never weighed: what the printer reports
+  // Not fed into the AMS HT: the printer knows nothing about it.
+  assert.deepEqual((({ material, color }) => [material, color])(tileOf({ slot: 128, name: 'HT-A', unfed: true }, spool)), ['PLA', '#111111']);
 });
 
 test('amount and warning', () => {

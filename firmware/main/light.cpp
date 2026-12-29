@@ -226,7 +226,7 @@ bool show_spool(uint32_t spool, Why why)
     inv::read([&](const core::Inventory &i) {
         const core::Spool *s = i.find(spool);
         const core::Location *l = s != nullptr ? i.find_location(s->location) : nullptr;
-        if (l != nullptr) r = cl::range_of(*l, s->place);
+        if (l != nullptr) r = cl::range_of(*l, s->place, s->count);
     });
     return show(r, why);
 }

@@ -35,8 +35,8 @@ enum class Kind : uint8_t {
     PlugOn,       // smart plug; text: auto (after the print), extern (switched elsewhere). value: 0 = of the printer,
                   // otherwise of an AMS: 1, 2, … or 128, 129, … (AMS HT)
     PlugOff,
-    DryStart,     // AMS is drying; text: AMS, value: temperature (0 = not reported)
-    DryEnd,       // text: AMS
+    DryStart,     // AMS is drying; text: AMS, value: set temperature (0 = not reported); temp and rh as measured
+    DryEnd,       // text: AMS; temp and rh as measured: still warm, so the humidity reads lower than cold
     // Automatic drying; text: AMS, value: humidity in percent
     DryDue,       // too damp, waits for the approval
     DryDone,      // target reached
@@ -51,6 +51,7 @@ enum class Kind : uint8_t {
 const char *kind_name(Kind k);
 
 inline constexpr uint16_t kNoSlot = 0xFFFF;
+inline constexpr int16_t kNoTemp = INT16_MIN;
 
 struct Event {
     int64_t time = 0;       // Unix time, 0 = clock not set yet
@@ -62,7 +63,10 @@ struct Event {
     Kind kind = Kind::Boot;
     uint8_t printer = 0;    // printer number, 0 = first (or not related to a printer)
     char text[32] = {};
+    int8_t rh = -1;         // measured in the AMS: humidity in percent, -1 = unknown
+    int16_t temp = kNoTemp; // … and degrees
 };
+static_assert(sizeof(Event) == 64);   // 150 of them in the PSRAM
 
 class Log {
 public:

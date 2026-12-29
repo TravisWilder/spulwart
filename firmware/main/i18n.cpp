@@ -100,7 +100,7 @@ constexpr Entry kTexts[] = {
     {"nie", "never"},
     {"Einlagern", "Store"},
     {"Spule %u: wohin?", "Spool %u: where to?"},
-    {"Platz %u", "place %u"},
+    {"Platz %s", "place %s"},
     {"Platz", "Place"},
     {"%d frei", "%d free"},
     {"voll", "full"},

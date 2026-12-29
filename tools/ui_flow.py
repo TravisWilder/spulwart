@@ -37,6 +37,7 @@ class Device:
                     "printer_code_set": True, "printer_pin": "ab" * 32, "slicer_set": False, "slicer_crl_set": False,
                     "web_open": True, "screen_off": 300, "brightness": 80, "rotated": False, "ask_second": True, "ask_place": True, "reuse_numbers": False}
         self.posts = []
+        self.fonts = []          # fonts the page has asked for
         self.online_at = 0.0
         self.cmd_seq = 0
         self.result = "success"
@@ -256,6 +257,8 @@ class Device:
         if path == "/api/events":
             return route.fulfill(json={"uptime_s": 500, "events": [
                 {"kind": "login_failed", "up": 490, "time": 1767600000, "repeat": 3},
+                {"kind": "dry_end", "up": 480, "text": "AMS-C", "temp": 45, "rh": 19},
+                {"kind": "dry_start", "up": 420, "text": "AMS-C", "value": 45, "temp": 26, "rh": 23},
                 {"kind": "assigned", "up": 400, "spool": 7, "slot": "A2"}, {"kind": "used", "up": 300, "spool": 7, "value": 123},
                 {"kind": "boot", "up": 1, "text": "crash"}]})
         if path == "/api/cali":
@@ -274,6 +277,13 @@ class Device:
                 self.store[name] = body
                 return route.fulfill(json={"ok": True})
             return route.fulfill(json=self.store.get(name, {}))
+        if path == "/api/spool/delete":
+            if not any(s["id"] == body["id"] for s in self.spools):
+                return route.fulfill(status=404, json={"error": "not_found"})
+            self.spools = [s for s in self.spools if s["id"] != body["id"]]
+            self.assigned = [a for a in self.assigned if a["spool_id"] != body["id"]]
+            self.generation += 1
+            return route.fulfill(json={"ok": True})
         if path == "/api/spool/split":
             stock = next(s for s in self.spools if s["id"] == body["id"])
             stock["count"] -= 1
@@ -314,6 +324,9 @@ class Device:
         if path == "/api/location/save":
             self.locations = [l | {k: v for k, v in body.items() if k != "old"} if l["name"] == body.get("old") else l for l in self.locations]
             return route.fulfill(json=body)
+        if path == "/api/location/order":
+            self.locations.sort(key=lambda l: body["names"].index(l["name"]))
+            return route.fulfill(json={"ok": True})
         if path == "/api/plug" and req.method == "GET":
             return route.fulfill(json={"plugs": [{"printer": 0, "name": "Drucker", "host": "", "pass_set": self.plug_pass, "units": self.ht} | (self.plug or {})]
                                        + [{"printer": p["id"], "name": p["name"], "host": "", "pass_set": False, "units": []} for p in self.printers[1:]]})
@@ -422,7 +435,7 @@ class Device:
             self.update |= {"phase": "installing", "percent": 0}
             return route.fulfill(json={"ok": True})
         if path == "/api/printer/slicer":
-            self.online_at = time.time() + 5
+            self.online_at = time.time() + 2
             self.cfg["slicer_set"] = not body.get("clear") and (self.cfg["slicer_set"] or "cert" in body)
             self.cfg["slicer_crl_set"] = not body.get("clear") and (self.cfg["slicer_crl_set"] or "crl" in body)
             return route.fulfill(json={"ok": True})
@@ -432,9 +445,21 @@ class Device:
         return route.fulfill(status=404, json={"error": "not_found"})
 
 
+# The pages ask the device every 1 to 10 seconds; here PACE times as often. The time limit of a request stays real.
+PACE = 4
+FASTER = """(() => { const real = window.setTimeout;
+  window.setTimeout = (f, ms = 0, ...a) => real(f, ms >= 1000 && ms <= 10000 && !String(f).includes('abort') ? ms / %d : ms, ...a); })()""" % PACE
+
+
+def pause(page, ms):
+    """So long that something would have happened by then, in the time of the page."""
+    page.wait_for_timeout(ms / PACE)
+
+
 def open_page(browser, dev, hash_="", viewport=None):
     page = browser.new_context(viewport=viewport or {"width": 1280, "height": 900}, locale="de-DE", timezone_id="America/New_York").new_page()
     page.set_default_timeout(8000)   # report errors quickly instead of after 30 s
+    page.add_init_script(FASTER)
     page.on("pageerror", lambda e: (_ for _ in ()).throw(AssertionError(f"Seitenfehler: {e}")))
     def answer(d):
         if d.type == "prompt":
@@ -444,6 +469,7 @@ def open_page(browser, dev, hash_="", viewport=None):
     page.on("dialog", answer)
     html = open("webapp/dist/index.html", "rb").read()
     page.route(f"{HOST}/", lambda r: r.fulfill(body=html, content_type="text/html; charset=utf-8"))
+    page.route(f"{HOST}/inter-*.woff2", lambda r: (dev.fonts.append(r.request.url), r.fulfill(path="firmware/main/web/inter.woff2", content_type="font/woff2")))
     page.route(f"{HOST}/api/**", dev.handle)
     page.goto(f"{HOST}/{hash_}")
     return page
@@ -585,14 +611,15 @@ def test_routes(browser):
     expect(link).to_have_attribute("aria-current", "page")
     expect(link).to_be_in_viewport()   # visible in the scrollable bar
     page.get_by_role("button", name="Status").click()
-    page.get_by_text("Technische Details").first.click()
-    expect(page.get_by_text("-80 dBm · Kanal 6")).to_be_visible()
-    page.get_by_role("button", name="WLAN neu verbinden").click()
-    expect(page.get_by_text("sucht den stärksten Access Point")).to_be_visible()
-    assert ("/api/wifi/reconnect", {}) in dev.posts, dev.posts
+    expect(page.locator(".unit").first).to_be_visible()
     page.screenshot(path=f"{OUT}/flow-status-phone.png", full_page=True)
     page.get_by_role("button", name="Einstellungen").click()   # remembers the sub-tab
     expect(link).to_have_attribute("aria-current", "page")
+    page = open_page(browser, dev, "")   # without an address: the first tab
+    expect(page.get_by_role("navigation").get_by_role("button")).to_have_text(["Status", "Inventar", "Lager", "Statistik", "Einstellungen"])
+    expect(page.get_by_role("button", name="Status")).to_have_class(re.compile("active"))
+    expect(page.locator(".unit").first).to_be_visible()
+    expect(page.get_by_role("heading", name="Spulwart-Gerät")).to_have_count(0)
 
 
 def test_assign(browser):
@@ -600,12 +627,30 @@ def test_assign(browser):
     page = open_page(browser, dev, "#inventory")
     badge = page.get_by_text("nicht am Platz")
     expect(badge).to_have_count(1)   # only the spool with a storage location, not the one without
-    expect(page.locator(".ams-slot .tray")).to_have_text(["PETG", "nicht eingestellt", "leer"])
-    slots = page.locator(".ams-slot select")
-    slots.nth(0).select_option("1")
-    expect(page.get_by_text("die Werte gehen an den Drucker")).to_be_visible()
+    # The slots look like those of the status page, plus the number of the spool.
+    trays = page.locator(".in-printer .tray")
+    expect(trays.locator(".mat")).to_have_text(["PETG", "nicht eingestellt", "leer"])
+    expect(trays.locator(".num")).to_have_count(0)
+    dialog = page.locator("dialog")
+    def assign(slot, spool):
+        slot.click()
+        dialog.locator(".pick", has_text=f"#{spool} ").click()
+        expect(dialog).to_have_count(0)
+    assign(trays.nth(0), 1)
+    expect(page.get_by_text("A1: Zugeordnet, die Werte gehen an den Drucker")).to_be_visible()
     assert ("/api/ams/assign", {"slot": 0, "spool_id": 1}) in dev.posts, dev.posts
-    slots.nth(2).select_option("2")
+    expect(trays.nth(0).locator(".num")).to_have_text("#1")
+    expect(trays.nth(0)).to_contain_text("800 g")
+    page.screenshot(path=f"{OUT}/flow-in-printer.png", full_page=True)
+    trays.nth(0).click()   # with a spool: edit it, the arrows are for another one
+    expect(dialog.get_by_role("heading", name="Spule 1")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    page.get_by_role("button", name="A1: Andere Spule zuweisen").click()
+    expect(dialog.locator(".current")).to_contain_text("#1")
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    assign(trays.nth(2), 2)
     expect(page.get_by_text("sobald die Spule im AMS steckt")).to_be_visible()
     expect(page.get_by_text("die Werte gehen an den Drucker")).to_have_count(0)
     page.screenshot(path=f"{OUT}/flow-assign.png", full_page=True)
@@ -922,7 +967,7 @@ def test_follow_inventory(browser):
     page = open_page(browser, dev, "#inventory")
     rows = page.locator("table tbody tr")
     expect(rows).to_have_count(3)
-    page.wait_for_timeout(4600)
+    pause(page, 4600)
     assert dev.spool_reads == 1, f"fetched {dev.spool_reads} times although nothing has changed"
     dev.nfc = dev.nfc | {"scans": 2, "uid": "04aa02", "present": True, "age_s": 0}
     expect(page.get_by_text("Unbekannter Tag")).to_be_visible(timeout=4000)
@@ -1046,10 +1091,17 @@ def test_saved_in_slot(browser):
 
 def test_small_items(browser):
     dev = Device()
-    dev.locations = [{"name": "Regal A", "places": 12, "tag": "04d1"}, {"name": "Regal B", "places": 0, "tag": ""}]
+    dev.locations = [{"name": "Regal A", "places": 12, "tag": "04d1"}, {"name": "Regal B", "places": 0, "tag": ""},
+                     {"name": "Keller Regal ganz oben rechts", "places": 16, "tag": "04d2", "dry": True}]
     page = open_page(browser, dev, "#location=Regal%20A")   # address from the location tag
     expect(page.locator(".loc.marked h3")).to_contain_text("Regal A")
     assert page.url.endswith("#storage"), page.url
+    # The pencil is small and sits at the top right of its location, also next to a name that wraps.
+    for i in range(3):
+        card = page.locator(".loc").nth(i)
+        box, pen = card.bounding_box(), card.get_by_role("button", name="Bearbeiten: ").bounding_box()
+        assert pen["width"] <= 32 and pen["height"] <= 32, pen
+        assert pen["y"] - box["y"] <= 14 and box["x"] + box["width"] - pen["x"] - pen["width"] <= 16, (box, pen)
     dev.nfc = {"reader": "ready", "scans": 1, "present": True, "uid": "04d1", "kind": "NTAG215", "age_s": 1, "spool": None, "writable": True, "ndef": {"format": "empty"}}
     page.locator(".loc.marked").get_by_role("button", name="Bearbeiten").click()
     page.get_by_role("button", name="Tag beschreiben").click()
@@ -1071,8 +1123,20 @@ def test_small_items(browser):
     page.get_by_text("Ereignisse", exact=True).click()
     expect(page.get_by_text("Spule 7: 12,3 g verbraucht")).to_be_visible()
     expect(page.get_by_text("Anmeldung mit falschem Passwort")).to_be_visible()
-    page.get_by_text("Ereignisse", exact=True).scroll_into_view_if_needed()
-    page.screenshot(path=f"{OUT}/flow-events.png", full_page=True)
+    # Start and end of a drying say how warm and damp it was in the AMS.
+    expect(page.get_by_text("AMS-C: Trocknen begonnen (eingestellt 45 °C), im AMS 26 °C, Feuchte 23 %")).to_be_visible()
+    expect(page.get_by_text("AMS-C: Trocknen beendet, im AMS 45 °C, Feuchte 19 %")).to_be_visible()
+    # Date and time stand in one line, the texts start below each other, on a phone, too.
+    before = page.viewport_size
+    for size in (before, {"width": 390, "height": 844}):
+        page.set_viewport_size(size)
+        lines = page.evaluate("""[...document.querySelectorAll('.events li')].map((li) => { const t = li.querySelector('time'), r = document.createRange(); r.selectNodeContents(t);
+          return [r.getClientRects().length, Math.round(li.querySelector('span').getBoundingClientRect().left)]; })""")
+        assert lines and all(n == 1 for n, _ in lines) and len({x for _, x in lines}) == 1, (size, lines)
+        assert page.evaluate("document.documentElement.scrollWidth") <= size["width"], size
+        page.get_by_text("Ereignisse", exact=True).scroll_into_view_if_needed()
+        page.screenshot(path=f"{OUT}/flow-events{'-phone' if size is not before else ''}.png", full_page=True)
+    page.set_viewport_size(before)
 
     page.get_by_role("button", name="Einstellungen").click()
     page.get_by_role("link", name="Allgemein").click()
@@ -1091,7 +1155,7 @@ def test_foreign_tags(browser):
     dev.cfg["bambu_key_set"] = False
     dev.nfc = {"reader": "ready", "scans": 1, "present": False, "uid": "", "age_s": 999}
     page = open_page(browser, dev, "#inventory")
-    page.wait_for_timeout(1500)
+    pause(page, 1500)
     dev.nfc = {"reader": "ready", "scans": 2, "present": True, "uid": "0a0b0c0d", "kind": "MIFARE Classic 1K", "age_s": 1, "spool": None, "writable": False,
                "ndef": {"format": "no_key"}}
     page.get_by_role("link", name="Hinterlegen").click()
@@ -1108,7 +1172,7 @@ def test_foreign_tags(browser):
     panel.scroll_into_view_if_needed()
     page.screenshot(path=f"{OUT}/flow-bambu-key.png")
     page.get_by_role("button", name="Inventar", exact=True).click()
-    page.wait_for_timeout(1500)
+    pause(page, 1500)
     dev.nfc |= {"scans": 3, "ndef": {"format": "bambu", "material": "PLA", "subtype": "Basic", "brand": "Bambu Lab", "colors": ["#112233", "#445566"],
                                      "label_g": 1000, "nozzle_min_c": 190, "nozzle_max_c": 230, "bambu": "A0A1A2A3A4A5A6A7A8A9AAABACADAEAF", "profile_id": "GFA00"}}
     page.get_by_role("button", name="Neue Spule aus den Tag-Daten").click()
@@ -1188,6 +1252,42 @@ def test_views(browser):
     page.screenshot(path=f"{OUT}/flow-columns-phone.png", full_page=True)
 
 
+# One column for where a spool is right now: its AMS slot or its storage location. The latter alone is optional.
+def test_where_column(browser):
+    dev = Device()
+    dev.locations = [{"name": "Regal", "places": 12, "tag": "", "count": 3, "free": 9}]
+    dev.spools[0] |= {"location": "Regal", "place": 3, "out": False}
+    dev.spools[1] |= {"location": "Regal", "place": 5, "out": False}
+    dev.spools[2] |= {"location": "Regal", "place": 7, "out": True}
+    dev.assigned = [{"spool_id": 1, "slot": 1, "name": "A2"}]
+    # Saved by an older version: location and slot next to each other, a view sorted by the slot
+    dev.store["views"] = {"columns": ["material", "location", "slot"], "views": [{"name": "Fächer", "q": "", "archived": False, "sort": {"key": "slot", "dir": 1}}]}
+    page = open_page(browser, dev, "#inventory")
+    head, where = page.locator("table.inv thead th"), page.locator("td.where")
+    expect(head).to_have_text(["Nr. ▲", "Material", "Ort", ""])
+    expect(where).to_have_text(["A2", "Regal · 5", re.compile("^Regal · 7 ?nicht am Platz$")])
+    expect(where.first.locator(".badge")).to_have_attribute("title", "Lagerort: Regal · 3")
+    expect(page.locator("tbody tr").first.locator(".badge", has_text="A2")).to_have_count(1)   # not at the material as well
+    page.get_by_role("button", name="Fächer").click()
+    expect(head.nth(2)).to_have_text("Ort ▲")
+    expect(page.locator("tbody td.id")).to_have_text(["1", "2", "3"])
+    search = page.get_by_placeholder("Suchen (Material, Marke, Farbe, Ort, Notiz)")
+    for q, found in (("ort:regal", ["2", "3"]), ("ort:a2", ["1"]), ("lagerort:regal", ["1", "2", "3"])):
+        search.fill(q)
+        expect(page.locator("tbody td.id")).to_have_text(found)
+    page.get_by_text("Spalten", exact=True).click()
+    expect(page.get_by_label("AMS-Fach")).to_have_count(0)
+    page.get_by_label("Lagerort", exact=True).click()
+    settle(page, lambda: dev.store["views"]["columns"] == ["material", "location", "storage"])
+    page.get_by_text("Spalten", exact=True).click()
+    expect(page.locator("tbody tr").first.locator("td")).to_have_text(["1", re.compile("PLA"), "A2", "Regal · 3", ""])
+    page.screenshot(path=f"{OUT}/flow-where.png", full_page=True)
+    page = open_page(browser, dev, "#inventory", {"width": 390, "height": 844})
+    expect(where_phone := page.locator("tbody tr").first.locator("td.where")).to_have_text("A2")
+    where_phone.scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-where-phone.png", full_page=True)
+
+
 # Drying per spool: traffic light, filter, dialog, dry location, limits.
 def test_care(browser):
     now = int(time.time())
@@ -1238,6 +1338,11 @@ def test_care(browser):
     page = open_page(browser, dev, "#overview")
     card = page.locator(".card", has=page.get_by_role("heading", name="bitte trocknen"))
     expect(card.locator("li")).to_have_count(1)
+    # The spool without a date is named, too; the link shows exactly this one in the inventory
+    card.get_by_role("link", name="1 Spule ohne Datum", exact=True).click()
+    expect(page.locator("table.inv tbody tr")).to_have_count(1)
+    expect(page.get_by_placeholder("Suchen (Material, Marke, Farbe, Ort, Notiz)")).to_have_value("ohne:getrocknet -ist:vorrat")
+    page.go_back()
     card.get_by_text("Fristen in Tagen").click()
     page.screenshot(path=f"{OUT}/flow-care-overview.png", full_page=True)
     field = card.get_by_label("PA, PVA: bald (gelb)")
@@ -1258,8 +1363,31 @@ def test_stock(browser):
     expect(page.get_by_text("6,6 kg").first).to_be_visible()   # 0,8 + 0,8 + 5 x 1
     page.get_by_role("button", name="Inventar", exact=True).click()
     expect(page.get_by_text("5 ×")).to_be_visible()
-    expect(page.locator(".ams-slot select").first.locator("option")).to_have_count(3)   # empty and two spools, no stock
+    page.locator(".in-printer .tray").first.click()
+    expect(page.locator("dialog .pick")).to_have_count(2)   # two spools, no stock
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).to_have_count(0)
+    # In every row a pencil as large as the icons next to it; its name is in the tooltip and for screen readers.
+    pens = page.locator("td.actions").get_by_role("button", name="Bearbeiten", exact=True)
+    expect(pens).to_have_count(3)
+    for i in range(3):
+        pen, copy = pens.nth(i).bounding_box(), page.locator("td.actions").nth(i).get_by_role("button", name="Duplizieren").bounding_box()
+        assert (pen["width"], pen["height"], pen["y"]) == (copy["width"], copy["height"], copy["y"]), (pen, copy)
+        assert pens.nth(i).get_attribute("title") == "Bearbeiten"
+        assert pen["x"] == pens.first.bounding_box()["x"], pen   # all pencils below each other: "Abteilen" stands left of them
+    split = page.get_by_role("button", name="Abteilen").bounding_box()
+    assert split["x"] + split["width"] < pens.last.bounding_box()["x"], split
+    expect(page.locator("td.actions").filter(has_text="Bearbeiten")).to_have_count(0)
     page.screenshot(path=f"{OUT}/flow-stock.png", full_page=True)
+    # Asks first: declined, nothing happens.
+    dev.accept = False
+    page.get_by_role("button", name="Abteilen").click()
+    assert dev.asked == ["Eine Spule aus Vorrat 3 entnehmen und als eigene Spule anlegen? Danach noch im Vorrat: 4."], dev.asked
+    page.wait_for_timeout(200)
+    assert "/api/spool/split" not in [p for p, _ in dev.posts], dev.posts
+    expect(page.locator("dialog")).to_have_count(0)
+    expect(page.get_by_text("5 ×")).to_be_visible()
+    dev.accept = True
     page.get_by_role("button", name="Abteilen").click()
     expect(page.get_by_role("heading", name="Spule 4")).to_be_visible()
     page.get_by_role("button", name="Abbrechen").click()
@@ -1274,6 +1402,87 @@ def test_stock(browser):
     page.wait_for_timeout(300)
     body = [b for p, b in dev.posts if p == "/api/spool/save"][0]
     assert body["count"] == 3 and body["tag"] == "" and body["gross_g"] == -1, body
+
+
+# Deleting a spool in its dialog: in the inventory and on the status page.
+def test_delete_in_dialog(browser):
+    dev = Device()
+    dev.spools[2] |= {"count": 5, "remaining_g": 1000}
+    dev.assigned = [{"spool_id": 2, "slot": 1, "name": "A2"}]
+    page = open_page(browser, dev, "#inventory")
+    rows, dialog = page.locator("table tbody tr"), page.locator("dialog")
+    expect(rows).to_have_count(3)
+    page.get_by_role("button", name="Neue Spule").click()
+    expect(dialog.get_by_role("button", name="Löschen")).to_have_count(0)   # nothing to delete yet
+    page.get_by_role("button", name="Abbrechen").click()
+    dev.accept = False
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    dialog.get_by_role("button", name="Löschen").click()
+    assert dev.asked == ["Spule 1 löschen?"], dev.asked
+    expect(dialog).to_be_visible()
+    assert "/api/spool/delete" not in [p for p, _ in dev.posts], dev.posts
+    page.screenshot(path=f"{OUT}/flow-delete-dialog.png")
+    dev.accept = True
+    dialog.get_by_role("button", name="Löschen").click()
+    expect(dialog).to_have_count(0)
+    expect(rows).to_have_count(2)
+    # A stock says how many spools go with it, in the list, too. One that is gone already: the dialog says so.
+    dev.accept = False
+    page.get_by_role("button", name="Löschen").last.click()
+    page.get_by_role("button", name="Bearbeiten").last.click()
+    dev.accept = True
+    gone, dev.spools = dev.spools, dev.spools[:1]
+    dialog.get_by_role("button", name="Löschen").click()
+    assert dev.asked[-2:] == ["Vorrat 3 mit allen 5 Spulen löschen?"] * 2, dev.asked
+    expect(dialog.locator(".msg.err")).to_be_visible()
+    page.get_by_role("button", name="Abbrechen").click()
+    dev.spools = gone
+    page.get_by_role("button", name="Status", exact=True).click()
+    page.get_by_title(re.compile(r"Spule bearbeiten \(#2\)")).click()
+    dialog.get_by_role("button", name="Löschen").click()
+    expect(dialog).to_have_count(0)
+    expect(page.get_by_title(re.compile(r"Spule bearbeiten"))).to_have_count(0)
+    assert [b["id"] for p, b in dev.posts if p == "/api/spool/delete"] == [1, 3, 2], dev.posts
+
+
+# A stock takes one place per spool, next to each other.
+def test_stock_places(browser):
+    dev = Device()
+    dev.locations = [{"name": "Regal", "places": 12, "tag": "", "count": 7, "free": 5}]
+    dev.spools[1] |= {"place": 5, "out": False}
+    dev.spools[2] |= {"count": 6, "remaining_g": 1000, "place": 7}
+    page = open_page(browser, dev, "#storage")
+    expect(page.locator(".loc .place")).to_have_text(["5", "7–12"])
+    line = page.locator(".loc .hint")
+    expect(line).to_have_text(["7 Spulen · 5 Plätze frei: Nr. 1–4, 6"])   # how many and which ones in one line
+    page.screenshot(path=f"{OUT}/flow-stock-places.png")
+    for places, first, text in ((6, 6, "1 Spule · voll"), (7, 6, "1 Spule · 1 Platz frei: Nr. 7"), (50, 0, "1 Spule · 50 Plätze frei")):
+        d2 = Device()
+        d2.locations = [{"name": "Regal", "places": places, "tag": "", "count": 1, "free": places - first}]
+        d2.spools = [d2.spools[0] | {"location": "Regal", "count": 6, "place": 1 if first else 0, "out": False}]
+        p2 = open_page(browser, d2, "#storage")
+        expect(p2.locator(".loc .hint")).to_have_text([text])
+        p2.close()
+    page.get_by_role("button", name="Inventar", exact=True).click()
+    expect(page.locator("td.where", has_text="7–12")).to_be_visible()
+    page.get_by_role("button", name="Neue Spule").click()
+    page.get_by_label("Material *").fill("PLA")
+    page.get_by_label("Anzahl Spulen").fill("3")
+    page.get_by_label("Lagerort", exact=True).select_option("Regal")
+    page.get_by_role("button", name="Platz 1–3 nehmen").click()
+    expect(page.get_by_text("Belegt Platz 1–3.")).to_be_visible()
+    page.get_by_label("Platz (1–12)").fill("3")
+    expect(page.get_by_text("Ab diesem Platz sind keine 3 Plätze nebeneinander frei.")).to_be_visible()
+    page.get_by_label("Platz (1–12)").scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-stock-places-dialog.png")
+    page.get_by_label("Anzahl Spulen").fill("5")
+    page.get_by_label("Platz (1–12)").fill("")
+    expect(page.get_by_text("Für 5 Spulen sind nicht genug Plätze nebeneinander frei.")).to_be_visible()
+    page.get_by_label("Anzahl Spulen").fill("1")
+    page.get_by_role("button", name="Platz 1 nehmen").click()
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    settle(page, lambda: any(p == "/api/spool/save" for p, _ in dev.posts))
+    assert [b for p, b in dev.posts if p == "/api/spool/save"][0]["place"] == 1, dev.posts
 
 
 def test_staged(browser):
@@ -1375,14 +1584,25 @@ def test_access(browser):
     assert dev.posts[-1] == ("/api/https", {"renew": True}), dev.posts[-1]
 
 
-# Version, repository, guide and licenses. The address of the repository comes from the built-in update source.
+# The console with its two places for the firmware, repository, guide and licenses. The address of the repository
+# comes from the built-in update source.
 def test_info(browser):
     dev = Device()
     dev.update["default_url"] = "https://example.test/someone/spulwart/releases/latest/download/update.json"
     page = open_page(browser, dev, "#settings/log", {"width": 390, "height": 844})
     page.get_by_role("link", name="Info", exact=True).click()
-    expect(page.get_by_role("heading", name="Info", exact=True)).to_be_visible()
-    expect(page.get_by_text("0.0.0")).to_be_visible()
+    expect(page.get_by_role("heading", level=2)).to_have_text(["Spulwart-Gerät", "Info"])
+    expect(page.get_by_text("0.0.0")).to_have_count(1)   # only in the upper section
+    expect(page.get_by_text("-80 dBm · Kanal 6")).to_be_visible()
+    page.get_by_role("button", name="WLAN neu verbinden").click()
+    expect(page.get_by_text("sucht den stärksten Access Point")).to_be_visible()
+    assert ("/api/wifi/reconnect", {}) in dev.posts, dev.posts
+    # Both places of the firmware, and which one is running.
+    expect(page.get_by_text("Ein Update kommt immer in den Bereich")).to_be_hidden()   # only on demand
+    page.get_by_text("Technische Details").click()
+    places = page.get_by_role("list").filter(has_text="ota_0").get_by_role("listitem")
+    expect(places).to_have_text([re.compile(r"ota_0\s*0\.38\.0\s*bereit"), re.compile(r"ota_1\s*0\.39\.0\s*aktiv")])
+    expect(page.get_by_text("Ein Update kommt immer in den Bereich")).to_be_visible()
     repo = "https://example.test/someone/spulwart"
     for name, url in (("Projektseite", repo), ("Anleitung", f"{repo}/blob/HEAD/docs/de/guide.md"), ("Veröffentlichte Versionen", f"{repo}/releases")):
         link = page.get_by_role("link", name=name, exact=True)
@@ -1392,12 +1612,22 @@ def test_info(browser):
     expect(page.get_by_role("link", name="Lizenzen anzeigen")).to_have_attribute("href", "/licenses")
     assert page.evaluate("document.documentElement.scrollWidth") <= 390
     page.screenshot(path=f"{OUT}/flow-info-phone.png", full_page=True)
+    # What is wrong with reader and scale, with the remedy.
+    dev.finding = "loose"
+    expect(page.get_by_text("Die Waage setzt aus")).to_be_visible(timeout=6000)
+    expect(page.get_by_text("meist ein Wackelkontakt")).to_be_visible()
+    dev.finding = "scale"   # perhaps there is none: only on demand
+    expect(page.get_by_text("Keine Waage gefunden")).to_be_visible(timeout=6000)
+    expect(page.get_by_text("Hast du keine Waage eingebaut")).to_be_hidden()
+    page.get_by_text("Keine Waage gefunden").click()
+    expect(page.get_by_text("Hast du keine Waage eingebaut")).to_be_visible()
     # A source that does not belong to a repository: no links that lead nowhere.
     dev = Device()
     dev.update["default_url"] = "https://example.test/update.json"
     page = open_page(browser, dev, "#settings/info")
     expect(page.get_by_role("link", name="Lizenzen anzeigen")).to_be_visible()
     expect(page.get_by_text("0.0.0")).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-info.png", full_page=True)
     expect(page.get_by_text("Projekt auf GitHub")).to_have_count(0)
 
 
@@ -1558,8 +1788,9 @@ def test_printers(browser):
     page.wait_for_timeout(300)
     assert dev.posts[-1] == ("/api/printer/control?printer=1", {"action": "resume"}), dev.posts[-1]
     page.get_by_role("button", name="Inventar", exact=True).click()   # the selection applies here too
-    expect(page.locator(".ams-slot .tray").first).to_have_text("ABS")
-    page.locator(".ams-slot select").first.select_option("1")
+    expect(page.locator(".in-printer .tray .mat").first).to_have_text("ABS")
+    page.locator(".in-printer .tray").first.click()
+    page.locator("dialog .pick", has_text="#1 ").click()
     page.wait_for_timeout(300)
     assert ("/api/ams/assign", {"slot": 16, "spool_id": 1}) in dev.posts, dev.posts
     page.get_by_role("button", name="Bearbeiten").first.click()
@@ -1655,7 +1886,7 @@ def test_plug(browser):
     two.get_by_role("button", name="Steckdose speichern").click()
     expect(two.get_by_text("Gespeichert")).to_be_visible()
     assert dev.posts[-1] == ("/api/plug", {"printer": 0, "unit": 1, "same": 128}), dev.posts[-1]
-    page.wait_for_timeout(1800)   # the next answers of the device do not reset it
+    pause(page, 1800)   # the next answers of the device do not reset it
     expect(two.get_by_label("Welcher Shelly?")).to_have_value("128")
     page.screenshot(path=f"{OUT}/flow-plug-shared-setup.png", full_page=True)
     page.get_by_role("button", name="Status", exact=True).click()
@@ -1910,6 +2141,50 @@ def test_autodry(browser):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+# Order of the storage locations: buttons, alphabetical, dragging; saved only at the end.
+def test_location_order(browser):
+    dev = Device()
+    dev.locations = [{"name": n, "places": 0, "tag": "", "count": 0, "free": -1} for n in ("Regal 10", "Kiste", "Regal 2")]
+    page = open_page(browser, dev, "#storage")
+    cards = page.locator(".loc h3")
+    expect(cards).to_have_text(["Regal 10", "Kiste", "Regal 2"])
+    page.get_by_role("button", name="Reihenfolge").click()
+    dialog = page.get_by_role("dialog")
+    names = dialog.locator("li .name")
+    expect(dialog.get_by_role("button", name="Nach oben: Regal 10")).to_be_disabled()
+    expect(dialog.get_by_role("button", name="Nach unten: Regal 2")).to_be_disabled()
+    dialog.get_by_role("button", name="Nach oben: Regal 2").click()
+    expect(names).to_have_text(["Regal 10", "Regal 2", "Kiste"])
+    page.keyboard.press("Enter")   # the focus has moved along
+    expect(names).to_have_text(["Regal 2", "Regal 10", "Kiste"])
+    dialog.get_by_role("button", name="Abbrechen").click()
+    expect(cards).to_have_text(["Regal 10", "Kiste", "Regal 2"])
+    assert not dev.posts, dev.posts
+
+    page.get_by_role("button", name="Reihenfolge").click()
+    dialog.get_by_role("button", name="Alphabetisch").click()
+    expect(names).to_have_text(["Kiste", "Regal 2", "Regal 10"])
+    grip, first = dialog.locator(".grip").nth(2).bounding_box(), dialog.locator("li").first.bounding_box()
+    x = grip["x"] + grip["width"] / 2
+    page.mouse.move(x, grip["y"] + grip["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(x, first["y"] + first["height"] / 2, steps=8)
+    expect(names).to_have_text(["Regal 10", "Kiste", "Regal 2"])
+    page.screenshot(path=f"{OUT}/flow-location-order.png")
+    page.mouse.up()
+    page.mouse.move(x, grip["y"] + grip["height"] / 2)   # let go: nothing moves any more
+    dialog.get_by_role("button", name="Nach unten: Regal 10").click()
+    expect(names).to_have_text(["Kiste", "Regal 10", "Regal 2"])
+    dialog.get_by_role("button", name="Speichern").click()
+    expect(dialog).to_have_count(0)
+    expect(cards).to_have_text(["Kiste", "Regal 10", "Regal 2"])
+    assert dev.posts == [("/api/location/order", {"names": ["Kiste", "Regal 10", "Regal 2"]})], dev.posts
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_role("button", name="Reihenfolge").click()
+    page.screenshot(path=f"{OUT}/flow-location-order-phone.png")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
 def test_light(browser):
     dev = Device()
     dev.locations = [{"name": "Regal", "places": 10, "tag": "", "count": 2, "free": 8}]
@@ -2076,7 +2351,7 @@ def test_update_bar(browser):
     dev.live["update"] |= {"phase": "restarting", "percent": 100}
     expect(bar).to_contain_text("startet mit Version 9.9.9 neu")
     dev.gone = True
-    page.wait_for_timeout(3500)
+    pause(page, 3500)
     expect(bar).to_contain_text("startet mit Version 9.9.9 neu")     # silence is normal now
     dev.live = {"version": "9.9.9", "uptime_s": 7}
     dev.gone = False
@@ -2099,7 +2374,7 @@ def test_update_bar_input(browser):
     expect(bar).to_have_count(0)
     dev.live = {"version": "9.9.9", "uptime_s": 7}
     expect(bar.get_by_role("button", name="Neu laden")).to_be_visible(timeout=6000)
-    page.wait_for_timeout(2500)
+    pause(page, 2500)
     expect(page.get_by_label("Neues Passwort")).to_have_value("dummy-pass-2")
     dev.gone = True
     expect(page.locator("header .lamp")).to_have_class(re.compile("lost"), timeout=12000)
@@ -2116,7 +2391,7 @@ def test_update_bar_saved(browser):
     address.fill("ha test")
     save.click()   # refused: still unsaved
     expect(page.get_by_text("Diese Adresse geht nicht.")).to_be_visible()
-    page.wait_for_timeout(4500)
+    pause(page, 4500)
     dev.live = {"version": "9.9.8", "uptime_s": 7}
     expect(bar.get_by_role("button", name="Neu laden")).to_be_visible(timeout=6000)
     address.fill("ha.test:8123")
@@ -2126,7 +2401,7 @@ def test_update_bar_saved(browser):
     address.fill("192.0.2.10")
     save.click()
     expect(page.get_by_text("Adresse gespeichert: 192.0.2.10:8123")).to_be_visible()
-    page.wait_for_timeout(4500)
+    pause(page, 4500)
     with page.expect_navigation(timeout=8000):
         dev.live = {"version": "9.9.9", "uptime_s": 7}
 
@@ -2167,22 +2442,6 @@ def test_setup_code(browser):
 def test_status(browser):
     dev = Device()
     page = open_page(browser, dev, "#status")
-    # Both places of the firmware, and which one is running.
-    expect(page.get_by_role("heading", name="Spulwart-Gerät")).to_be_visible()
-    expect(page.get_by_text("Ein Update kommt immer in den Bereich")).to_be_hidden()   # only on demand
-    page.get_by_text("Technische Details").first.click()   # the second one is the printer's
-    places = page.get_by_role("list").filter(has_text="ota_0").get_by_role("listitem")
-    expect(places).to_have_text([re.compile(r"ota_0\s*0\.38\.0\s*bereit"), re.compile(r"ota_1\s*0\.39\.0\s*aktiv")])
-    expect(page.get_by_text("Ein Update kommt immer in den Bereich")).to_be_visible()
-    # What is wrong with reader and scale, with the remedy.
-    dev.finding = "loose"
-    expect(page.get_by_text("Die Waage setzt aus")).to_be_visible(timeout=6000)
-    expect(page.get_by_text("meist ein Wackelkontakt")).to_be_visible()
-    dev.finding = "scale"   # perhaps there is none: only on demand
-    expect(page.get_by_text("Keine Waage gefunden")).to_be_visible(timeout=6000)
-    expect(page.get_by_text("Hast du keine Waage eingebaut")).to_be_hidden()
-    page.get_by_text("Keine Waage gefunden").click()
-    expect(page.get_by_text("Hast du keine Waage eingebaut")).to_be_visible()
     # Two nozzles and a spool that will not last.
     expect(page.get_by_text("Filament reicht nicht")).to_have_count(0)
     dev.printer_more = {"loaded": {"right": 2, "left": 0}, "short": [
@@ -2248,6 +2507,93 @@ def test_theme(browser):
     expect(page.locator("body")).to_have_css("background-color", light)
     page.get_by_role("button", name="Design: wie das System").click()
     expect(page.locator("body")).to_have_css("background-color", dark)
+
+
+# Width of the pages: chosen in the settings, applies at once, remembered per browser. With enough room all AMS stand in one row.
+def test_width(browser):
+    dev = Device()
+    tray = lambda slot, name: {"id": slot % 4, "slot": slot, "name": name, "loaded": True, "present": True, "material": "PETG", "color": "#f26a1b"}
+    unit = lambda id, slots: {"id": id, "temp_c": 24.5, "humidity_pct": 25, "trays": slots, "dry": {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 65}}
+    dev.printer_more = dev.printer_more | {"units": [unit(u, [tray(u * 4 + i, f"{'ABC'[u]}{i + 1}") for i in range(4)]) for u in range(3)] + [unit(128, [tray(128, "HT-A")])]}
+    page = open_page(browser, dev, "#settings/general/web", {"width": 1920, "height": 900})
+    wide = lambda: page.evaluate("document.querySelector('main').getBoundingClientRect().width")
+    rows = lambda: page.evaluate("[...new Set([...document.querySelectorAll('.unit')].map((e) => Math.round(e.getBoundingClientRect().y)))].length")
+    inside = lambda: page.evaluate("""[...document.querySelectorAll('.unit')].every((u) => { const b = u.getBoundingClientRect();
+      return [...u.querySelectorAll('button, .ring, .mat')].every((e) => { const r = e.getBoundingClientRect(); return r.left >= b.left && r.right <= b.right; }); })""")
+    choice = page.get_by_label("Breite der Seite")
+    expect(choice).to_have_value("normal")
+    assert wide() == 1100, wide()
+    before = len(dev.posts)
+    choice.select_option("wide")
+    assert wide() == 1600, wide()
+    page.screenshot(path=f"{OUT}/flow-width-settings.png", full_page=True)
+    choice.select_option("full")
+    assert wide() == 1920, wide()
+    choice.select_option("wide")
+    assert len(dev.posts) == before, dev.posts   # nothing for the device
+    expect(page.locator(".savebar").get_by_text("nicht gespeichert")).to_have_count(0)
+    page.get_by_role("navigation").get_by_role("button", name="Status").click()
+    expect(page.locator(".unit")).to_have_count(4)
+    assert rows() == 1 and inside(), rows()
+    page.screenshot(path=f"{OUT}/flow-width-status.png", full_page=True)
+    page.reload()
+    expect(page.locator(".unit")).to_have_count(4)
+    assert wide() == 1600, wide()   # remembered
+    for size, n in ((1500, 2), (1280, 2), (1000, 2), (700, 4), (390, 4)):   # less room: two next to each other as before, one below the other on a phone
+        page.set_viewport_size({"width": size, "height": 900})
+        page.wait_for_timeout(100)
+        assert rows() == n and inside(), (size, rows())
+        assert page.evaluate("document.documentElement.scrollWidth") <= size, size
+
+
+# The X puts the messages of the printer away in this browser, until there is a new one or one comes back.
+def test_hide_messages(browser):
+    dev = Device()
+    msg = lambda code, level="serious", **k: {"code": code, "level": level, "url": "https://e.bambulab.com/"} | k
+    camera, feed, new = msg("0500_0600_0002_0005"), msg("0700_2100_0002_0025", where="A2"), msg("0300_0100_0001_0001", "fatal")
+    report = lambda *hms, error=None: setattr(dev, "printer_more", {"hms": list(hms), "print_error": error, "job_name": "Halterung", "percent": 7, "layer": 2, "total_layers": 315, "remaining_min": 324})
+    dev.job = "RUNNING"
+    dev.auto = {"on": True, "due": 0, "queued": 0, "stuck": 0, "cooling": 1, "ready": False, "plan": "off"}
+    dev.auto_unit = {"phase": "cooling", "goal": 30, "pass": 1}
+    report(camera, feed)
+    page = open_page(browser, dev, "#status")
+    box = page.locator(".hms")
+    put_away = page.get_by_role("button", name="Ausblenden, bis eine neue Meldung kommt")
+    expect(box.locator("a.mono")).to_have_count(2)
+    # Print, messages, AMS, note about drying: in this order, at the same distance.
+    gaps = page.evaluate("""(() => { const r = ['.job', '.hms', '.units', '.callout.auto', 'details'].map((q) => document.querySelector(q).getBoundingClientRect());
+      return r.slice(1).map((x, i) => Math.round(x.top - r[i].bottom)); })()""")
+    assert all(10 <= g <= 16 for g in gaps), gaps
+    page.screenshot(path=f"{OUT}/flow-messages.png", full_page=True)
+    before = len(dev.posts)
+    put_away.click()
+    expect(box).to_have_count(0)
+    page.reload()
+    expect(page.locator(".job")).to_be_visible()
+    expect(box).to_have_count(0)   # remembered
+    report(camera, feed, new)
+    expect(box.locator("a.mono")).to_have_count(1, timeout=6000)   # only the new one
+    expect(box).to_contain_text("0300_0100_0001_0001")
+    report(camera, feed)
+    expect(box).to_have_count(0, timeout=6000)
+    report(camera)
+    pause(page, 5000)
+    report(camera, feed)
+    expect(box).to_contain_text("0700_2100_0002_0025", timeout=6000)   # was gone and is back
+    expect(box.locator("a.mono")).to_have_count(1)
+    report(camera, feed, error="0700_8028")
+    expect(box).to_contain_text("0700_8028", timeout=6000)
+    put_away.click()
+    expect(box).to_have_count(0)
+    page.get_by_text("Technische Details").click()
+    expect(page.get_by_text("0500_0600_0002_0005, 0700_2100_0002_0025, 0700_8028")).to_be_visible()
+    page.get_by_role("button", name="Wieder zeigen").click()
+    expect(box.locator("a.mono")).to_have_count(2)
+    expect(page.get_by_text("Ausgeblendete Meldungen")).to_have_count(0)
+    assert len(dev.posts) == before, dev.posts   # nothing for the device
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    page.screenshot(path=f"{OUT}/flow-messages-phone.png", full_page=True)
 
 
 def test_price(browser):
@@ -2436,35 +2782,54 @@ def test_ha_labels(browser):
     expect(dlg.get_by_label("Papier")).to_have_value("roll")
 
 
-TESTS = (test_write_access, test_developer_mode, test_control, test_control_signed_in, test_scale, test_profile, test_spool_fields, test_opened_spool, test_new_spool, test_follow_inventory, test_pages, test_materials, test_saved_in_slot, test_small_items, test_foreign_tags, test_views, test_care, test_stock, test_staged, test_forms, test_routes, test_assign, test_timezone, test_access, test_info, test_update_source, test_log, test_printers, test_printer_swap, test_plug, test_usage, test_drying, test_autodry, test_autodry_locked, test_light, test_slot_dialog, test_update_bar, test_update_bar_input, test_update_bar_saved, test_first_setup, test_setup_code, test_status, test_safe_mode, test_theme, test_price, test_labels, test_ha_labels)
+def test_font(browser):
+    """Without Apple's system font the page takes the font of the device, not whatever the system offers."""
+    dev = Device()
+    page = open_page(browser, dev, "#inventory")
+    expect(page.get_by_role("button", name="Etiketten")).to_be_visible()
+    page.evaluate("document.fonts.ready")
+    assert len(dev.fonts) == 1, dev.fonts   # one file for all weights
+    web = open("firmware/main/web.cpp", encoding="utf-8").read()
+    assert '"' + dev.fonts[0].removeprefix(HOST) + '", HTTP_GET, get_font' in web, "the device serves another address"
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("DOM.enable"), cdp.send("CSS.enable")
+    root = cdp.send("DOM.getDocument")["root"]["nodeId"]
+    for place in ("header h1", "table th", "button"):
+        node = cdp.send("DOM.querySelector", {"nodeId": root, "selector": place})["nodeId"]
+        used = cdp.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
+        assert used and all(f["isCustomFont"] and "Inter" in f["familyName"] for f in used), (place, used)
+        assert page.locator(place).first.evaluate("e => getComputedStyle(e).textRendering") == "geometricprecision", place   # even spacing on Linux
+
+
+browser = None   # one per process, with a fresh context for every page
 
 
 def run(test):
+    global browser
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch()
-            try:
-                test(browser)
-            finally:
-                browser.close()
+        if browser is None:
+            browser = sync_playwright().start().chromium.launch()
+        test(browser)
     except Exception:
         return test.__name__, traceback.format_exc()
+    finally:
+        for context in browser.contexts if browser else ():
+            context.close()
     return test.__name__, None
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     failed = 0
-    names = {t.__name__ for t in TESTS}
-    wrong = {n for n in globals() if n.startswith("test_")} ^ names | set(sys.argv[1:]) - names
-    if wrong:   # missing entry in TESTS or a typo in the call
-        sys.exit(f"FAILED unknown or unregistered tests: {', '.join(sorted(wrong))}")
-    tests = [t for t in TESTS if t.__name__ in sys.argv[1:]] or TESTS   # names given: only these
+    tests = {n: f for n, f in globals().items() if n.startswith("test_")}
+    if wrong := set(sys.argv[1:]) - set(tests):
+        sys.exit(f"FAILED unknown tests: {', '.join(sorted(wrong))}")
+    chosen = [f for n, f in tests.items() if n in sys.argv[1:]] or tests.values()   # names given: only these
     with ProcessPoolExecutor(6) as pool:
-        for name, error in pool.map(run, tests):
+        for name, error in pool.map(run, chosen):
             print(f"FAILED {name}\n{error}" if error else f"ok {name}")
             failed += error is not None
-    sys.exit(f"{failed} of {len(tests)} flows failed" if failed else 0)
+    sys.exit(f"{failed} of {len(chosen)} flows failed" if failed else 0)
 
 
 if __name__ == "__main__":

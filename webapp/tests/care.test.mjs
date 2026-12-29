@@ -1,7 +1,8 @@
 // Tests for the drying of spools. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { GROUPS, dayOf, dryAge, dryState, dryText, groupOf, unixOf, validLimits } from '../src/lib/care.js';
+import { GROUPS, UNDATED, dayOf, dryAge, dryState, dryText, groupOf, isUndated, unixOf, validLimits } from '../src/lib/care.js';
+import { parseFilter } from '../src/lib/filter.js';
 
 const DAY = 86400, NOW = 1767600000;
 
@@ -31,6 +32,17 @@ test('state by material and limits', () => {
   assert.equal(dryState({ material: 'PLA' }, null, NOW), '');
   assert.equal(dryState(s('PLA', 500, { archived: true }), null, NOW), '');
   assert.equal(dryState(s('PLA', 500, { count: 3 }), null, NOW), '');
+});
+
+test('without a date: the number and the filter behind it mean the same spools', () => {
+  const list = [{ id: 1, dried: NOW }, { id: 2 }, { id: 3, dried: 0 }, { id: 4, count: 3 }, { id: 5, count: 1 }, { id: 6, dried: NOW, count: 2 }];
+  assert.deepEqual(list.filter(isUndated).map((s) => s.id), [2, 3, 5]);
+  assert.equal(isUndated({ archived: true }), false);
+  for (const q of Object.values(UNDATED)) {
+    const f = parseFilter(q);
+    assert.deepEqual(f.errors, [], q);
+    assert.deepEqual(list.filter((s) => f.test(s)).map((s) => s.id), [2, 3, 5], q);
+  }
 });
 
 test('stored limits', () => {

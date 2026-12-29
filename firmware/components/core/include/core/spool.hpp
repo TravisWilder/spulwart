@@ -50,7 +50,7 @@ struct Spool {
     KChoice k[kMaxK];               // K profile per extruder and nozzle
     uint8_t k_count = 0;
     char location[32] = {};        // name of the storage location (core::Location), empty = none
-    uint16_t place = 0;            // place number at the location, 0 = none
+    uint16_t place = 0;            // place number at the location, 0 = none; a stock takes one per spool from here on
     bool out = false;              // not at its place (removed from the AMS, not stored yet)
     char note[160] = {};
     char bambu[33] = {};           // identifier of a Bambu spool (tray_uuid, 32 hex digits), empty = none
@@ -67,6 +67,7 @@ struct Spool {
     // otherwise unknown. The consumption since the weighing is subtracted from it.
     int32_t remaining_g() const;
     bool stock() const { return count >= 2; }
+    uint32_t last_place() const { return place == 0 ? 0 : uint32_t{place} + count - 1; }   // the same as place unless a stock
     double cost_of(double grams) const { return price_ct > 0 && label_g > 0 && grams > 0 ? price_ct / 100.0 * grams / label_g : 0; }   // 0 = unknown
     // Without anything that belongs only to a single spool? Required for a stock.
     bool unused() const;

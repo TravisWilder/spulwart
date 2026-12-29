@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFilter, colorFamily, quote } from '../src/lib/filter.js';
-import { sortSpools, validColumns, DEFAULT_COLUMNS } from '../src/lib/columns.js';
+import { sortSpools, validColumns, validSort, DEFAULT_COLUMNS } from '../src/lib/columns.js';
 import { chartRows, validCharts, DEFAULT_CHARTS } from '../src/lib/dashboard.js';
 
 const spools = [
@@ -56,7 +56,11 @@ test('flags and hues', () => {
   assert.deepEqual(ids('ist:wiegen'), [2]);
   assert.deepEqual(ids('ist:wenig -ist:aufgebraucht'), [2]);
   assert.deepEqual(ids('is:out'), [3]);
-  assert.deepEqual(ids('ohne:ort'), [2, 5]);
+  // "ort" is where the spool is right now, as in the column: 2 lies in slot A2. "lagerort" is where it belongs.
+  assert.deepEqual(ids('ort:a2'), [2]);
+  assert.deepEqual(ids('a2'), [2]);
+  assert.deepEqual(ids('ohne:ort'), [5]);
+  assert.deepEqual(ids('ohne:lagerort'), [2, 5]);
   assert.deepEqual(ids('hat:tag'), [1]);
   assert.deepEqual(ids('farbe:rot'), [1]);
   assert.deepEqual(ids('farbe:schwarz,grau'), [3, 4]);
@@ -76,7 +80,15 @@ test('columns and sorting', () => {
   assert.deepEqual(validColumns(['note', 'material', 'quatsch', 'note']), ['material', 'note']);
   assert.deepEqual(sortSpools(spools, { key: 'remaining_g', dir: 1 }).map((s) => s.id), [5, 2, 4, 1, 3]);   // unknown at the end
   assert.deepEqual(sortSpools(spools, { key: 'remaining_g', dir: -1 }).map((s) => s.id), [1, 4, 2, 5, 3]);
-  assert.deepEqual(sortSpools(spools, { key: 'slot', dir: 1 }, ctx.slots).map((s) => s.id), [2, 1, 3, 4, 5]);
+  // One column for where the spool is: its slot (2), otherwise its storage location; that alone is a column of its own.
+  assert.deepEqual(sortSpools(spools, { key: 'location', dir: 1 }, ctx.slots).map((s) => s.id), [2, 4, 1, 3, 5]);
+  const moved = [{ ...spools[0], id: 6 }, ...spools];   // belongs to "Regal A", lies in slot A1
+  assert.deepEqual(sortSpools(moved, { key: 'location', dir: 1 }, { 2: 'A2', 6: 'A1' }).map((s) => s.id), [6, 2, 4, 1, 3, 5]);
+  assert.deepEqual(sortSpools(moved, { key: 'storage', dir: 1 }, { 2: 'A2', 6: 'A1' }).map((s) => s.id), [4, 1, 3, 6, 2, 5]);
+  // Saved by an older version with both columns, sorted by the slot
+  assert.deepEqual(validColumns(['material', 'location', 'slot']), ['material', 'location']);
+  assert.deepEqual([validSort({ key: 'slot', dir: -1 }), validSort({ key: 'brand' }), validSort(undefined)],
+    [{ key: 'location', dir: -1 }, { key: 'brand', dir: 1 }, { key: 'id', dir: 1 }]);
 });
 
 test('charts', () => {
@@ -85,6 +97,7 @@ test('charts', () => {
   for (const r of rows) assert.equal(ids(r.q).filter((i) => i !== 5).length > 0, true);
   assert.deepEqual(ids(rows[1].q), [2, 3]);
   assert.deepEqual(chartRows(spools, { field: 'location', measure: 'count' }, ctx).map((r) => [r.key, r.count]), [['Keller', 4], ['Regal A', 2], ['', 1]]);
+  assert.deepEqual(chartRows(spools, { field: 'location', measure: 'count' }, { slots: { 1: 'A1' } }).map((r) => r.q), ['storage=Keller', 'storage="Regal A"', 'no:storage']);
   assert.deepEqual(chartRows(spools, { field: 'color', measure: 'count' }, ctx).map((r) => r.key), ['grey', 'blue', 'multi', 'red']);
   const top = chartRows(spools, { field: 'material', measure: 'count', top: 1 }, ctx);
   assert.deepEqual([top.length, top[1].rest, top[1].n, top[1].count], [2, true, 2, 3]);

@@ -76,7 +76,7 @@
 {/if}
 
 <style>
-  .auto { margin-bottom: 12px; }
+  .auto { margin-top: 12px; }
   .auto p { margin: 0 0 6px; }
   .quiet p { margin: 0 0 2px; }
   .auto p button { margin-left: 6px; }

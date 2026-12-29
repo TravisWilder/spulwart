@@ -7,7 +7,7 @@ import { countOf, worthOf } from './spools.js';
 export const FIELDS = {
   material: { title: 'col_material', filter: 'material' }, subtype: { title: 'csv_subtype', filter: 'subtype' },
   brand: { title: 'col_brand', filter: 'brand' }, color: { title: 'col_color', filter: 'color' },
-  location: { title: 'col_location', filter: 'location' }, label: { title: 'label_g', filter: 'label' },
+  location: { title: 'col_location', filter: 'storage' }, label: { title: 'label_g', filter: 'label' },
 };
 // Value per group
 export const MEASURES = {

@@ -188,9 +188,19 @@ In the browser you can do the same under **Settings → Scale**. If the empty sc
 
 ## 6 Add storage locations
 
-In the browser under **Storage → New location**. A shelf gets as many places as it has compartments; a box gets 0 places and then has no numbers.
+In the browser under **Storage → New location**. A shelf gets as many places as it has compartments; a box gets 0 places and then has no numbers. New locations are added at the end; under **Storage → Order** you arrange them as you like.
 
-If you stick an NFC tag on the shelf and enter it for the location, you can put away many spools at once: first scan the shelf's tag, then one spool after another. Each gets its own place or the next free one.
+With an NFC tag for the location you can put away many spools at once: first hold the location's tag to the reader of the device, then one spool after another. Each gets its own place or the next free one. **Done** ends this, otherwise it ends 60 seconds after the last scan.
+
+**Where does the tag go?** It is scanned at the device, and each location can have only one:
+
+- **The device is next to the shelf:** Stick the tag on the shelf if you can hold it to the reader from there.
+- **The shelf is somewhere else:** Keep the tag beside the device, for example as a labeled card, one per location.
+- **Only for your phone:** A written tag on the shelf opens the location in the browser when the phone is in your Wi-Fi. You cannot put spools away with it.
+
+**Entering the tag:** Under **Storage**, open the location with the pencil at the top right, hold the tag to the reader, choose **Use scanned tag** and save. For the phone, open the location once more while the tag is on the reader and choose **Write tag**.
+
+It works without a tag, too: scan the spool, tap **Store** on the display and choose the location.
 
 ![Card of the storage location Shelf with used and free places.](img/d-location.png)
 
@@ -210,7 +220,7 @@ After adding it, the display asks for the tag on the other side. If the spool ha
 
 ### In the browser
 
-**Inventory → New spool**. Only the material is required. Add identical, unused spools as stock in one row and split one off later when you need it.
+**Inventory → New spool**. Only the material is required. Add identical, unused spools as stock in one row and split one off later when you need it. On a shelf with places the stock takes as many places next to each other as it has spools; you enter only the first one. The spool split off keeps the last of them. **Split off** asks first, because the spool exists from then on, even if you cancel its window.
 
 ![Dialog of a spool: filament, weight with calculation, slicer profile, location and tag.](img/w-spool.png)
 
@@ -318,7 +328,7 @@ Only the AMS 2 Pro and AMS HT can do this, some models only with their own power
 Spulwart can watch the humidity in the AMS units and dry the damp ones. Without a schedule it only heats after you approve.
 
 1. Under **Settings → Printer**, open your printer's tab and switch on the monitoring at **Automatic drying**. The target depends on the material: 30 % for PLA, ABS and ASA, 20 % for everything else. You can change it for each AMS or leave an AMS out.
-2. Spulwart judges right away when you switch this on: every AMS at least 10 percentage points above its target is shown as too damp on the display and on the **Status** page. After that, it has to stay that way for an hour, so that a briefly opened lid triggers nothing. **Status** names the time at which the suggestion will come.
+2. Spulwart judges right away when you switch this on: every AMS at least 10 percentage points above its target is shown as too damp on the display and on the **Status** page. After that, it has to stay that way for an hour (only three minutes if the printer was off for at least an hour before), so that a briefly opened lid triggers nothing. **Status** names the time at which the suggestion will come.
 3. Tap the notice, then **Approve**. Spulwart starts one AMS after another and lets several dry at the same time if the printer reports enough power. The AMS HT always has its own power supply; the printer powers one AMS 2 Pro, and according to Bambu Lab every further one needs its own adapter. If adapters are on a Shelly, [Spulwart switches it as well](#switching-the-power-adapters-of-the-ams).
 4. Drying goes in stages, so that no AMS heats longer than needed: a stage takes half as long as manual drying suggests, usually 6 hours instead of 12. Then the AMS cools down for at least two hours, and Spulwart measures. Only if the target is not reached yet does the next stage follow. Meanwhile it is already the next AMS's turn if there is not enough power for all of them. If you stop a drying right after the start, before the AMS gets warm, there is no cooling down, and you can approve it again at once.
 5. If the target is not reached after four stages, more heating does not help: replace the desiccant and check the lid.
@@ -334,8 +344,6 @@ The approval lasts three days. It ends at once if you tap **Stop**, if someone e
 
 ### Drying on a schedule
 
-_(not yet tested on the device)_
-
 This dries within a fixed time window, for example from 11 pm to 6 am. You find it under **Settings → Printer** in your printer's tab at **Schedule** once automatic drying is switched on.
 
 1. Choose the beginning and the end. It has to be at least three hours; a stage usually takes six.
@@ -344,7 +352,7 @@ This dries within a fixed time window, for example from 11 pm to 6 am. You find 
    - **Only what I approved before:** The suggestion appears as usual. Once you approve it, it waits for the time window.
 3. If the printer and the AMS HT are powered through a [Shelly plug](#switching-the-printer-on-and-off), Spulwart switches them on for this, and off again after they have cooled down. Whatever was on before or is used for printing stays on. While the printer is off, the last value measured cold counts.
 
-Drying ends with the time window at the latest, even if Spulwart fails, because the printer is given the right duration from the start. If an AMS is still too damp then, it continues in the next window. If you end a drying early or tap **Stop**, nothing more starts by itself in that window.
+Drying ends with the time window at the latest, even if Spulwart fails, because the printer is given the right duration from the start. If an AMS is still too damp then, it continues in the next window. If you approve a drying yourself outside of the window with **By itself**, the first stage starts at once and runs to its end; further stages wait for the window. If you end a drying early or tap **Stop** within the window, nothing more starts by itself until it is over. Dryings you end before the window do not count: once the AMS has cooled down, after two to six hours, it can start by itself.
 
 > [!WARNING]
 > **Safety:** When Spulwart dries by itself, an AMS heats without anyone approving or watching. Only switch this on if you can justify it, for example with a smoke detector and nothing flammable nearby.
@@ -364,7 +372,7 @@ The **Statistics** page names the spools whose turn it is again: yellow means so
 | ABS, ASA, PP | 60 | 120 |
 | PLA and others | 90 | 180 |
 
-This is a rough guide. How fast filament really gets damp depends on your room. At a location ticked as **Kept dry** and in an AMS with at most 25 % humidity, a day counts only as a quarter. Spools without an entry get no traffic light; `no:dried` in the search box finds them.
+This is a rough guide. How fast filament really gets damp depends on your room. At a location ticked as **Kept dry** and in an AMS with at most 25 % humidity, a day counts only as a quarter. Spools without an entry get no traffic light. **please dry** says how many there are; a tap on it shows them in the inventory.
 
 ### Pausing or cancelling a print
 
@@ -413,7 +421,7 @@ You create access keys under **Settings → APIs → API**. Each one is only sho
 
 With a microSD card (FAT32) in the device, settings and inventory are saved to it automatically. The settings are encrypted and only fit this device. For another device, or to be safe, export both under **Settings → Backup**; you protect the settings file with a password of your own.
 
-Upload new firmware under **Settings → Update**: the file `spulwart-<version>.bin` from the [releases page](https://github.com/TravisWilder/spulwart/releases), or `firmware/build/spulwart.bin` if you built it yourself. The new version is running after about half a minute. If it does not start properly, the device returns to the old one. A running print is not affected. Both versions are listed in the browser on the **Status** page under **Firmware on the device**.
+Upload new firmware under **Settings → Update**: the file `spulwart-<version>.bin` from the [releases page](https://github.com/TravisWilder/spulwart/releases), or `firmware/build/spulwart.bin` if you built it yourself. The new version is running after about half a minute. If it does not start properly, the device returns to the old one. A running print is not affected. Both versions are listed in the browser under **Settings → About**, **Technical details**.
 
 Spulwart can also fetch the update itself. Once a day it asks the project's releases on GitHub whether there is a newer version, and says so in the browser and on the display. **Install** under **Settings → Update** then loads it, checks its signature and restarts; nothing is installed by itself, and not during a print. For this the device contacts GitHub, which sees its internet address as with any download. You can turn the daily check off there, or enter a source and key of your own.
 
@@ -433,10 +441,10 @@ If the web interface can no longer be reached, choose **Update** on the [install
 | Printer rejects a setting | Repeat the test under **Printer write access**. Without a revocation list, the printer only knows the certificate again after a restart once Bambu Studio has connected. |
 | `spulwart.local` does not open | Look up the device's address on your router's page and enter it directly. Some networks do not pass such names on between subnets. |
 | “Safe mode” | The device crashed three times shortly after starting and now runs only what is essential, see [Safe mode](#safe-mode). |
-| Web interface is slow | Look at the Wi-Fi reception on the **Status** page. If it is “weak”, the device looks for a stronger access point itself; the button next to it starts that right away. |
+| Web interface is slow | Look at the Wi-Fi reception under **Settings → About**. If it is “weak”, the device looks for a stronger access point itself; the button next to it starts that right away. |
 | Forgot the password | On the display, tap the gear and then **Erase setup**. This deletes Wi-Fi, printer and password, including their backup on the SD card. The inventory stays. |
 
-What happened recently is listed in the browser under **Status → Events**.
+What happened recently is listed in the browser under **Status → Events**. When a drying starts or ends, the temperature and humidity in the AMS are given, too. At the end it is still warm in there, so the humidity reads lower than after cooling down.
 
 ### Safe mode
 

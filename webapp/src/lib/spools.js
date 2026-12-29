@@ -7,6 +7,10 @@ export const MAX_TAGS = 3;
 export const countOf = (s) => s.count ?? 1;
 export const isStock = (s) => countOf(s) >= 2;
 
+// Places at the location: a stock takes one per spool, next to each other, from `place` on. "9–12", "3" or "".
+export const lastPlace = (s) => (s.place > 0 ? s.place + countOf(s) - 1 : 0);
+export const placeText = (s) => (!(s.place > 0) ? '' : isStock(s) ? `${s.place}–${lastPlace(s)}` : String(s.place));
+
 // Price: what the full spool cost. What is left of it is worth its share; 0 = no price or unknown weight.
 export const worthOf = (s) => (s.price > 0 && s.label_g > 0 && s.remaining_g > 0 ? s.price * Math.min(1, s.remaining_g / s.label_g) * countOf(s) : 0);
 export const validCurrency = (c) => (typeof c === 'string' && c.trim() ? c.trim().slice(0, 5) : '€');
@@ -126,7 +130,7 @@ export const CSV_COLUMNS = [
   ['nozzle_min', (s) => s.nozzle_min_c || null],
   ['nozzle_max', (s) => s.nozzle_max_c || null],
   ['location', (s) => s.location],
-  ['loc_place', (s) => s.place || null],
+  ['loc_place', (s) => (isStock(s) ? placeText(s) || null : s.place || null)],
   ['csv_slot', (s, slots) => slots[s.id] ?? ''],
   ['csv_tags', (s) => allTags(s).join(' ')],
   ['note', (s) => s.note],

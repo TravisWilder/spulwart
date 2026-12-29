@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.45.0; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.46.0; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -28,8 +28,8 @@ Source code, tests and documentation were created with the help of artificial in
 | Languages | C++ (gnu++26, without exceptions and RTTI), C for the hardware layer, JavaScript for the web app |
 | Compiler | GCC 15.2, optimized for speed (`-O2`) |
 | Touch interface | LVGL 9 |
-| Web interface | Svelte 5, one single file inside the firmware |
-| Image size | about 2.6 MB, 42 percent of the partition is still free |
+| Web interface | Svelte 5, one single file inside the firmware, plus the font Inter for systems without Apple's |
+| Image size | about 2.7 MB, 41 percent of the partition is still free |
 
 ## The firmware image
 
@@ -64,7 +64,7 @@ The 16 MB of flash are divided like this:
 | Wi-Fi (precompiled by Espressif) and WPA | 342 KB | 13 % |
 | Encryption and certificates (Mbed TLS) | 208 KB | 8 % |
 | FreeRTOS, drivers and system start | 194 KB | 7 % |
-| Embedded files: web app, license texts, API description, icon | 211 KB | 8 % |
+| Embedded files: web app with its font, license texts, API description, icon | 239 KB | 9 % |
 | Text constants of all parts, merged by the linker | 146 KB | 5 % |
 | File systems, settings store, flash and SD card | 128 KB | 5 % |
 | TCP/IP and mDNS | 125 KB | 5 % |
@@ -120,6 +120,8 @@ Fixed versions are in `firmware/dependencies.lock` and `webapp/package-lock.json
 
 Charts, tables, routing and translation work without further packages.
 
+The font is [Inter](https://github.com/rsms/inter) 4.1, reduced to 28 KB by `tools/gen_webfont.sh`. Apple devices keep their system font and do not load it.
+
 ### Written for Spulwart
 
 There is no library behind these parts:
@@ -153,7 +155,7 @@ webapp/
   src/lib/             logic, texts, access to the API
   tests/               tests of the logic
 installer/             page for installing over USB from the browser (tools/install_page.py)
-tests/                 core, touch interface, scale, smart plug, settings and update on the PC
+tests/                 logic (core/), touch interface, scale, smart plug, settings and update on the PC
 tools/                 installing, generators, checks, release
 docker/run.sh          every build step in a container
 docs/                  this documentation
@@ -289,7 +291,7 @@ Only the time and the update lead to the internet: once a day the device asks fo
 ## Web app
 
 - **One file:** Vite packs script and styles into a single HTML file of about 546 KB. Compressed it takes 173 KB in the image, and the device delivers it that way.
-- **Nothing from outside:** no fonts, scripts or images from other servers.
+- **Nothing from outside:** no fonts, scripts or images from other servers; the web app's font comes from the device, too.
 - **Current values:** the page asks for them regularly, every 1 to 5 seconds depending on the page, and pauses while it is hidden. There are no WebSockets.
 - **API:** JSON under `/api/`. The part that is open to your own programs is described as OpenAPI 3.1; you can download it from the device at `/api/openapi.json`.
 - **Spool list in parts:** `/api/spools?offset=0&limit=20` returns one page, `?since=<generation>` only the changes since an earlier answer. The browser loads the inventory once and after that only single spools; the device never copies the whole list.
@@ -313,6 +315,7 @@ All build steps run in containers, so nothing but Docker has to be installed.
 | `scale` | The real `scale.cpp` with a simulated load cell |
 | `plug` | The real `plug.cpp` against simulated Shelly plugs |
 | `ha` | The real `ha.cpp` against a simulated broker |
+| `labels` | The real `labels.cpp` against a simulated Home Assistant |
 | `slots` | The real `ams.cpp`, `care.cpp`, `slotset.cpp` and `staging.cpp` with a simulated printer: how long a spool stays assigned, also over a restart |
 | `settings` | The real `settings.cpp`: after erasing the setup, no password or key is left in the flash |
 | `ota` | The real `ota.cpp` with a simulated flash: the image arrives byte for byte, the progress moves steadily |
@@ -321,6 +324,8 @@ All build steps run in containers, so nothing but Docker has to be installed.
 | `firmware` | Build without compiler warnings |
 | `licenses` | License list matches the image |
 | `release` | Signature of updates and checks before publishing |
+
+The tests on the PC compile only what has changed, the logic once for all of them (`tests/host.sh`). `tests/run.sh test_night` runs single tests of the logic; a new test registers itself with `TEST(name)`.
 | `start_order` | Services start in the right order |
 
 To add something of your own:

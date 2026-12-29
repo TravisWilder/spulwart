@@ -14,7 +14,10 @@ export function eventText(e, t, fmt) {
   const known = (key, fallback) => (t(key) !== key ? t(key) : fallback);
   let v = e.value ?? 0;
   if (e.kind === 'used') v = fmt(v / 10, 1);
-  if (e.kind === 'dry_start') v = v ? ` (${v} °C)` : '';
+  if (e.kind === 'dry_start') v = v ? ` (${t('ev_dry_set', { v })})` : '';
+  // What the AMS measured at that moment; events of older firmware do not have it.
+  const inside = [e.temp != null && `${e.temp} °C`, e.rh != null && t('ev_dry_rh', { v: e.rh })].filter(Boolean).join(', ');
+  const now = inside && t('ev_dry_now', { v: inside });
   if (e.kind === 'refill' && !e.spool) return finish(t('ev_refill_none', { slot: e.slot ?? '', v }));
   let text = e.text ?? '';
   if (e.kind === 'boot') text = known(`ev_boot_${text}`, text);
@@ -23,6 +26,6 @@ export function eventText(e, t, fmt) {
   if (e.kind.startsWith('plug_') && text) text = ` ${known(`ev_plug_by_${text}`, text)}`;
   const ams = e.kind.startsWith('plug_') && v > 0;   // plug of an AMS: 1, 2, … or 128, 129, … (AMS HT)
   const u = ams ? unitName(v < 128 ? v - 1 : v) : '';
-  const line = t(`ev_${e.kind}${ams ? '_ht' : ''}`, { id: e.spool ?? 0, slot: e.slot ?? '', v, u, text });
+  const line = t(`ev_${e.kind}${ams ? '_ht' : ''}`, { id: e.spool ?? 0, slot: e.slot ?? '', v, u, text, now });
   return finish(line);
 }

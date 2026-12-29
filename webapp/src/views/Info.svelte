@@ -1,9 +1,10 @@
 <script>
-  // About Spulwart: version, links to the public repository, licenses.
+  // The console, and about Spulwart: links to the public repository, licenses.
   import { onMount } from 'svelte';
   import { api } from '../lib/api.svelte.js';
   import { t, ui } from '../lib/i18n.svelte.js';
   import { projectLinks } from '../lib/project.js';
+  import DevicePanel from './DevicePanel.svelte';
 
   let st = $state(null);
   const links = $derived(projectLinks(st?.default_url, ui.lang));
@@ -14,16 +15,13 @@
   });
 </script>
 
+<DevicePanel />
+
 <section>
   <h2>{t('set_info')}</h2>
   <div class="group first">
-    <div class="group-head">
-      <h3>Spulwart</h3>
-      <p class="hint">{t('info_text')}</p>
-    </div>
-    <div class="fields">
-      {#if st?.current}<div class="wide hint">{t('version')}: <b class="ver">{st.current}</b></div>{/if}
-    </div>
+    <div class="group-head"><h3>Spulwart</h3></div>
+    <div class="fields"><p class="wide hint">{t('info_text')}</p></div>
   </div>
   {#if links.length}
     <div class="group">
@@ -50,6 +48,5 @@
 </section>
 
 <style>
-  .ver { color: var(--fg); font-weight: 600; }
   ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 </style>

@@ -8,6 +8,8 @@
 #   docker/run.sh fw               build only the firmware (with the existing web app)
 #   docker/run.sh dev              firmware with developer APIs (firmware/build-dev/), never for release
 #   docker/run.sh licenses [--check]  collect or check the license notices of third-party parts
+#   docker/run.sh keep             store image and ELF of this version in .cache, keep only the last 3 versions
+#   docker/run.sh published <version>  after a release on GitHub: delete the ELF files up to this version
 #   docker/run.sh size             size overview
 #   docker/run.sh clean            delete the build directory
 #   docker/run.sh shell            interactive shell in the container
@@ -65,6 +67,30 @@ case "$cmd" in
     sed 's/^# CONFIG_SPULWART_DEV_API is not set$/CONFIG_SPULWART_DEV_API=y/' "$ROOT/firmware/sdkconfig" > "$ROOT/firmware/build-dev/sdkconfig"
     run idf.py -B build-dev -D SDKCONFIG=build-dev/sdkconfig build ;;
   licenses) run python3 ../tools/licenses.py "$@" ;;
+  keep)
+    # The image is for installing a version again, the ELF (about 45 MB) resolves crash addresses (addr).
+    version=$(cat "$ROOT/firmware/version.txt")
+    for kind in images:bin elf:elf; do
+      dir=$CACHE/${kind%:*} ext=${kind#*:}
+      mkdir -p "$dir"
+      cp "$ROOT/firmware/build/spulwart.$ext" "$dir/spulwart-$version.$ext"
+      ls -t "$dir"/spulwart-*."$ext" | tail -n +4 | while IFS= read -r old; do
+        rm -- "$old"
+        echo "removed ${old##*/}"
+      done
+    done ;;
+  published)
+    [[ ${1:-} =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: docker/run.sh published <version>" >&2; exit 2; }
+    for elf in "$CACHE"/elf/spulwart-*.elf; do
+      [ -e "$elf" ] || continue
+      version=${elf##*/spulwart-}
+      version=${version%.elf}
+      # Without a suffix such as -pre1, which sort -V puts after the version itself.
+      if [ "$(printf '%s\n' "${version%%-*}" "$1" | sort -V | tail -1)" = "$1" ]; then
+        rm -- "$elf"
+        echo "removed ${elf##*/}"
+      fi
+    done ;;
   size)  run idf.py size ;;
   clean) run idf.py fullclean ;;
   shell) run bash ;;

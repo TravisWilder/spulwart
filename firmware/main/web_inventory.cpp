@@ -12,6 +12,7 @@
 //   GET  /api/locations              storage locations with occupancy
 //   POST /api/location/save          {"old":"..", "name":"..", "places":n, "tag":".."}
 //   POST /api/location/delete        {"name":".."}
+//   POST /api/location/order         {"names":["..", ".."]}   the order in which /api/locations and the display list them
 //   POST /api/spool/store            {"id":N, "location":"..", "place":n}  (without location: suggestion)
 //   GET  /api/spool/suggest?id=N     {"location":"..", "place":n}
 #include <algorithm>
@@ -106,10 +107,10 @@ esp_err_t send_parse_error(httpd_req_t *req, const core::ParseError &e)
     return send_json(req, doc);
 }
 
-bool read_json(httpd_req_t *req, JsonDocument &doc)
+bool read_json(httpd_req_t *req, JsonDocument &doc, size_t max_len = 4096)
 {
     std::string body;
-    return read_body(req, body, 4096) && !deserializeJson(doc, body);
+    return read_body(req, body, max_len) && !deserializeJson(doc, body);
 }
 
 // A number in the query. false = present, but none.
@@ -510,6 +511,16 @@ esp_err_t post_location_delete(httpd_req_t *req)
     return r == core::Result::Ok ? send_ok(req) : send_result(req, r);
 }
 
+esp_err_t post_location_order(httpd_req_t *req)
+{
+    if (!same_origin_post(req)) return send_error(req, "403 Forbidden", "forbidden");
+    if (!authorized(req)) return deny(req);
+    JsonDocument in(json_alloc());
+    if (!read_json(req, in, 8192) || !in["names"].is<JsonArrayConst>()) return send_error(req, "400 Bad Request", "bad_request");
+    inv::order_locations(in["names"].as<JsonArrayConst>());
+    return send_ok(req);
+}
+
 esp_err_t post_store(httpd_req_t *req)
 {
     if (!same_origin_post(req)) return send_error(req, "403 Forbidden", "forbidden");
@@ -580,6 +591,7 @@ void register_inventory(httpd_handle_t server)
         {"/api/locations", HTTP_GET, get_locations},
         {"/api/location/save", HTTP_POST, post_location_save},
         {"/api/location/delete", HTTP_POST, post_location_delete},
+        {"/api/location/order", HTTP_POST, post_location_order},
         {"/api/spool/store", HTTP_POST, post_store},
         {"/api/spool/suggest", HTTP_GET, get_suggest},
     };

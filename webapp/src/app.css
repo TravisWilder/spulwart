@@ -1,4 +1,8 @@
+/* Apple devices keep their system font (first in --font), all others get Inter from the device itself:
+   the system fonts of Linux and Windows differ a lot. Loaded only where it is used (tools/gen_webfont.sh). */
+@font-face { font-family: 'Spulwart Inter'; src: url('/inter-4.1.woff2') format('woff2'); font-weight: 400 700; font-display: swap; }
 :root {
+  --font: -apple-system, BlinkMacSystemFont, 'Spulwart Inter', system-ui, sans-serif;
   --bg: #101418; --card: #1a2027; --line: #2a323b; --fg: #e8eef2; --dim: #9aa7b2;
   --acc: #3fa7d6; --bad: #e5534b; --ok: #46b97a; --warn: #d6a33f;
   --tint: #ffffff04; --hover: #ffffff0d; --row: #20272f; --foot: #161b21; --shade: #0008; --veil: #000a;
@@ -13,7 +17,9 @@
   color-scheme: light;
 }
 * { box-sizing: border-box; }
-body { margin: 0; font: 15px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--fg); }
+body { margin: 0; font: 15px/1.45 var(--font); background: var(--bg); color: var(--fg); }
+/* Chrome on Linux rounds the width of every letter to whole pixels, which makes the spacing uneven; this turns it off. */
+body, button, input, select, textarea { text-rendering: geometricPrecision; }
 a { color: var(--acc); } a:visited { color: var(--acc); }
 /* The header stays visible while scrolling (long inventory lists). */
 header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap;
@@ -29,7 +35,11 @@ header nav { display: flex; gap: 4px; flex: 1; flex-wrap: wrap; }
 header nav button { background: transparent; color: var(--dim); border-color: transparent; }
 header nav button:hover { color: var(--fg); background: var(--hover); }
 header nav button.active { color: var(--fg); border-color: var(--line); background: var(--card); }
-main { max-width: 1100px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+/* Width of the pages, chosen under Settings, General, Web (lib/width.svelte.js); sign-in and first setup stay narrow. */
+:root[data-width=wide] { --page: 1600px; }
+:root[data-width=full] { --page: none; }
+main { max-width: var(--page, 1100px); margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }   /* a wide table scrolls in its own box, not the page */
+main.narrow { max-width: 1100px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
 h2 { font-size: 16px; margin: 0 0 12px; font-weight: 600; }
 h3 { font-size: 15px; margin: 16px 0 8px; font-weight: 600; }
@@ -74,18 +84,6 @@ button:disabled { opacity: .5; cursor: default; }
 .check { display: flex; gap: 6px; align-items: center; color: var(--fg); font-size: 14px; margin: 8px 0; }
 progress { width: 100%; }
 code { word-break: break-all; font-size: 12px; }
-.units { display: grid; gap: 12px; margin-top: 12px; }
-.unit { border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
-.trays { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 6px; }
-.tray { border-radius: 6px; padding: 8px 4px; text-align: center; font-size: 13px; min-height: 48px; border: 1px solid var(--line); }
-.tray.empty { color: var(--dim); }
-.tray.active { box-shadow: 0 0 0 2px var(--card), 0 0 0 5px var(--fg); }   /* loaded in the extruder */
-.ams-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px 20px; }
-.ams-grid h3 { margin: 4px 0 6px; }
-.ams-slots { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
-.ams-slot { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.ams-slot .tray { min-height: 34px; padding: 6px 2px; }
-.ams-slot select { font-size: 12px; padding: 3px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 th { color: var(--dim); font-weight: 500; cursor: pointer; user-select: none; white-space: nowrap; }

@@ -62,6 +62,8 @@ extern const char licenses_start[] asm("_binary_licenses_txt_gz_start");
 extern const char licenses_end[] asm("_binary_licenses_txt_gz_end");
 extern const char icon_png_start[] asm("_binary_icon_png_start");
 extern const char icon_png_end[] asm("_binary_icon_png_end");
+extern const char inter_start[] asm("_binary_inter_woff2_start");
+extern const char inter_end[] asm("_binary_inter_woff2_end");
 
 namespace web {
 namespace {
@@ -271,6 +273,15 @@ esp_err_t get_icon(httpd_req_t *req)
     httpd_resp_set_type(req, "image/png");
     httpd_resp_set_hdr(req, "Cache-Control", "max-age=86400");
     return httpd_resp_send(req, icon_png_start, icon_png_end - icon_png_start);
+}
+
+// Font of the web app for systems without Apple's; without sign-in, nothing secret. The address carries the
+// version of the font, so a browser may keep the file: it is fetched once, not on every visit.
+esp_err_t get_font(httpd_req_t *req)
+{
+    httpd_resp_set_type(req, "font/woff2");
+    httpd_resp_set_hdr(req, "Cache-Control", "max-age=31536000, immutable");
+    return httpd_resp_send(req, inter_start, inter_end - inter_start);
 }
 
 // License notices of the bundled third-party parts (THIRD-PARTY.txt); without sign-in, nothing secret.
@@ -1339,7 +1350,7 @@ namespace {
 void common_config(httpd_config_t &cfg)
 {
     cfg.stack_size = 10240;
-    cfg.max_uri_handlers = 96;
+    cfg.max_uri_handlers = 112;   // tests/openapi.test.mjs counts them
     // The browser opens up to 6 connections, plus polling every second.
     // With too few sockets, the LRU rule closes connections with a pending request
     // (in the browser: ERR_CONNECTION_RESET). Leave room for MQTT, FTPS, mDNS, SNTP, DNS
@@ -1414,6 +1425,7 @@ esp_err_t start()
     const Route routes[] = {
         {"/", HTTP_GET, get_index},
         {"/icon.png", HTTP_GET, get_icon},
+        {"/inter-4.1.woff2", HTTP_GET, get_font},
         {"/manifest.webmanifest", HTTP_GET, get_manifest},
         {"/licenses", HTTP_GET, get_licenses},
         {"/api/session", HTTP_GET, get_session},

@@ -74,6 +74,7 @@ int fill_empty(uint32_t spool);
 // Storage locations (logged like spools). old_name empty = new location.
 core::Result put_location(const core::Location &l, const char *old_name);
 core::Result remove_location(const char *name);
+void order_locations(JsonArrayConst names);   // see core::Inventory::order_locations
 // Mark a spool as not stored or as stored again (only on change).
 core::Result set_out(uint32_t spool, bool out);
 // Spool was taken out of the AMS: if consumption was booked since the last weighing, it goes

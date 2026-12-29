@@ -233,13 +233,13 @@
   fieldset .check { margin: 4px 0; }
   .see { min-width: 0; padding-top: 8px; }
   .preview { margin: 6px 0 0; border-radius: 4px; box-shadow: 0 0 0 1px var(--line); background: #fff; overflow: hidden; }
-  .sent { display: block; width: 100%; height: 100%; font-family: system-ui, sans-serif; font-weight: 700; fill: #000; }
+  .sent { display: block; width: 100%; height: 100%; font-family: var(--font); font-weight: 700; fill: #000; }
   .which { display: flex; align-items: center; gap: 8px; margin: 14px 0 4px; }
   .which .cap { margin-right: auto; }
   .list { max-height: 190px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
   .list .check { margin: 4px 0; }
   .label { box-sizing: border-box; display: flex; align-items: center; overflow: hidden; background: #fff; color: #000;
-    font-family: system-ui, sans-serif; line-height: 1.15; }
+    font-family: var(--font); line-height: 1.15; }
   .label.tall { flex-direction: column; justify-content: center; text-align: center; }
   .label svg { flex: none; display: block; }
   .lines { min-width: 0; flex: 1; }

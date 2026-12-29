@@ -49,7 +49,7 @@ Ein fertiges Display-Modul, zwei kleine Platinen und eine Wägezelle. Leser und 
 | Teil | Wofür |
 |---|---|
 | WT32-SC01 Plus | Display mit Touch (3,5 Zoll, 480 × 320) und ESP32-S3, 16 MB Flash, 2 MB PSRAM |
-| PN532 | NFC-Leser für die Tags an Spulen und Regalen |
+| PN532 | NFC-Leser für die Tags von Spulen und Lagerorten |
 | HX711 mit Wägezelle | Waage |
 | NFC-Tags NTAG213, 215 oder 216 | einer je Spule, bis zu drei sind möglich |
 | microSD-Karte (nach Wunsch) | automatische Sicherung |

@@ -49,7 +49,7 @@ A ready-made display module, two small boards and a load cell. Reader and scale 
 | Part | What for |
 |---|---|
 | WT32-SC01 Plus | Touch display (3.5 inch, 480 × 320) and ESP32-S3, 16 MB flash, 2 MB PSRAM |
-| PN532 | NFC reader for the tags on spools and shelves |
+| PN532 | NFC reader for the tags of spools and storage locations |
 | HX711 with load cell | Scale |
 | NFC tags NTAG213, 215 or 216 | one per spool, up to three are possible |
 | microSD card (optional) | automatic backup |

@@ -19,7 +19,8 @@ struct Range {
     uint16_t first = 0, count = 0;   // LEDs, counted from 0; count 0 = none
 };
 // LEDs of one place (1..places) or of the whole location (place 0 or a location without places).
-Range range_of(const Location &l, uint16_t place);
+// count: places in a row, for a stock.
+Range range_of(const Location &l, uint16_t place, uint16_t count = 1);
 
 // State before lighting up, to restore it afterwards.
 struct Before {

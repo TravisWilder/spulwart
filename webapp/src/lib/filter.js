@@ -9,7 +9,7 @@
 //   is:weigh  has:tag  without:location
 //   -brand:Bambu           leading minus: not; "two words" in quotation marks
 import { dryState } from './care.js';
-import { allTags, countOf, isStock } from './spools.js';
+import { allTags, countOf, isStock, lastPlace } from './spools.js';
 
 // Hues with their names in both languages.
 const FAMILIES = {
@@ -43,7 +43,7 @@ export function colorFamily(hex) {
 const known = (g) => (g >= 0 ? g : null);
 const TEXT = {
   material: (s) => [s.material], subtype: (s) => [s.subtype], brand: (s) => [s.brand], color: (s) => [s.color_name],
-  location: (s) => [s.location], note: (s) => [s.note], profile: (s) => [s.slicer_profile, s.profile_id], tag: allTags,
+  where: (s, c) => [c.slots?.[s.id] || s.location], storage: (s) => [s.location], note: (s) => [s.note], profile: (s) => [s.slicer_profile, s.profile_id], tag: allTags,
   slot: (s, c) => [c.slots?.[s.id]],
 };
 const NUMBER = {
@@ -63,7 +63,7 @@ const FLAG = {
 // Names in both languages -> internal name
 const NAMES = {
   material: 'material', untertyp: 'subtype', subtype: 'subtype', marke: 'brand', brand: 'brand', farbe: 'color', color: 'color', colour: 'color',
-  ort: 'location', location: 'location', notiz: 'note', note: 'note', profil: 'profile', profile: 'profile', tag: 'tag', fach: 'slot', slot: 'slot',
+  ort: 'where', location: 'where', lagerort: 'storage', storage: 'storage', notiz: 'note', note: 'note', profil: 'profile', profile: 'profile', tag: 'tag', fach: 'slot', slot: 'slot',
   nr: 'id', nummer: 'id', id: 'id', rest: 'left', left: 'left', remaining: 'left', nenn: 'label', label: 'label', leergewicht: 'empty', empty: 'empty',
   brutto: 'gross', gross: 'gross', verbraucht: 'used', used: 'used', gedruckt: 'printed', printed: 'printed', td: 'td', platz: 'place', place: 'place',
   preis: 'price', price: 'price', anzahl: 'count', count: 'count', düse: 'nozzle', duese: 'nozzle', nozzle: 'nozzle', angelegt: 'created', created: 'created',
@@ -121,7 +121,7 @@ function condition(token) {
   const m = quoted ? null : text.match(/^([\p{L}_]+)(<=|>=|<|>|=|:)(.*)$/u);
   if (!m) {
     const w = text.toLowerCase();
-    return { test: (s) => [s.material, s.subtype, s.brand, s.color_name, s.location, s.note, String(s.id), ...allTags(s)].some((v) => v && v.toLowerCase().includes(w)) };
+    return { test: (s, c) => [s.material, s.subtype, s.brand, s.color_name, s.location, c.slots?.[s.id], s.note, String(s.id), ...allTags(s)].some((v) => v && v.toLowerCase().includes(w)) };
   }
   const [, rawName, op, value] = m, word = rawName.toLowerCase();
   if (!value) return { error: 'flt_no_value', word: text };
@@ -142,6 +142,7 @@ function condition(token) {
   if (name in NUMBER) {
     const v = number(value, name);
     if (Number.isNaN(v)) return { error: 'flt_not_number', word: value };
+    if (name === 'place' && (op === ':' || op === '=')) return { test: (s) => s.place > 0 && s.place <= v && v <= lastPlace(s) };   // a stock has several
     return { test: (s) => { const x = NUMBER[name](s); return x !== null && COMPARE[op](x, v); } };
   }
   if (op !== ':' && op !== '=') return { error: 'flt_text_field', word: rawName };

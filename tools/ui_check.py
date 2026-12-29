@@ -138,6 +138,7 @@ def watch(browser, host, local_index, seconds):
         page = pages[name] = ctx.new_page()
         if html:
             page.route(f"http://{host}/", lambda route: route.fulfill(body=html, content_type="text/html; charset=utf-8"))
+            page.route(f"http://{host}/inter-*.woff2", lambda route: route.fulfill(path="firmware/main/web/inter.woff2", content_type="font/woff2"))
         page.on("pageerror", lambda e, n=name: say(n, f"page error: {e}"))
         page.on("load", lambda _, n=name: say(n, "page loaded"))
         page.goto(f"http://{host}/{place}")
@@ -181,6 +182,7 @@ def main():
             if local_index:
                 html = open(local_index, "rb").read()
                 page.route(f"http://{host}/", lambda route: route.fulfill(body=html, content_type="text/html; charset=utf-8"))
+                page.route(f"http://{host}/inter-*.woff2", lambda route: route.fulfill(path="firmware/main/web/inter.woff2", content_type="font/woff2"))
             if os.environ.get("UI_DEMO"):
                 page.route(f"http://{host}/api/status", demo_status)
                 page.route(f"http://{host}/api/ams", demo_ams)

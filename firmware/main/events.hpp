@@ -16,6 +16,8 @@ struct With {   // named details, all optional
     int32_t value = 0;
     int printer = 0;
     const char *text = "";
+    int rh = -1;                                 // measured in the AMS, -1 = unknown
+    int temp = core::events::kNoTemp;
 };
 void add(Kind kind, const With &w = {});
 // Newest first.

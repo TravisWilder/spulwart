@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.45.0; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.46.0; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -28,8 +28,8 @@ Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) 
 | Sprachen | C++ (gnu++26, ohne Exceptions und RTTI), C für die Hardware-Schicht, JavaScript für die Web-App |
 | Compiler | GCC 15.2, auf Geschwindigkeit optimiert (`-O2`) |
 | Touch-Oberfläche | LVGL 9 |
-| Weboberfläche | Svelte 5, eine einzige Datei in der Firmware |
-| Größe des Images | rund 2,6 MB, 42 Prozent der Partition sind noch frei |
+| Weboberfläche | Svelte 5, eine einzige Datei in der Firmware, dazu die Schrift Inter für Systeme ohne die von Apple |
+| Größe des Images | rund 2,7 MB, 41 Prozent der Partition sind noch frei |
 
 ## Das Firmware-Image
 
@@ -64,7 +64,7 @@ Die 16 MB Flash sind so aufgeteilt:
 | WLAN (von Espressif vorkompiliert) und WPA | 342 KB | 13 % |
 | Verschlüsselung und Zertifikate (Mbed TLS) | 208 KB | 8 % |
 | FreeRTOS, Treiber und Systemstart | 194 KB | 7 % |
-| Eingebettete Dateien: Web-App, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 211 KB | 8 % |
+| Eingebettete Dateien: Web-App mit Schrift, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 239 KB | 9 % |
 | Textkonstanten aller Teile, vom Linker zusammengelegt | 146 KB | 5 % |
 | Dateisysteme, Einstellungsspeicher, Flash und SD-Karte | 128 KB | 5 % |
 | TCP/IP und mDNS | 125 KB | 5 % |
@@ -120,6 +120,8 @@ Die festgelegten Versionen stehen in `firmware/dependencies.lock` und `webapp/pa
 
 Diagramme, Tabellen, Seitenwechsel und Übersetzung kommen ohne weitere Pakete aus.
 
+Die Schrift ist [Inter](https://github.com/rsms/inter) 4.1, mit `tools/gen_webfont.sh` auf 28 KB verkleinert. Apple-Geräte behalten ihre Systemschrift und laden sie nicht.
+
 ### Für Spulwart geschrieben
 
 Hinter diesen Teilen steckt keine Bibliothek:
@@ -153,7 +155,7 @@ webapp/
   src/lib/             Logik, Texte, Zugriff auf die Schnittstelle
   tests/               Tests der Logik
 installer/             Seite für die Installation über USB aus dem Browser (tools/install_page.py)
-tests/                 Logik, Touch-Oberfläche, Waage, Steckdose, Einstellungen und Update am PC
+tests/                 Logik (core/), Touch-Oberfläche, Waage, Steckdose, Einstellungen und Update am PC
 tools/                 Aufspielen, Generatoren, Prüfungen, Veröffentlichung
 docker/run.sh          jeder Bauschritt in einem Container
 docs/                  diese Dokumentation
@@ -289,7 +291,7 @@ Ins Internet führen nur die Uhrzeit und das Update: Einmal am Tag fragt das Ger
 ## Web-App
 
 - **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 546 KB. Gepackt belegt sie 173 KB im Image, und so liefert das Gerät sie auch aus.
-- **Nichts von außen:** keine Schriften, Skripte oder Bilder von anderen Servern.
+- **Nichts von außen:** keine Schriften, Skripte oder Bilder von anderen Servern; auch die Schrift der Web-App kommt vom Gerät.
 - **Aktuelle Werte:** Die Seite fragt sie regelmäßig ab, je nach Seite alle 1 bis 5 Sekunden, und pausiert, solange sie verdeckt ist. WebSockets gibt es nicht.
 - **Schnittstelle:** JSON unter `/api/`. Der Teil, der eigenen Programmen offensteht, ist als OpenAPI 3.1 beschrieben; herunterladen kannst du die Beschreibung vom Gerät unter `/api/openapi.json`.
 - **Spulenliste in Teilen:** `/api/spools?offset=0&limit=20` liefert eine Seite, `?since=<generation>` nur die Änderungen seit einer früheren Antwort. So lädt der Browser das Inventar einmal und danach nur einzelne Spulen; das Gerät kopiert nie die ganze Liste.
@@ -313,6 +315,7 @@ Alle Bauschritte laufen in Containern. Außer Docker muss nichts installiert sei
 | `scale` | Die echte `scale.cpp` mit einer simulierten Wägezelle |
 | `plug` | Die echte `plug.cpp` gegen simulierte Shellys |
 | `ha` | Die echte `ha.cpp` gegen einen simulierten Broker |
+| `labels` | Die echte `labels.cpp` gegen ein simuliertes Home Assistant |
 | `slots` | Die echten `ams.cpp`, `care.cpp`, `slotset.cpp` und `staging.cpp` mit einem simulierten Drucker: wie lange eine Spule zugeordnet bleibt, auch über einen Neustart |
 | `settings` | Die echte `settings.cpp`: Nach dem Löschen der Einrichtung steht kein Passwort und kein Schlüssel mehr im Flash |
 | `ota` | Die echte `ota.cpp` mit einem simulierten Flash: Das Image kommt Byte für Byte an, der Fortschritt läuft gleichmäßig |
@@ -321,6 +324,8 @@ Alle Bauschritte laufen in Containern. Außer Docker muss nichts installiert sei
 | `firmware` | Bau ohne Warnungen des Compilers |
 | `licenses` | Lizenzliste passt zum Image |
 | `release` | Unterschrift von Updates und Prüfungen vor dem Veröffentlichen |
+
+Die Tests am PC übersetzen nur, was sich geändert hat, die Logik einmal für alle (`tests/host.sh`). `tests/run.sh test_night` startet einzelne Tests der Logik; ein neuer Test meldet sich mit `TEST(name)` selbst an.
 | `start_order` | Dienste starten in der richtigen Reihenfolge |
 
 Wenn du selbst etwas ergänzt:

@@ -9,6 +9,16 @@ const percent = (v) => Math.min(100, Math.max(0, Math.round(v)));
 // turned while drying, but the printer calls the slot empty (material and color come from the spool then).
 export const shows = (tr) => !!(tr.loaded || tr.unfed);
 
+// A slot from /api/ams (with the whole spool) as /api/status names its fields; spool: null = none assigned.
+export function tileOf(tr, spool) {
+  if (!spool) return tr;
+  const tile = { ...tr, spool_id: spool.id, spool_color: spool.color_name };
+  if (spool.remaining_g >= 0) Object.assign(tile, { spool_g: spool.remaining_g, spool_est: spool.empty_est });
+  if (spool.label_g > 0) tile.spool_full = spool.label_g;
+  if (tr.unfed) Object.assign(tile, { material: spool.material, color: spool.colors?.[0] });
+  return tile;
+}
+
 // How full the spool in a slot is, in percent: by its weight, otherwise what the printer reports; null = unknown.
 export function levelOf(tr) {
   if (tr.spool_g !== undefined && tr.spool_full > 0) return percent((tr.spool_g * 100) / tr.spool_full);

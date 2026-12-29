@@ -4,6 +4,7 @@
   import { fetchSpools, followInventory } from '../lib/live.svelte.js';
   import { t, fmt, ui } from '../lib/i18n.svelte.js';
   import SpoolDialog from './SpoolDialog.svelte';
+  import { removeSpool } from '../lib/remove.js';
   import LabelDialog from './LabelDialog.svelte';
   import AmsPanel from './AmsPanel.svelte';
   import Swatches from './Swatches.svelte';
@@ -11,6 +12,7 @@
   import { whereIs } from '../lib/storage.js';
   import { canShow, setLight, show } from '../lib/light.svelte.js';
   import Bulb from './Bulb.svelte';
+  import Pencil from './Pencil.svelte';
   import { dryState, dryText } from '../lib/care.js';
   import { parseFilter } from '../lib/filter.js';
   import { COLUMNS, sortSpools } from '../lib/columns.js';
@@ -18,7 +20,7 @@
   import { filterOf } from '../lib/route.js';
   import { money, views, loadViews, saveViews, MAX_VIEWS } from '../lib/views.svelte.js';
   import { editedInSlot } from '../lib/slots.js';
-  import { allTags, fillGroups, isStock, toCsv, spoolFromTag, MAX_TAGS } from '../lib/spools.js';
+  import { allTags, fillGroups, isStock, placeText, toCsv, spoolFromTag, MAX_TAGS } from '../lib/spools.js';
 
   let spools = $state([]);
   let loaded = $state(false);
@@ -153,8 +155,10 @@
     else error = t(r.data.error || 'failed');
   }
 
-  // Split one spool off the stock and open it right away (tag, location).
+  // Split one spool off the stock and open it right away (tag, location). It exists from then on, also if its dialog
+  // is cancelled: so ask first.
   async function split(s) {
+    if (!confirm(t('confirm_split', { id: s.id, n: s.count - 1 }))) return;
     const r = await api('/api/spool/split', { id: s.id });
     if (!r.ok) { error = t(r.data.error || 'failed'); return; }
     error = '';
@@ -162,11 +166,15 @@
     editing = spools.find((x) => x.id === r.data.id) ?? r.data;
   }
 
+  function removed(s) {
+    spools = spools.filter((x) => x.id !== s.id);
+    editing = null;
+    error = '';
+  }
   async function remove(s) {
-    if (!confirm(t('confirm_delete', { id: s.id }))) return;
-    const r = await api('/api/spool/delete', { id: s.id });
-    if (r.ok) { spools = spools.filter((x) => x.id !== s.id); error = ''; }
-    else error = t(r.data.error || 'failed');
+    const r = await removeSpool(s);
+    if (r?.ok) removed(s);
+    else if (r) error = t(r.data.error || 'failed');
   }
 
   // Download the list as shown (filtered and sorted) as a table.
@@ -229,7 +237,9 @@
   {#if state === 'soon' || state === 'due'}<span class={['badge gap', state === 'due' ? 'bad' : 'warn']} title={dryText(s, t)}>{t('care_badge')}</span>{/if}
 {/snippet}
 
-<AmsPanel {spools} onslots={(m, keys) => { slots = m; slotKeys = keys; }} onchanged={load} />
+{#snippet shelf(s)}{s.location}{#if s.place}<span class="hint">{' · '}{placeText(s)}</span>{/if}{/snippet}
+
+<AmsPanel {spools} onslots={(m, keys) => { slots = m; slotKeys = keys; }} onchanged={load} onedit={(s) => (editing = s)} />
 
 <section>
   <h2>{t('inventory')}</h2>
@@ -348,7 +358,7 @@
                 {#if k === 'color'}
                   <td><Swatches spool={s} /></td>
                 {:else if k === 'material'}
-                  <td>{#if isStock(s)}<b class="stock">{s.count} ×</b>{' '}{/if}{s.material}{#if s.subtype}<span class="hint gap">{s.subtype}</span>{/if}{#if s.tag}<span class="badge gap" title={allTags(s).join(', ')}>NFC{s.tags?.length ? ` ×${allTags(s).length}` : ''}</span>{/if}{#if slots[s.id] && !views.columns.includes('slot')}<span class="badge gap">{slots[s.id]}</span>{/if}{@render dryBadge(s)}</td>
+                  <td>{#if isStock(s)}<b class="stock">{s.count} ×</b>{' '}{/if}{s.material}{#if s.subtype}<span class="hint gap">{s.subtype}</span>{/if}{#if s.tag}<span class="badge gap" title={allTags(s).join(', ')}>NFC{s.tags?.length ? ` ×${allTags(s).length}` : ''}</span>{/if}{#if slots[s.id] && !views.columns.includes('location')}<span class="badge gap">{slots[s.id]}</span>{/if}{@render dryBadge(s)}</td>
                 {:else if k === 'dried'}
                   <td class="num extra" data-label={t(c.title)}>{#if s.dried}<span class={['dry', dryState(s, views.care)]} title={dryText(s, t)}>{cell(c, s)}</span>{/if}</td>
                 {:else if k === 'remaining_g'}
@@ -357,7 +367,9 @@
                     {#if fill(s) !== null}<span class={['meter', s.remaining_g < views.low && 'low']} title={`${Math.round(fill(s))} %`}><span style="width:{fill(s)}%"></span></span>{/if}
                   </td>
                 {:else if k === 'location'}
-                  <td class="where">{s.location}{#if s.place}<span class="hint"> · {s.place}</span>{/if}{#if whereIs(s, slots[s.id]).kind === 'out'}<span class="badge warn gap" title={t('loc_out_hint')}>{t('loc_out_badge')}</span>{/if}</td>
+                  <td class="where">{#if slots[s.id]}<span class="badge" title={s.location ? `${t('col_location')}: ${[s.location, placeText(s)].filter(Boolean).join(' · ')}` : undefined}>{slots[s.id]}</span>{:else}{@render shelf(s)}{/if}{#if whereIs(s, slots[s.id]).kind === 'out'}<span class="badge warn gap" title={t('loc_out_hint')}>{t('loc_out_badge')}</span>{/if}</td>
+                {:else if k === 'storage'}
+                  <td class="extra" data-label={t(c.title)}>{@render shelf(s)}</td>
                 {:else}
                   {const v = $derived(cell(c, s))}
                   <td class={{ num: c.num, extra: !['brand', 'color_name'].includes(k) }} data-label={t(c.title)}>{v}</td>
@@ -365,8 +377,8 @@
               {/each}
               <td class="actions">
                 {#if canShow(s)}<button class="small sec icon" title={t('light_show')} aria-label={t('light_show')} onclick={() => point(s)}><Bulb /></button>{/if}
-                <button class="small sec" onclick={() => (editing = s)}>{t('edit')}</button>
                 {#if isStock(s)}<button class="small" title={t('split_hint')} onclick={() => split(s)}>{t('split')}</button>{/if}
+                <button class="small sec icon" title={t('edit')} aria-label={t('edit')} onclick={() => (editing = s)}><Pencil /></button>
                 <button class="small sec icon" title={t('duplicate')} aria-label={t('duplicate')} onclick={() => duplicate(s)}>
                   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5" y="5" width="8.5" height="8.5" rx="1.5"/><path d="M3 10.5V3.8C3 3.1 3.6 2.5 4.3 2.5H10.5"/></svg>
                 </button>
@@ -398,7 +410,7 @@
 </section>
 
 {#if editing}
-  <SpoolDialog spool={editing} {spools} slot={slotKeys[editing.id] ?? null} slotName={slots[editing.id] ?? ''} onsaved={saved} onclose={() => (editing = null)} />
+  <SpoolDialog spool={editing} {spools} slot={slotKeys[editing.id] ?? null} slotName={slots[editing.id] ?? ''} onsaved={saved} ondeleted={removed} onclose={() => (editing = null)} />
 {/if}
 
 {#if labels}<LabelDialog spools={shown} onclose={() => (labels = false)} />{/if}

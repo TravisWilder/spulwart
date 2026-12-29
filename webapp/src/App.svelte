@@ -5,6 +5,7 @@
   import { live, watchLive } from './lib/live.svelte.js';
   import { dot } from './lib/live.js';
   import { nextTheme, theme } from './lib/theme.svelte.js';
+  import './lib/width.svelte.js';   // applies the page width of this browser
   import UpdateBar from './views/UpdateBar.svelte';
   import Login from './views/Login.svelte';
   import Inventory from './views/Inventory.svelte';
@@ -16,8 +17,8 @@
   import LangSelect from './views/LangSelect.svelte';
   import { settingsHash, settingsTabs, parseHash } from './lib/route.js';
 
-  const tabs = ['inventory', 'storage', 'overview', 'status', 'settings'];
-  let tab = $state('inventory');
+  const tabs = ['status', 'inventory', 'storage', 'overview', 'settings'];
+  let tab = $state(tabs[0]);
   let sub = $state(settingsTabs[0]);   // sub-tab of the settings
   let parts = $state({});              // tab inside a sub-tab (general, printer, apis), kept until another one is opened
 
@@ -83,7 +84,7 @@
   {#if inside}<UpdateBar />{/if}
 </header>
 
-<main>
+<main class={{ narrow: !inside }}>
   {#if !session.known}
     <section class="hint">{t('working')}</section>
   {:else if !session.authorized}

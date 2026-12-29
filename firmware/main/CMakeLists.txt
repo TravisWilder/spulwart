@@ -5,6 +5,7 @@ idf_component_register(
     EMBED_FILES "web/index.html.gz"   # from webapp/, built by docker/run.sh
                 "web/licenses.txt.gz" # from THIRD-PARTY.txt, compressed by docker/run.sh
                 "web/icon.png"        # from tools/gen_icon.py
+                "web/inter.woff2"     # from tools/gen_webfont.sh
                 "web/openapi.json"    # from tools/gen_openapi.py
     PRIV_REQUIRES board hx711 core joltwallet__littlefs esp_app_format bootloader_support app_update esp_partition esp_wifi esp_netif esp_event
                   esp_timer esp_http_server esp_https_server esp_http_client nvs_flash mbedtls efuse esp_hw_support

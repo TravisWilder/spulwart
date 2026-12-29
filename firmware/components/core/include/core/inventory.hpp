@@ -7,7 +7,8 @@
 //                   {"op":"del","id":N}         deletes
 //                   {"op":"loc","old":"..","t":T,"loc":{...}}  create, change or rename a location
 //                   {"op":"loc_del","name":"..","t":T}         delete a location
-// Both operations are repeatable: applying the same line twice gives
+//                   {"op":"loc_order","names":[..]}            order of all locations
+// All operations are repeatable: applying the same line twice gives
 // the same result. Merging relies on this (see store on the device).
 #pragma once
 
@@ -46,7 +47,8 @@ public:
     Result set_care(const Spool &s);
     Result remove(uint32_t id);
     // Split one spool off the stock `id`; tag (may be empty) goes to the new spool.
-    // The rest stays a stock; when one spool is left, it becomes a normal spool.
+    // The rest stays a stock; when one spool is left, it becomes a normal spool. The last place of
+    // the stock goes to the new spool.
     Result split(uint32_t id, const char *tag, int64_t now, Spool &out, const std::vector<uint32_t> *blocked = nullptr);
     // Insert or replace without checks (loading, log, import).
     Result put_raw(const Spool &s);
@@ -63,7 +65,8 @@ public:
     void set_next_id(uint32_t id) { if (id > next_id_) next_id_ = id; }
 
     // ---- Storage locations. Only spools that are not archived count as occupying. A place belongs
-    // to its spool even while the spool is in the AMS (it returns there).
+    // to its spool even while the spool is in the AMS (it returns there). A stock takes one place per
+    // spool, next to each other. Data from before 0.45.8 may overlap: a stock had only one place then.
     const LocList &locations() const { return locs_; }
     const Location *find_location(const char *name) const;
     const Location *find_location_by_tag(const char *tag) const;
@@ -73,14 +76,19 @@ public:
     void put_location_raw(const Location &l, const char *old_name, int64_t now);
     // Deletes the location; its spools lose location and place.
     Result remove_location(const char *name, int64_t now);
+    // Puts the locations into this order (the user's own; everything that lists them follows it). Unknown names are
+    // skipped, locations that are not named keep their order behind the others. false = nothing has changed.
+    bool order_locations(JsonArrayConst names);
     // Create a location for every location name used by spools that is still missing (without places).
     // Returns the number of new locations.
     size_t adopt_locations();
     int count_at(const char *name) const;        // spools with this location (a stock counts with its number of spools)
     int free_places(const char *name) const;     // free places; -1 = without numbers
-    // Free place for the spool; its own place there counts as free. 0 = none free.
+    // Free place for the spool; its own place there counts as free. 0 = none free. For a stock the first of
+    // enough places in a row.
     uint16_t free_place(const char *name, uint32_t spool) const;
-    bool place_taken(const char *name, uint16_t place, uint32_t except_spool) const;
+    // Is one of the places from `place` to `last` taken?
+    bool place_taken(const char *name, uint32_t place, uint32_t last, uint32_t except_spool) const;
     struct Suggestion {
         const Location *loc = nullptr;   // nullptr = no location with a free place
         uint16_t place = 0;
@@ -117,6 +125,9 @@ std::string del_line(uint32_t id);
 std::string location_line(const Location &l);
 std::string loc_put_line(const Location &l, const char *old_name, int64_t now);
 std::string loc_del_line(const char *name, int64_t now);
+// Up to 100 names of 31 bytes. Belongs into the log after renaming, too: an earlier line with the old name would
+// otherwise put the location at the end when the log is applied to a snapshot that already contains it.
+std::string loc_order_line(const Inventory::LocList &locs);
 
 // Reads one line of the snapshot (header or spool) or of the log.
 // Empty lines are allowed. Returns false for an unreadable line.

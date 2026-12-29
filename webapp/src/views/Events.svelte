@@ -38,8 +38,9 @@
 
 <style>
   summary { cursor: pointer; font-size: 17px; }
-  .events { list-style: none; margin: 8px 0 0; padding: 0; max-height: 420px; overflow-y: auto; }
-  li { display: grid; grid-template-columns: 108px 1fr; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 14px; }
-  time { color: var(--dim); font-variant-numeric: tabular-nums; }
+  /* The first column is as wide as the longest time, the same for all lines. */
+  .events { list-style: none; margin: 8px 0 0; padding: 0; max-height: 420px; overflow-y: auto; display: grid; grid-template-columns: max-content minmax(0, 1fr); align-content: start; column-gap: 14px; }
+  li { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; padding: 4px 0; border-top: 1px solid var(--line); font-size: 14px; }
+  time { white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
   .warn span:first-of-type { color: var(--warn); }
 </style>

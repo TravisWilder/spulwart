@@ -1738,6 +1738,26 @@ int main(int argc, char **argv)
         CHECK(ui::g_card_kind == ui::CardKind::Location && tap(ui::g_card, i18n::tr(i18n::kWriteTag)));
         CHECK(fake::nfc_job == "ort Regal A");
         shot("34-location-tag");
+        // A stock takes one place per spool
+        l.places = 12;
+        CHECK(fake::invent->put_location(l, "Regal A", 1) == core::Result::Ok);
+        core::Spool st;
+        strlcpy(st.material, "ABS", sizeof(st.material));
+        strlcpy(st.location, "Regal A", sizeof(st.location));
+        st.place = 9;
+        st.count = 4;
+        CHECK(fake::invent->add(st, 1) == core::Result::Ok);
+        reset();
+        scan("04cc01");
+        char line[32];
+        snprintf(line, sizeof(line), "9-12: #%u ABS", static_cast<unsigned>(st.id));
+        CHECK(ui::g_card_kind == ui::CardKind::Location && on_card(line));
+        shot("34b-location-stock");
+        ui::show_stored_card(st);
+        run(300);
+        CHECK(on_card("9-12"));
+        shot("34c-stock-stored");
+        CHECK(fake::invent->remove(st.id) == core::Result::Ok);
         fake::invent->remove_location("Regal A", 1);
     }
 

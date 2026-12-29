@@ -188,9 +188,19 @@ Im Browser geht dasselbe unter **Einstellungen → Waage**. Steht später bei le
 
 ## 6 Lagerorte anlegen
 
-Im Browser unter **Lager → Neuer Ort**. Ein Regal bekommt so viele Plätze, wie es Fächer hat; eine Kiste bekommt 0 Plätze und hat dann keine Nummern.
+Im Browser unter **Lager → Neuer Ort**. Ein Regal bekommt so viele Plätze, wie es Fächer hat; eine Kiste bekommt 0 Plätze und hat dann keine Nummern. Neue Orte stehen am Ende; unter **Lager → Reihenfolge** ordnest du sie, wie du willst.
 
-Klebst du einen NFC-Tag an das Regal und trägst ihn beim Ort ein, räumst du viele Spulen auf einmal ein: erst den Tag des Regals scannen, dann eine Spule nach der anderen. Jede bekommt ihren eigenen oder den nächsten freien Platz.
+Mit einem NFC-Tag für den Ort räumst du viele Spulen auf einmal ein: erst den Tag des Orts an den Leser des Geräts halten, dann eine Spule nach der anderen. Jede bekommt ihren eigenen oder den nächsten freien Platz. **Fertig** beendet das Einräumen, sonst endet es 60 Sekunden nach dem letzten Scan.
+
+**Wohin mit dem Tag?** Gescannt wird er am Gerät, und jeder Ort kann nur einen haben:
+
+- **Das Gerät steht beim Regal:** Kleb den Tag ans Regal, wenn du ihn von dort an den Leser halten kannst.
+- **Das Regal steht woanders:** Bewahre den Tag neben dem Gerät auf, zum Beispiel als beschriftete Karte, eine je Ort.
+- **Nur fürs Telefon:** Ein beschriebener Tag am Regal öffnet den Ort im Browser, wenn das Telefon in deinem WLAN ist. Einräumen kannst du damit nicht.
+
+**Tag eintragen:** Öffne unter **Lager** den Ort mit dem Stift oben rechts, halte den Tag an den Leser, wähle **Gescannten Tag übernehmen** und speichere. Fürs Telefon öffnest du den Ort danach noch einmal, während der Tag am Leser liegt, und wählst **Tag beschreiben**.
+
+Ohne Tag geht es auch: Spule scannen, am Display **Einlagern** antippen und den Ort wählen.
 
 ![Karte des Lagerorts Regal mit belegten und freien Plätzen.](img/d-location.png)
 
@@ -210,7 +220,7 @@ Nach dem Anlegen fragt das Display nach dem Tag auf der anderen Seite. Hat die S
 
 ### Im Browser
 
-**Inventar → Neue Spule**. Pflicht ist nur das Material. Gleiche, unbenutzte Spulen legst du als Vorrat in einer Zeile an und teilst später eine ab, wenn du sie brauchst.
+**Inventar → Neue Spule**. Pflicht ist nur das Material. Gleiche, unbenutzte Spulen legst du als Vorrat in einer Zeile an und teilst später eine ab, wenn du sie brauchst. In einem Regal mit Plätzen nimmt der Vorrat so viele Plätze nebeneinander, wie er Spulen hat; du gibst nur den ersten an. Die abgeteilte Spule behält den letzten davon. **Abteilen** fragt vorher nach, denn die Spule ist danach angelegt, auch wenn du ihr Fenster abbrichst.
 
 ![Dialog einer Spule: Filament, Gewicht mit Rechenweg, Slicer-Profil, Ort und Tag.](img/w-spool.png)
 
@@ -318,7 +328,7 @@ Das können nur AMS 2 Pro und AMS HT, je nach Modell mit eigenem Netzteil. Es br
 Spulwart kann die Luftfeuchte in den AMS beobachten und trocknen, was zu feucht ist. Ohne Zeitplan heizt es nur, wenn du es freigibst.
 
 1. Schalte unter **Einstellungen → Drucker** im Tab deines Druckers bei **Automatisch trocknen** die Überwachung ein. Das Ziel richtet sich nach dem Material: 30 % für PLA, ABS und ASA, 20 % für alles andere. Du kannst es je AMS ändern oder ein AMS ausnehmen.
-2. Beim Einschalten urteilt Spulwart sofort: Jedes AMS, das mindestens 10 Prozentpunkte über dem Ziel liegt, steht am Display und auf der Seite **Status** als zu feucht. Danach muss es eine Stunde lang so bleiben, damit ein kurz geöffneter Deckel nichts auslöst. **Status** nennt die Uhrzeit, zu der der Vorschlag kommt.
+2. Beim Einschalten urteilt Spulwart sofort: Jedes AMS, das mindestens 10 Prozentpunkte über dem Ziel liegt, steht am Display und auf der Seite **Status** als zu feucht. Danach muss es eine Stunde lang so bleiben (nur drei Minuten, wenn der Drucker vorher mindestens eine Stunde aus war), damit ein kurz geöffneter Deckel nichts auslöst. **Status** nennt die Uhrzeit, zu der der Vorschlag kommt.
 3. Tippe auf den Hinweis und dann auf **Freigeben**. Spulwart startet ein AMS nach dem anderen und lässt mehrere gleichzeitig trocknen, wenn der Drucker genug Strom dafür meldet. Das AMS HT hat immer sein eigenes Netzteil; ein AMS 2 Pro versorgt der Drucker, jedes weitere braucht laut Bambu Lab einen eigenen Adapter. Hängen Netzteile an einem Shelly, [schaltet Spulwart ihn mit](#netzteile-der-ams-schalten).
 4. Getrocknet wird in Etappen, damit kein AMS unnötig lange heizt: Eine Etappe dauert halb so lang wie das Trocknen von Hand vorschlägt, also meist 6 statt 12 Stunden. Danach kühlt das AMS mindestens zwei Stunden ab, und Spulwart misst. Nur wenn das Ziel noch nicht erreicht ist, folgt die nächste Etappe. Währenddessen ist schon das nächste AMS an der Reihe, falls der Strom nicht für alle reicht. Stoppst du ein Trocknen gleich nach dem Start, bevor das AMS warm wird, entfällt das Abkühlen, und du kannst es sofort wieder freigeben.
 5. Ist das Ziel nach vier Etappen nicht erreicht, hilft weiteres Heizen nicht: Tausche das Trockenmittel und prüfe den Deckel.
@@ -334,8 +344,6 @@ Die Freigabe gilt drei Tage. Sie endet sofort, wenn du **Anhalten** antippst, we
 
 ### Nach Zeitplan trocknen
 
-_(am Gerät noch nicht geprüft)_
-
 Damit läuft das Trocknen in einem festen Zeitfenster, zum Beispiel von 23 bis 6 Uhr. Du findest es unter **Einstellungen → Drucker** im Tab deines Druckers bei **Zeitplan**, sobald das automatische Trocknen eingeschaltet ist.
 
 1. Wähle Beginn und Ende. Mindestens drei Stunden müssen es sein; eine Etappe dauert meist sechs.
@@ -344,7 +352,7 @@ Damit läuft das Trocknen in einem festen Zeitfenster, zum Beispiel von 23 bis 6
    - **Nur was ich vorher freigegeben habe:** Der Vorschlag kommt wie sonst auch. Nach deiner Freigabe wartet er auf das Zeitfenster.
 3. Hängen Drucker und AMS HT an einem [Shelly-Zwischenstecker](#drucker-ein--und-ausschalten), schaltet Spulwart sie dafür ein und nach dem Abkühlen wieder aus. Was schon vorher an war oder zum Drucken benutzt wird, bleibt an. Solange der Drucker aus ist, zählt der zuletzt kalt gemessene Wert.
 
-Das Trocknen endet spätestens mit dem Zeitfenster, auch wenn Spulwart ausfällt, denn der Drucker bekommt gleich die passende Dauer. Ist ein AMS dann noch zu feucht, geht es im nächsten Zeitfenster weiter. Beendest du ein Trocknen vorzeitig oder tippst auf **Anhalten**, startet in diesem Zeitfenster nichts mehr von allein.
+Das Trocknen endet spätestens mit dem Zeitfenster, auch wenn Spulwart ausfällt, denn der Drucker bekommt gleich die passende Dauer. Ist ein AMS dann noch zu feucht, geht es im nächsten Zeitfenster weiter. Gibst du bei **Von allein** außerhalb des Zeitfensters selbst ein Trocknen frei, startet die erste Etappe sofort und läuft ganz durch; weitere Etappen warten auf das Zeitfenster. Beendest du im Zeitfenster ein Trocknen vorzeitig oder tippst auf **Anhalten**, startet bis zu seinem Ende nichts mehr von allein. Was du vor dem Zeitfenster beendest, zählt nicht: Ist das AMS abgekühlt, nach zwei bis sechs Stunden, kann es von allein starten.
 
 > [!WARNING]
 > **Sicherheit:** Trocknet Spulwart von allein, heizt ein AMS, ohne dass jemand zustimmt oder zusieht. Schalte das nur ein, wenn du das vertreten kannst, zum Beispiel mit Rauchmelder und nichts Brennbarem daneben.
@@ -364,7 +372,7 @@ Die Seite **Statistik** nennt die Spulen, die wieder an der Reihe sind: gelb hei
 | ABS, ASA, PP | 60 | 120 |
 | PLA und andere | 90 | 180 |
 
-Das sind grobe Richtwerte. Wie schnell Filament wirklich feucht wird, hängt von deinem Raum ab. An einem Lagerort mit dem Haken **Trocken gelagert** und in einem AMS mit höchstens 25 % Feuchte zählt ein Tag nur als Viertel. Spulen ohne Eintrag bekommen keine Ampel; `ohne:getrocknet` im Suchfeld findet sie.
+Das sind grobe Richtwerte. Wie schnell Filament wirklich feucht wird, hängt von deinem Raum ab. An einem Lagerort mit dem Haken **Trocken gelagert** und in einem AMS mit höchstens 25 % Feuchte zählt ein Tag nur als Viertel. Spulen ohne Eintrag bekommen keine Ampel. Wie viele das sind, steht unter **bitte trocknen**; ein Tipp darauf zeigt sie im Inventar.
 
 ### Druck anhalten oder abbrechen
 
@@ -413,7 +421,7 @@ Zugriffsschlüssel legst du unter **Einstellungen → APIs → API** an. Jeder w
 
 Steckt eine microSD-Karte (FAT32) im Gerät, liegen Einstellungen und Inventar von selbst darauf. Die Einstellungen sind verschlüsselt und passen nur zu diesem Gerät. Für ein anderes Gerät oder zur Sicherheit exportierst du beides unter **Einstellungen → Sicherung**; die Datei mit den Einstellungen schützt du dabei mit einem eigenen Passwort.
 
-Neue Firmware lädst du unter **Einstellungen → Update** hoch: die Datei `spulwart-<version>.bin` von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder, wenn du selbst gebaut hast, `firmware/build/spulwart.bin`. Nach etwa einer halben Minute läuft die neue Version. Startet sie nicht richtig, kehrt das Gerät zur alten zurück. Ein laufender Druck wird davon nicht gestört. Beide Versionen stehen im Browser auf der Seite **Status** unter **Firmware auf dem Gerät**.
+Neue Firmware lädst du unter **Einstellungen → Update** hoch: die Datei `spulwart-<version>.bin` von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder, wenn du selbst gebaut hast, `firmware/build/spulwart.bin`. Nach etwa einer halben Minute läuft die neue Version. Startet sie nicht richtig, kehrt das Gerät zur alten zurück. Ein laufender Druck wird davon nicht gestört. Beide Versionen stehen im Browser unter **Einstellungen → Info** bei **Technische Details**.
 
 Spulwart kann das Update auch selbst holen. Einmal am Tag fragt es bei den Releases des Projekts auf GitHub nach, ob es eine neuere Version gibt, und meldet sie im Browser und auf dem Display. **Installieren** unter **Einstellungen → Update** lädt sie dann, prüft ihre Signatur und startet neu; von selbst wird nichts installiert, und nicht während eines Drucks. Dazu nimmt das Gerät Kontakt zu GitHub auf, das dabei wie bei jedem Download seine Internetadresse sieht. Die tägliche Suche kannst du dort abschalten oder eine eigene Quelle mit eigenem Schlüssel eintragen.
 
@@ -433,10 +441,10 @@ Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähl
 | Drucker lehnt eine Einstellung ab | Unter **Drucker-Schreibzugriff** den Test wiederholen. Ohne Sperrliste kennt der Drucker das Zertifikat nach einem Neustart erst wieder, wenn Bambu Studio verbunden war. |
 | `spulwart.local` öffnet sich nicht | Auf der Seite deines Routers die Adresse des Geräts nachsehen und direkt eingeben. Manche Netze leiten solche Namen nicht zwischen Teilnetzen weiter. |
 | „Abgesicherter Modus“ | Das Gerät ist dreimal kurz nach dem Start abgestürzt und läuft jetzt nur mit dem Nötigsten, siehe [Abgesicherter Modus](#abgesicherter-modus). |
-| Weboberfläche ist langsam | Auf der Seite **Status** den WLAN-Empfang ansehen. Bei „schwach“ sucht das Gerät selbst nach einem stärkeren Access Point; der Knopf daneben stößt das sofort an. |
+| Weboberfläche ist langsam | Unter **Einstellungen → Info** den WLAN-Empfang ansehen. Bei „schwach“ sucht das Gerät selbst nach einem stärkeren Access Point; der Knopf daneben stößt das sofort an. |
 | Passwort vergessen | Am Display Zahnrad, dann **Einrichtung löschen**. Damit sind WLAN, Drucker und Passwort weg, auch ihre Sicherung auf der SD-Karte. Das Inventar bleibt. |
 
-Was zuletzt geschah, steht im Browser unter **Status → Ereignisse**.
+Was zuletzt geschah, steht im Browser unter **Status → Ereignisse**. Bei Beginn und Ende eines Trocknens stehen Temperatur und Feuchte im AMS dabei. Am Ende ist es dort noch warm, deshalb liegt die Feuchte niedriger als nach dem Abkühlen.
 
 ### Abgesicherter Modus
 

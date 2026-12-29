@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -657,7 +658,8 @@ void apply_report(Conn &cn, const char *data, size_t len)
     struct DryChange {
         int unit = -1;
         bool drying = false;
-        int temp = 0;
+        int set_temp = 0;
+        int temp = core::events::kNoTemp, rh = -1;   // measured in the AMS
     } dry_changed[state::kMaxUnits];
     int dry_changes = 0;
     const bool clock = state::read([](const state::Common &s) { return s.net.time_synced; });
@@ -714,7 +716,10 @@ void apply_report(Conn &cn, const char *data, size_t len)
                 dst.temp_c = to_float(u["temp"]);
                 apply_drying(u, dst);
                 if (cn.settled(dst.id).feed(dst.dry_min > 0, pr.last_report_us)) {
-                    dry_changed[dry_changes++] = {dst.id, dst.dry_min > 0, dst.dry_temp};
+                    dry_changed[dry_changes++] = {
+                        .unit = dst.id, .drying = dst.dry_min > 0, .set_temp = dst.dry_temp,
+                        .temp = std::isnan(dst.temp_c) ? core::events::kNoTemp : static_cast<int>(lroundf(dst.temp_c)),
+                        .rh = dst.humidity_pct > 0 && dst.humidity_pct <= 100 ? dst.humidity_pct : -1};   // 0 % is no measurement
                 }
                 for (JsonObjectConst t : u["tray"].as<JsonArrayConst>()) {
                     if (dst.tray_count >= state::kTraysPerUnit) break;
@@ -742,10 +747,14 @@ void apply_report(Conn &cn, const char *data, size_t len)
         ams::observe(printer, pr);   // takes only its own lock, never the state lock
     });
     for (int i = 0; i < dry_changes; i++) {
-        char name[16];
-        ams::unit_name(dry_changed[i].unit, name, sizeof(name));
-        events::add(dry_changed[i].drying ? events::Kind::DryStart : events::Kind::DryEnd,
-                    {.value = dry_changed[i].drying ? dry_changed[i].temp : 0, .printer = printer, .text = name});
+        const DryChange &d = dry_changed[i];
+        char name[16], temp[24] = "? degrees", rh[16] = "? %";
+        ams::unit_name(d.unit, name, sizeof(name));
+        if (d.temp != core::events::kNoTemp) snprintf(temp, sizeof(temp), "%d degrees", d.temp);
+        if (d.rh >= 0) snprintf(rh, sizeof(rh), "%d %%", d.rh);
+        ESP_LOGI(TAG, "%s: drying %s, %s, %s in the AMS", name, d.drying ? "started" : "ended", temp, rh);
+        events::add(d.drying ? events::Kind::DryStart : events::Kind::DryEnd,
+                    {.value = d.drying ? d.set_temp : 0, .printer = printer, .text = name, .rh = d.rh, .temp = d.temp});
     }
     // Spools removed from the AMS that were used for printing: mark them for weighing
     // (outside the state lock, the inventory has its own).

@@ -113,25 +113,18 @@ void set_printer(const char *job, int nozzle, bool online = true)
     });
 }
 
-extern "C" void app_main()
-{
-    esp_event_loop_create_default();   // the HTTP client reports its steps there
-    esp_log_set_vprintf(record);
-    esp_log_level_set("plug", ESP_LOG_INFO);
-    const std::string pass = "dummy-pass-1", wrong = "falsch", none;
-    state::set_configured(0, true);
-    set_printer("IDLE", 25);
-    plug::start();
-    CHECK(!plug::info(0).configured && plug::turn(0, true) == plug::Result::NotConfigured);
-    CHECK(!plug::cut_off(0) && !plug::asking(0));   // without a plug the printer is always tried
+const std::string pass = "dummy-pass-1", wrong = "falsch", none;
+bool drop(int n) { return system(("python3 -I /work/tests/plug/press.py 8001 drop " + std::to_string(n)).c_str()) == 0; }
 
+// Independent parts, each in a process with mock Shellys of its own (PART=1 to 3, see plug.sh).
+void test_answers()
+{
     // Right after the start there is no network yet: nobody was asked, so nothing is unreachable.
     g_nvs[settings::kPlugHost] = "127.0.0.1:8001";
     plug::start();
     vTaskDelay(pdMS_TO_TICKS(1000));
     CHECK(!plug::info(0).known && plug::info(0).error[0] == '\0' && plug::asking(0) && !plug::cut_off(0));
     // The first questions get lost: still "asking", not "not reachable".
-    const auto drop = [](int n) { return system(("python3 -I /work/tests/plug/press.py 8001 drop " + std::to_string(n)).c_str()) == 0; };
     CHECK(drop(2));
     g_online = true;
     bool red = false;
@@ -177,11 +170,14 @@ extern "C" void app_main()
     CHECK(drop(1) && plug::turn(0, false) == plug::Result::Sent && shows(false) && plug::info(0).error[0] == '\0');
     CHECK(joined() == "plug_off,stromlos");
     CHECK(plug::turn(0, true) == plug::Result::Sent && shows(true) && joined() == "plug_on,strom");
+}
 
+void test_after_print()
+{
+    plug::Block b;
     // Block: the printer is working. And: it only starts while the command is already on its way.
     plug::configure(0, "127.0.0.1:8001", &none);
     CHECK(shows(true));
-    plug::Block b;
     set_printer("RUNNING", 220);
     CHECK(plug::turn(0, false, &b) == plug::Result::Blocked && b == plug::Block::Printing);
     set_printer("FINISH", 80);
@@ -223,7 +219,11 @@ extern "C" void app_main()
     set_printer("FINISH", 25);
     vTaskDelay(pdMS_TO_TICKS(4500));   // 90 s: nothing happens any more
     CHECK(plug::info(0).on && joined().empty());
+}
 
+void test_units()
+{
+    plug::Block b;
     // Switched elsewhere (button on the plug).
     plug::configure(0, "127.0.0.1:8001", nullptr);
     CHECK(shows(true));
@@ -353,7 +353,27 @@ extern "C" void app_main()
     g_nvs = {{"ht_plug1", "0:128:127.0.0.1:8003"}, {"ht_plug2", "0:129:127.0.0.1:8003"}, {"ht_plug3", "0:1:=130"}};
     plug::start();
     CHECK((plug::units(0) == std::vector<int>{128, 129}) && plug::info(0, 129).unit == 128);
+}
 
+extern "C" void app_main()
+{
+    esp_event_loop_create_default();   // the HTTP client reports its steps there
+    esp_log_set_vprintf(record);
+    esp_log_level_set("plug", ESP_LOG_INFO);
+    state::set_configured(0, true);
+    set_printer("IDLE", 25);
+    plug::start();
+    const int part = atoi(getenv("PART"));
+    g_online = part != 1;
+    if (part == 1) {
+        CHECK(!plug::info(0).configured && plug::turn(0, true) == plug::Result::NotConfigured);
+        CHECK(!plug::cut_off(0) && !plug::asking(0));   // without a plug the printer is always tried
+        test_answers();
+    } else if (part == 2) {
+        test_after_print();
+    } else {
+        test_units();
+    }
     printf("%d checks, %d failed\n", g_checks, g_fail);
     fflush(stdout);
     _Exit(g_fail != 0);

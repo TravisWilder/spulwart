@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.45.0. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.46.0. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -42,24 +42,26 @@ Alles, was du mit der Spule in der Hand brauchst.
 
 Im Browser unter **Inventar**.
 
+- **Spulen im Drucker:** Oben stehen alle AMS wie auf der Seite **Status**, dazu die Nummer jeder Spule. Antippen bearbeitet die Spule, die Pfeile daneben ordnen eine andere zu.
 - **Angaben je Spule:** Material, Untertyp, Marke, bis zu vier Farben mit Name und Deckkraft, Düsentemperatur, Lichtdurchlässigkeit (TD-Wert, etwa für HueForge), Gewichte, Ort und Platz, Slicer-Profil, Notiz.
 - **Rest und Rechenweg:** Der Rest ergibt sich aus der letzten Wägung, dem Leergewicht und dem Verbrauch seither. Der Dialog zeigt die Rechnung.
 - **Farben:** Frei wählen, als Farbcode eintippen oder aus einer Liste nehmen: Grundfarben und die Farben deiner eigenen Spulen.
 - **Materialien als Knöpfe:** Über der Liste steht jedes Material mit seiner Anzahl; ein Klick zeigt nur dieses.
 - **Suche und Filter:** Freitext oder genaue Bedingungen: `material:PETG rest<200g`, `farbe:rot`, `ist:wiegen`, `getrocknet>90t`, `ohne:ort`, mit Minus davor für „nicht“.
-- **Spalten und Ansichten:** 22 Spalten zur Wahl. Filter und Sortierung lassen sich als Ansicht merken und gelten in jedem Browser.
+- **Spalten und Ansichten:** 22 Spalten zur Wahl. **Ort** zeigt, wo die Spule gerade ist: ihr AMS-Fach oder ihren Lagerort. **Lagerort** gibt es auch als eigene Spalte. Filter und Sortierung lassen sich als Ansicht merken und gelten in jedem Browser.
 - **Bis zu 1000 Spulen:** So viele passen in den Speicher, aufgebrauchte zählen mit, bis du sie löschst.
 - **Nummern:** Jede Spule bekommt eine eigene Nummer. Auf Wunsch vergibt Spulwart die Nummern gelöschter Spulen wieder, damit sie auf Etiketten kurz bleiben: Einstellungen → Allgemein → Spulen. _(am Gerät noch nicht geprüft)_
 - **Seiten:** 20 Spulen je Seite, auf Wunsch 50, 100 oder alle. Suche, Filter, Sortierung, Etiketten und Tabelle gelten immer für alle Seiten. Der Browser holt nur, was sich geändert hat.
 - **Trocknung je Spule:** Spulwart merkt sich, wann eine Spule zuletzt getrocknet wurde. Heizt ein AMS lange genug, trägt es das für alle Spulen darin selbst ein, egal wer das Trocknen gestartet hat. Eine Ampel zeigt je nach Material, wann es wieder Zeit ist. Trockene Lagerorte und ein AMS mit wenig Feuchte strecken die Frist. _(am Gerät noch nicht geprüft)_
 - **Zuletzt benutzt:** Der letzte gezählte Druck jeder Spule. `benutzt>180t` findet, was lange liegt. _(am Gerät noch nicht geprüft)_
-- **Vorrat:** Mehrere gleiche, unbenutzte Spulen stehen in einer Zeile. **Abteilen** macht daraus eine einzelne Spule.
+- **Vorrat:** Mehrere gleiche, unbenutzte Spulen stehen in einer Zeile. **Abteilen** macht daraus eine einzelne Spule. An einem Ort mit Plätzen belegt ein Vorrat einen Platz je Spule, nebeneinander, etwa 9–12. _(am Gerät noch nicht geprüft)_
 - **Tabelle:** Die gezeigte Liste als CSV herunterladen, passend für Excel und LibreOffice.
 - **Immer aktuell:** Was am Display oder in einem anderen Browser geschieht, erscheint nach wenigen Sekunden von selbst in **Inventar**, **Lager** und **Statistik**: neue Spulen, Gewichte, Tags. _(am Gerät noch nicht geprüft)_
 - **Etiketten:** Drucke Etiketten mit QR-Code, Nummer, Material, Farbe und mehr, für eine Spule oder für die ganze gezeigte Liste. Auf Rollen von 30 × 20 bis 62 × 29 mm, in eigener Größe oder auf A4-Bögen. Der QR-Code öffnet die Spule im Browser wie ihr NFC-Tag. _(am Gerät noch nicht geprüft)_
 - **Etikettendrucker über Home Assistant:** Ein Niimbot B1 druckt das Etikett sofort, aus dem Browser oder mit dem Druckersymbol am Display. [So richtest du es ein](guide.md#etiketten-über-home-assistant-drucken). _(am Gerät noch nicht geprüft)_
 - **Preis:** Trage ein, was die volle Spule kostet. Daraus ergeben sich der Wert des Bestands und die Kosten jedes Drucks. Die Währung wählst du selbst. _(am Gerät noch nicht geprüft)_
 - **Duplizieren und Aufbrauchen:** Eine Spule als Vorlage nehmen; leere Spulen als aufgebraucht markieren und auf Wunsch wieder einblenden.
+- **Löschen:** In der Liste und im Fenster einer Spule, nach einer Rückfrage. Ein Vorrat verschwindet dabei mit allen Spulen.
 - **Übernahme aus SpoolEase:** Liest das Inventar von der alten SD-Karte oder aus Dateien, mit Vorschau. Schon übernommene Spulen werden übersprungen.
 
 ![Inventar im Browser: Fächer des Druckers und Liste aller Spulen.](img/w-inventory.png)
@@ -86,7 +88,7 @@ Für NTAG213, 215 und 216. Was nach dem Scannen Schritt für Schritt passiert, z
 - **Tag ansehen:** Zeigt, was auf dem Tag steht und worin es sich von der gespeicherten Spule unterscheidet. _(am Gerät noch nicht geprüft)_
 - **Beschreiben:** Speichert die Adresse der Spule und ihre Angaben im offenen Format OpenSpool. Das Telefon öffnet mit dem Tag die Seite der Spule. Tags werden nie gesperrt.
 - **Löschen:** Leert den Tag und löst ihn von der Spule. Das Display fragt vorher nach.
-- **Tags an Lagerorten:** Am Gerät räumst du damit Spulen ein, das Telefon öffnet den Ort im Browser.
+- **Tags für Lagerorte:** Am Leser des Geräts räumst du damit mehrere Spulen nacheinander ein, das Telefon öffnet den Ort im Browser. [Wohin mit dem Tag](guide.md#6-lagerorte-anlegen)
 - **Bambu-Spulen am eigenen Leser:** Liest Material, Farbe, Gewicht und Kennung. Den dafür nötigen Grundschlüssel trägst du selbst ein, Spulwart liefert ihn nicht mit. _(am Gerät noch nicht geprüft)_
 - **OpenPrintTag:** Wird gelesen, wenn die Daten auf einem NTAG liegen. Die Originaltags (ISO 15693) kann der PN532 nicht lesen. _(am Gerät noch nicht geprüft)_
 
@@ -108,7 +110,7 @@ Der Leser sitzt neben der Waage: scannen und auflegen ist eine Bewegung.
 - **Mit Beutel wiegen:** Einmal eintragen, was dein Beutel oder deine Dose mit Trockenmittel wiegt, dann zieht ein Tipp das Gewicht ab. _(am Gerät noch nicht geprüft)_
 - **Filament ohne Anlegen wiegen:** Eine Spule auflegen, die leere Spule aus der Liste wählen, und die Waage zeigt nur das Filament. _(am Gerät noch nicht geprüft)_
 - **Tara und Kalibrierung:** Am Display und im Browser, am Ende mit Gegenprobe. Tippe auf die Anzeige der Waage für das Gewicht in großen Ziffern.
-- **Selbstdiagnose:** Fehlt der Leser oder die Waage, setzt sie aus, kommt sie nicht zur Ruhe oder stimmt der Nullpunkt nicht, sagt es das Display unten in einer Zeile und der Browser auf der Seite **Status**. Dort steht auch, was du prüfen kannst. _(am Gerät noch nicht geprüft)_
+- **Selbstdiagnose:** Fehlt der Leser oder die Waage, setzt sie aus, kommt sie nicht zur Ruhe oder stimmt der Nullpunkt nicht, sagt es das Display unten in einer Zeile und der Browser unter **Einstellungen → Info**. Dort steht auch, was du prüfen kannst. _(am Gerät noch nicht geprüft)_
 - **Liste „bitte wiegen“:** Sammelt Spulen, deren Verbrauch nicht genau bekannt ist oder die nach einem Druck aus dem AMS kamen.
 
 ![Einstellungen der Waage im Browser: Gewicht, Kalibrierung, eigene Spulenarten.](img/w-scale.png)
@@ -118,6 +120,7 @@ Der Leser sitzt neben der Waage: scannen und auflegen ist eine Bewegung.
 Im Browser unter **Lager**.
 
 - **Orte mit und ohne Plätze:** Regale mit bis zu 999 nummerierten Plätzen, Kisten ohne Nummern, höchstens 100 Orte.
+- **Eigene Reihenfolge:** Verschiebe die Orte mit der Maus, dem Finger oder den Pfeilen oder sortiere sie alphabetisch. Display und Auswahllisten folgen ihr. _(am Gerät noch nicht geprüft)_
 - **Vorschlag beim Einlagern:** Zuerst der eigene Platz der Spule, sonst ein Ort, an dem schon gleiches Material oder dieselbe Marke liegt.
 - **Lagerort nach dem Wiegen:** Hat eine Spule noch keinen Ort, fragt das Display nach dem Wiegen danach. Lässt sich abschalten. _(am Gerät noch nicht geprüft)_
 - **Nicht eingelagert:** Zeigt, welche Spulen aus dem AMS kamen und noch nicht zurück an ihrem Platz sind.
@@ -144,9 +147,9 @@ Erprobt mit dem Bambu Lab H2C.
 - **Bambu-Spulen im AMS:** Das AMS liest ihren Tag, Spulwart ordnet sie zu oder bietet an, sie anzulegen. _(am Gerät noch nicht geprüft)_
 - **Pause, Fortsetzen, Stopp:** Am Display und im Browser, Stopp mit Rückfrage. Braucht Schreibzugriff.
 - **Filament trocknen:** Im AMS 2 Pro und AMS HT: Temperatur und Dauer wählen, starten, beenden, Restzeit sehen. Der Vorschlag richtet sich nach dem empfindlichsten Material im AMS. Braucht Schreibzugriff.
-- **Automatisch trocknen:** Beobachtet die Luftfeuchte je AMS und schlägt vor, was zu feucht ist. Nach deiner Freigabe trocknet Spulwart in Etappen von meist 6 Stunden, misst nach jeder und hört auf, sobald das Ziel erreicht ist. Mehrere AMS gleichzeitig, wenn der Strom reicht; während eines Drucks nur AMS, die er nicht braucht. Mit Verlauf der letzten sieben Tage; ab Werk aus. _(am Gerät noch nicht geprüft)_
-- **Nach Zeitplan trocknen:** In einem festen Zeitfenster, zum Beispiel nachts: von allein an gewählten Wochentagen, wenn ein AMS deutlich zu feucht ist, oder nach deiner Freigabe. Schaltet Drucker und AMS dafür über ihre Steckdosen ein und danach wieder aus. _(am Gerät noch nicht geprüft)_
-- **Meldungen des Druckers:** Code, Stufe und betroffenes Fach. Ein QR-Code oder Link führt zur Beschreibung des Herstellers.
+- **Automatisch trocknen:** Beobachtet die Luftfeuchte je AMS und schlägt vor, was zu feucht ist. Nach deiner Freigabe trocknet Spulwart in Etappen von meist 6 Stunden, misst nach jeder und hört auf, sobald das Ziel erreicht ist. Mehrere AMS gleichzeitig, wenn der Strom reicht; während eines Drucks nur AMS, die er nicht braucht. Mit Verlauf der letzten sieben Tage; ab Werk aus.
+- **Nach Zeitplan trocknen:** In einem festen Zeitfenster, zum Beispiel nachts: von allein an gewählten Wochentagen, wenn ein AMS deutlich zu feucht ist, oder nach deiner Freigabe. Schaltet Drucker und AMS dafür über ihre Steckdosen ein und danach wieder aus.
+- **Meldungen des Druckers:** Code, Stufe und betroffenes Fach. Ein QR-Code oder Link führt zur Beschreibung des Herstellers. In der Web-App blendet das **X** sie aus, bis eine neue Meldung kommt oder eine alte wiederkehrt, für jeden Browser einzeln. Wieder hervorholen: **Status → Technische Details**.
 - **Mehrere Drucker:** Bis zu drei. Ein Tipp auf den Namen schaltet um; Fehler oder Pause holen den betroffenen nach vorn. _(am Gerät noch nicht geprüft)_
 - **Anderer Drucker unter derselben Nummer:** Trägst du eine andere Seriennummer ein, fragt Spulwart nach und vergisst dann Fachzuordnungen, Verlauf und das automatische Trocknen mit Zeitplan. Spulen und Steckdosen bleiben. _(am Gerät noch nicht geprüft)_
 - **Externe Spulen ausblenden:** Je Drucker, im Browser und am Display. _(am Gerät noch nicht geprüft)_
@@ -171,11 +174,11 @@ Für Shelly-Zwischenstecker, an denen der Drucker und die Netzteile der AMS hän
 
 - **Einschalten:** Mit einem Tipp am Display oder im Browser. Spulwart verbindet sich danach von selbst mit dem Drucker.
 - **Ausschalten:** Mit Rückfrage und nur, wenn nichts druckt, die Düse unter 50 °C ist, kein AMS trocknet und keine Firmware eingespielt wird.
-- **Nach dem Druck ausschalten:** Je Druck wählbar. Wartet, bis alles abgekühlt ist. Ein neuer Druck hebt es auf. _(am Gerät noch nicht geprüft)_
+- **Nach dem Druck ausschalten:** Je Druck wählbar. Wartet, bis alles abgekühlt ist. Ein neuer Druck hebt es auf, nur das ist _am Gerät noch nicht geprüft_.
 - **Solange sie aus ist:** Spulwart versucht nicht, den Drucker zu erreichen. Es verbindet sich wieder, sobald die Steckdose an ist.
 - **Kurze Aussetzer im WLAN:** Antwortet die Steckdose einmal nicht, bleibt der letzte Stand stehen. Erst nach vier vergeblichen Versuchen, etwa 20 Sekunden, gilt sie als nicht erreichbar.
 - **Netzteile der AMS:** Eine Steckdose für jedes AMS HT und jedes AMS 2 Pro mit eigenem Netzteil, auf der Seite **Status** schaltbar. Das automatische Trocknen schaltet sie bei Bedarf selbst. Schaltet Spulwart den Drucker aus, von Hand oder nach dem Druck, gehen die Steckdosen seiner AMS mit aus. _(am Gerät noch nicht geprüft)_
-- **Eine Steckdose für mehrere AMS:** Hängen mehrere Netzteile an einem Shelly, geht er an, sobald eines davon Strom zum Trocknen braucht, und erst aus, wenn alle fertig und abgekühlt sind. _(am Gerät noch nicht geprüft)_
+- **Eine Steckdose für mehrere AMS:** Hängen mehrere Netzteile an einem Shelly, geht er an, sobald eines davon Strom zum Trocknen braucht, und erst aus, wenn alle fertig und abgekühlt sind.
 - **Unterstützte Geräte:** Shelly der ersten Generation und ab der zweiten, mit und ohne Passwort. Der Verbrauch in Watt wird angezeigt, wenn der Shelly ihn misst.
 
 ## Anbindung
@@ -197,9 +200,10 @@ Für Hausautomation und eigene Programme, unter **Einstellungen → APIs**. Dort
 - **WLAN über USB:** Nach der ersten Installation im Browser trägst du das WLAN gleich dort ein, ohne Umweg über das Telefon. _(am Gerät noch nicht geprüft)_
 - **Sprache und Zeitzone:** Deutsch oder Englisch, Zeitzone nach Region und Ort mit Sommer- und Winterzeit. Beides unter **Einstellungen → Allgemein → Sprache**, dort steht auch die Währung.
 - **Design:** Dunkel, hell oder wie das System, für jeden Browser einzeln.
+- **Breite der Seite:** Normal, breit oder das ganze Fenster, für jeden Browser einzeln unter **Einstellungen → Allgemein → Web**. Ist genug Platz, stehen auf der Seite **Status** alle AMS in einer Reihe.
 - **Ereignisse:** Was seit dem letzten Start geschah: Drucke, Zuordnungen, Verbindungen, Fehler.
 - **Log:** Die eigenen Meldungen des Geräts seit dem letzten Start unter **Einstellungen → Log**: laufend mitlesen, nach Wichtigkeit filtern, herunterladen. Lesbar für jeden, der die Web-App öffnen darf, also ohne Anmeldung nur bei „Web-Zugang ohne Passwort“. Nie mit einem Zugriffsschlüssel. _(am Gerät noch nicht geprüft)_
-- **Info:** Version, Links zu Projektseite, Anleitung und veröffentlichten Versionen auf GitHub sowie alle Lizenzen unter **Einstellungen → Info**.
+- **Info:** Zustand der Konsole (WLAN, Leser, Waage, Speicher, Version), Links zu Projektseite, Anleitung und veröffentlichten Versionen auf GitHub sowie alle Lizenzen unter **Einstellungen → Info**.
 
 ## Sicherung und Update
 
@@ -210,5 +214,5 @@ Unter **Einstellungen → Sicherung** und **Update**.
 - **Dateien auf der SD-Karte:** Ansehen und herunterladen im Browser, nur lesend.
 - **Update über den Browser:** Datei hochladen; jeder offene Browser zeigt den Fortschritt und lädt danach neu. Startet die neue Version nicht, kehrt das Gerät zur alten zurück.
 - **Abgesicherter Modus:** Nach drei schnellen Abstürzen hintereinander starten nur WLAN, Web-App, Inventar und Update, damit du die Ursache beheben kannst. Hilft auch das nicht, startet das Gerät die andere Version.
-- **Zwei Versionen auf dem Gerät:** Die Seite **Status** (unter „Technische Details“) und die Einstellungen am Display zeigen beide Plätze für die Firmware, ihre Version und welcher gerade läuft.
+- **Zwei Versionen auf dem Gerät:** Die Seite **Einstellungen → Info** (unter „Technische Details“) und die Einstellungen am Display zeigen beide Plätze für die Firmware, ihre Version und welcher gerade läuft.
 - **Update über das Netz:** Holt signierte Firmware von den Releases des Projekts bei GitHub oder von einer eigenen Adresse mit eigenem Schlüssel. Einmal am Tag sieht das Gerät nach einer neuen Version und meldet sie im Browser und auf dem Display; das lässt sich abschalten. Installiert wird nur, wenn du es anstößt, und nie während eines Drucks.

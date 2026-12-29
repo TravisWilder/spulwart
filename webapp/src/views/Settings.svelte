@@ -7,6 +7,7 @@
   import { settingsHash, settingsPart, settingsParts, settingsTabs } from '../lib/route.js';
   import { showCurrent } from '../lib/tabs.js';
   import { browserZone } from '../lib/timezone.js';
+  import { setWidth, width, WIDTHS } from '../lib/width.svelte.js';
   import TimezoneField from './TimezoneField.svelte';
   import ScalePanel from './ScalePanel.svelte';
   import SpoolTypesPanel from './SpoolTypesPanel.svelte';
@@ -254,7 +255,23 @@
   {#if shown === 'web'}
     <section>
       <h2>{t('part_web')}</h2>
+      <!-- Applies at once and only here, so it is not part of the form. -->
+      <div class="group first">
+        <div class="group-head">
+          <h3>{t('width')}</h3>
+          <p class="hint">{t('width_desc')}</p>
+        </div>
+        <div class="fields">
+          <div>
+            <label for="width">{t('width_label')}</label>
+            <select id="width" value={width.mode} onchange={(e) => setWidth(e.currentTarget.value)}>
+              {#each WIDTHS as w (w)}<option value={w}>{t('width_' + w)}</option>{/each}
+            </select>
+          </div>
+        </div>
+      </div>
       <form onsubmit={(e) => save(e, 'web')}>
+        <div class="line"></div>
         {@render access()}
         <HttpsPanel />
         {@render savebar('web')}
@@ -343,6 +360,6 @@
   .subtabs a.active { color: var(--fg); border-bottom-color: var(--acc); }
   .fields label:not(.check) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   h4 { margin: 6px 0 0; font-size: 14px; font-weight: 600; }
-  .line { border-top: 1px solid var(--line); }
+  .line { height: 0; }   /* the group after it is not the first one and so draws its line */
   .first-hint { margin-bottom: 12px; }
 </style>

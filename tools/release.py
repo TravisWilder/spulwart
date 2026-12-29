@@ -95,7 +95,7 @@ def verify(public, folder):
 
 
 def selftest():
-    # same case as test_update in tests/core/test_core.cpp
+    # same case as test_update in tests/core/device.cpp
     assert signed_text("1.2.3", 2000, "a" * 64, "Neu\nDazu") == b"spulwart-update-1\n1.2.3\n2000\n" + b"a" * 64 + b"\nNeu\nDazu"
     desc = bytes.fromhex("3254cdab") + bytes(12) + b"1.2.3".ljust(32, b"\0") + b"spulwart".ljust(32, b"\0")
     image = b"\xe9" + bytes(31) + desc.ljust(256, b"\0") + os.urandom(1000)

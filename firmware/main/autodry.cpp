@@ -410,6 +410,7 @@ void poll(int printer)
         }
         v.night_margin = g->plan.on && !g->plan.ask ? g->plan.margin : 0;
         v.only_window = g->plan.on && g->plan.ask;
+        v.later_in_window = g->plan.on;
         wait_for_power(printer, g, v, now);
         const bool lost = g->view.fresh && !v.fresh;
         g->view = v;

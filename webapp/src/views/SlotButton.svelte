@@ -9,7 +9,7 @@
   import { amountOf, isLow, levelOf, shows } from '../lib/tile.js';
   import { views } from '../lib/views.svelte.js';
 
-  let { tray, active = false, nozzles = [], onclick, onchange } = $props();
+  let { tray, active = false, nozzles = [], number = false, onclick, onchange } = $props();   // number: show the number of the spool
 
   const there = $derived(shows(tray));
   const level = $derived(there ? levelOf(tray) : null);
@@ -35,6 +35,7 @@
   {#if tray.unfed}<span class="sub" title={t('slot_unfed_hint')}>{t('slot_unfed')}</span>
   {:else if tray.spool_id}{#if tray.spool_color}<span class="sub">{tray.spool_color}</span>{/if}
   {:else if tray.loaded || tray.present}<span class="sub link">{t('slot_assign')}</span>{/if}
+  {#if number && tray.spool_id}<span class="sub num">#{tray.spool_id}</span>{/if}
 </button>
 {#if tray.spool_id}<button type="button" class="change" title={t('slot_other')} aria-label={`${tray.name}: ${t('slot_other')}`} onclick={onchange}>
   <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13" /></svg>
@@ -48,10 +49,10 @@
   .change svg { display: block; box-sizing: border-box; width: 22px; height: 22px; padding: 3px; border-radius: 50%; background: var(--card); box-shadow: 0 0 0 1px var(--line); }
   .change:hover:not(:disabled) { filter: none; }
   .change:hover svg { background: var(--acc); color: var(--card); }
-  .tray { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 8px 4px; font-size: 13px; line-height: 1.35; background: transparent; color: var(--fg); border: 1px solid transparent; border-radius: 8px; }
+  .tray { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; min-height: 48px; padding: 8px 4px; font-size: 13px; line-height: 1.35; background: transparent; color: var(--fg); border: 1px solid transparent; border-radius: 8px; }
   .tray:hover:not(:disabled) { background: var(--hover); filter: none; }
   .tray.empty { color: var(--dim); }
-  .tray.active { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); box-shadow: none; }
+  .tray.active { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 10%, transparent); }
   .ring { position: relative; width: 66px; height: 66px; margin-bottom: 5px; flex: none; }
   .ring svg { width: 100%; height: 100%; display: block; }
   .track, .fill { fill: none; }
@@ -69,7 +70,8 @@
   .empty .mat { font-weight: 400; white-space: normal; }
   .sub { font-size: 12px; color: var(--dim); }
   .link { color: var(--acc); }
+  .num { font-variant-numeric: tabular-nums; }
   .nozzles { position: absolute; top: -3px; left: -7px; display: flex; gap: 2px; }
-  .nozzles i { font: 700 11px/17px system-ui, sans-serif; width: 17px; height: 17px; border-radius: 50%; background: var(--fg); color: var(--bg); box-shadow: 0 0 0 2px var(--card); }
+  .nozzles i { font: 700 11px/17px var(--font); width: 17px; height: 17px; border-radius: 50%; background: var(--fg); color: var(--bg); box-shadow: 0 0 0 2px var(--card); }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 </style>

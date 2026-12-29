@@ -1908,16 +1908,25 @@ bool material_matches(const char *printer, const char *spool)
     return n == 0 || strncasecmp(printer, spool, n) == 0;
 }
 
-// "Office shelf  ·  place 3" or only the location name.
-void place_text(char *buf, size_t cap, const char *loc, uint16_t place)
+// "3", or "9-12" for a stock. The fonts have no longer dash.
+constexpr size_t kPlaceLen = 16;
+void place_number(char (&buf)[kPlaceLen], uint16_t place, uint16_t count)
 {
-    if (place == 0) {
-        strlcpy(buf, loc, cap);
+    if (count < 2) snprintf(buf, sizeof(buf), "%u", static_cast<unsigned>(place));
+    else snprintf(buf, sizeof(buf), "%u-%u", static_cast<unsigned>(place), static_cast<unsigned>(place) + count - 1);
+}
+
+// "Office shelf  ·  place 3" or only the location name.
+void place_text(char *buf, size_t cap, const core::Spool &sp)
+{
+    if (sp.place == 0) {
+        strlcpy(buf, sp.location, cap);
         return;
     }
-    char p[24];
-    snprintf(p, sizeof(p), tr(i18n::kPlaceN), static_cast<unsigned>(place));
-    snprintf(buf, cap, "%s  ·  %s", loc, p);
+    char n[kPlaceLen], p[32];
+    place_number(n, sp.place, sp.count);
+    snprintf(p, sizeof(p), tr(i18n::kPlaceN), n);
+    snprintf(buf, cap, "%s  ·  %s", sp.location, p);
 }
 
 // "today", "yesterday", otherwise the date; with the year if it is another one.
@@ -2010,8 +2019,8 @@ lv_obj_t *spool_lines(lv_obj_t *c, const core::Spool &sp)
     lv_obj_set_width(mat, lv_pct(100));
     one_line(mat);
     // Color name and storage location in one line; "not in storage" stands on its own.
-    char where[64] = "";
-    if (sp.location[0] != '\0') place_text(where, sizeof(where), sp.location, sp.place);
+    char where[96] = "";
+    if (sp.location[0] != '\0') place_text(where, sizeof(where), sp);
     uint16_t slot;
     const bool away = sp.out && where[0] != '\0' && !ams::slot_of(sp.id, &slot);   // removed from the AMS, not back yet
     snprintf(buf, sizeof(buf), "%s%s%s", sp.color_name, sp.color_name[0] && where[0] && !away ? "  ·  " : "",
@@ -3452,8 +3461,8 @@ void show_stored_card(const core::Spool &sp)
         lv_obj_set_flex_flow(pl, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(pl, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         label(pl, tr(i18n::kPlace), &sw_font_14, kDim);
-        char num[8];
-        snprintf(num, sizeof(num), "%u", static_cast<unsigned>(sp.place));
+        char num[kPlaceLen];
+        place_number(num, sp.place, sp.count);
         label(pl, num, &sw_digits_48);
     }
     weight_row(c);
@@ -3511,6 +3520,7 @@ void show_location_card(const char *tag)
 {
     struct Item {
         uint16_t place;
+        uint16_t count;
         uint32_t id;
         char material[16];
     };
@@ -3535,6 +3545,7 @@ void show_location_card(const char *tag)
             if (s.archived || !core::same_name(s.location, l->name) || in.n >= 16) continue;
             Item &it = in.items[in.n++];
             it.place = s.place;
+            it.count = s.count;
             it.id = s.id;
             strlcpy(it.material, s.material, sizeof(it.material));
         }
@@ -3558,15 +3569,17 @@ void show_location_card(const char *tag)
     }
     label(c, buf, &sw_font_20, kDim);
     if (in.n > 0) {
-        EXT_RAM_BSS_ATTR static char list[16 * 28];
+        EXT_RAM_BSS_ATTR static char list[16 * 40];
         size_t used = 0;
         list[0] = '\0';
         for (int i = 0; i < in.n; i++) {
             const Item &it = in.items[i];
             int w;
             if (it.place != 0) {
-                w = snprintf(list + used, sizeof(list) - used, "%s%u: #%u %s", used ? "   " : "",
-                             static_cast<unsigned>(it.place), static_cast<unsigned>(it.id), it.material);
+                char num[kPlaceLen];
+                place_number(num, it.place, it.count);
+                w = snprintf(list + used, sizeof(list) - used, "%s%s: #%u %s", used ? "   " : "", num,
+                             static_cast<unsigned>(it.id), it.material);
             } else {
                 w = snprintf(list + used, sizeof(list) - used, "%s#%u %s", used ? "   " : "",
                              static_cast<unsigned>(it.id), it.material);

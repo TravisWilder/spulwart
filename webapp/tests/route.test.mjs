@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { locationOf, parseHash, printerTab, settingsHash, settingsPart } from '../src/lib/route.js';
 
-const tabs = ['inventory', 'storage', 'overview', 'status', 'settings'];
+const tabs = ['status', 'inventory', 'storage', 'overview', 'settings'];
 
 test('tabs and sub-tabs', () => {
   assert.deepEqual(parseHash('#status', tabs), { tab: 'status' });

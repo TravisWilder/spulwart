@@ -30,7 +30,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TMP = f"{ROOT}/.cache/tmp"
 TARGET = f"{ROOT}/.cache/public"
 
-REQUIRED = ("LICENSE", "THIRD-PARTY.txt", "README.md", "README.de.md", "tools/fonts/OFL.txt",
+REQUIRED = ("LICENSE", "THIRD-PARTY.txt", "README.md", "README.de.md", "tools/fonts/OFL.txt", "tools/fonts/Inter-OFL.txt",
             *(f"docs/{l}/{f}.md" for l in ("en", "de") for f in ("guide", "scan-flow", "features", "architecture")))
 IMAGES = ("spulwart.bin", "ota_data_initial.bin", "bootloader/bootloader.bin", "partition_table/partition-table.bin", "flash_args")
 # sha256 of the license text from polyformproject.org (version 1.0.0), without our required notice line above it
@@ -38,7 +38,7 @@ LICENSE_TEXT = "c0ea4a896d2c8c394b29f9427589996db826cd501c512279ff0ed3ef48fabbe5
 
 FORBIDDEN = re.compile(r"(^|/)(\.env[^/]*|\.secrets|KONZEPT\.md|CLAUDE\.md|id_[a-z0-9]+)$|\.(pem|key|crt|cer|crl|p12|pfx|der|log|pcapng?|bin|elf)$", re.I)
 # Third-party license texts name copyright holders with email addresses; that is part of the notice.
-LICENSE_FILE = re.compile(r"(^|/)(THIRD-PARTY\.txt|licenses\.txt|OFL\.txt|LICENSE)$|(^|/)license_texts/")
+LICENSE_FILE = re.compile(r"(^|/)(THIRD-PARTY\.txt|licenses\.txt|(Inter-)?OFL\.txt|LICENSE)$|(^|/)license_texts/")
 # Checksums of the package managers
 LOCK_FILE = re.compile(r"(^|/)(package-lock\.json|dependencies\.lock)$")
 # Harmless values that would otherwise be flagged: start of the value's sha256 -> what it is
@@ -46,17 +46,18 @@ KNOWN = {
     "3671f96cb937826c": "checksum of the license text (above)",
     "537c67924183a658": "test value from RFC 5869, A.1",
     "537673f2478782f4": "test value from RFC 7914, section 11",
-    "efaada0008fc50c0": "calculated test value, test_pbkdf2 in test_core.cpp",
-    "382de396056540da": "calculated test value, test_pbkdf2 in test_core.cpp",
-    "7c80b0be3471fd03": "calculated test value, test_pbkdf2 in test_core.cpp",
-    "5bcc2fca405d9922": "calculated test value, test_pbkdf2 in test_core.cpp",
-    "b8b75c54a20561a4": "calculated test value, test_pbkdf2 in test_core.cpp",
-    "cd3f0fa27b0def79": "calculated test value, test_pbkdf2 in test_core.cpp",
-    "7d7c9e2623362519": "calculated test value, test_pbkdf2 in test_core.cpp",
-    "b9274dd6e4151bad": "calculated test value, test_pbkdf2 in test_core.cpp",
+    "efaada0008fc50c0": "calculated test value, test_pbkdf2 in tests/core",
+    "382de396056540da": "calculated test value, test_pbkdf2 in tests/core",
+    "7c80b0be3471fd03": "calculated test value, test_pbkdf2 in tests/core",
+    "5bcc2fca405d9922": "calculated test value, test_pbkdf2 in tests/core",
+    "b8b75c54a20561a4": "calculated test value, test_pbkdf2 in tests/core",
+    "cd3f0fa27b0def79": "calculated test value, test_pbkdf2 in tests/core",
+    "7d7c9e2623362519": "calculated test value, test_pbkdf2 in tests/core",
+    "b9274dd6e4151bad": "calculated test value, test_pbkdf2 in tests/core",
     "bedfbc17dfedc3a7": "digit table 00 to 99 of the C++ library (in the image)",
     "f808a94bbf769f6f": "made-up key with one byte too many",
     "282683b69c412f5a": "checksum of the package in tools/install_page.py",
+    "d140bf3b57bc2e10": "checksum of the font file in tools/gen_webfont.sh",
     "e045303fac5e4fe1": "public key of the built-in update source (firmware/main/update_default.hpp)",
     "13a73667d708c004": "public key of the built-in update source (firmware/main/update_default.hpp)",
 }

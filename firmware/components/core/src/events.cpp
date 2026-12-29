@@ -20,7 +20,7 @@ void Log::add(const Event &e)
     if (count_ > 0) {
         Event &last = ring_[(head_ + kMax - 1) % kMax];
         if (last.kind == e.kind && last.spool == e.spool && last.value == e.value && last.slot == e.slot &&
-            last.printer == e.printer && strcmp(last.text, e.text) == 0 && last.repeat < UINT16_MAX) {
+            last.printer == e.printer && last.rh == e.rh && last.temp == e.temp && strcmp(last.text, e.text) == 0 && last.repeat < UINT16_MAX) {
             last.repeat++;
             last.time = e.time;
             last.uptime_s = e.uptime_s;

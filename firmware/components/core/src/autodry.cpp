@@ -158,7 +158,7 @@ int Auto::halt(int (&units)[kMaxUnits])
 // Within the time that applies to this AMS?
 bool Auto::in_time(const View &v, const Track &t, int64_t now) const
 {
-    return (t.night == 0 && !v.only_window) || (v.window_end > now && v.window_end - now >= kNightMinS);
+    return !bound(v, t) || (v.window_end > now && v.window_end - now >= kNightMinS);
 }
 
 bool Auto::wants(const View &v, int unit, int64_t now) const
@@ -222,9 +222,14 @@ Step Auto::step(const View &v, int64_t now)
     if (v.window_end == 0) night_off_ = false;
     if (!v.fresh) {
         fresh_since_ = 0;
+        if (pause_since_ == 0) pause_since_ = now;
         return out;
     }
-    if (fresh_since_ == 0) fresh_since_ = now;
+    if (fresh_since_ == 0) {
+        fresh_since_ = now;
+        rested_ = pause_since_ > 0 && now - pause_since_ >= kDampS;
+        pause_since_ = 0;
+    }
     const bool night = v.night_margin > 0 && !night_off_ && v.window_end - now >= kNightMinS && now - fresh_since_ >= kReportS;
     const auto report = [&](What what, const Unit &u) {
         if (out.events < static_cast<int>(sizeof(out.event) / sizeof(out.event[0]))) out.event[out.events++] = {what, u.id, u.rh};
@@ -288,19 +293,22 @@ Step Auto::step(const View &v, int64_t now)
         }
 
         switch (t.phase) {
-        case Phase::Drying:
+        case Phase::Drying: {
             if (t.off_since == 0) t.off_since = now;
             if (now - t.off_since < kOffHoldS) {
                 load |= bit;
                 unsure = true;   // the report flickers when drying ends
                 break;
             }
-            if (t.own && t.off_since < t.heat_end - kEarlyS && v.busy && (u.in_use || t.off_since - busy_since_ <= kYieldS)) {
+            const bool early = t.off_since < t.heat_end - kEarlyS;
+            t.heat_end = t.off_since;
+            if (t.own && early && v.busy && (u.in_use || t.off_since - busy_since_ <= kYieldS)) {
                 // Made way for a print. Not a complete stage, and nobody withdrew the approval.
-            } else if (t.own && t.off_since < t.heat_end - kEarlyS) {
+            } else if (t.own && early) {
                 // Someone stopped it, here, at the printer or for a reason of its own: nothing else starts either.
                 withdraw();
-                night_off_ = true;
+                // Before the window began: that evening's drying is over, the night is not affected.
+                if (v.window_start > 0 && t.off_since >= v.window_start) night_off_ = true;
                 t.note = Note::Stopped;
                 report(What::Stopped, u);
             } else if (t.own) {
@@ -312,7 +320,7 @@ Step Auto::step(const View &v, int64_t now)
                 // already drying on connecting may be hot.
                 const bool cold = t.base_temp != Unit::kNoTemp
                                       ? u.temp != Unit::kNoTemp && u.temp <= t.base_temp + kCoolDelta
-                                      : t.since - fresh_since_ >= kReportS && t.off_since < t.heat_end - kEarlyS;
+                                      : t.since - fresh_since_ >= kReportS && early;
                 if (cold) {
                     enter(t, t.approved_until > now ? Phase::Queued : watched && u.rh >= start_at - kSlack ? Phase::Due : Phase::Idle);
                     break;
@@ -321,6 +329,7 @@ Step Auto::step(const View &v, int64_t now)
             enter(t, Phase::Cooling);
             t.since = t.off_since;
             break;
+        }
         case Phase::Cooling: {
             const int64_t cooled = now - t.since;
             const bool near = t.base_temp != Unit::kNoTemp && u.temp != Unit::kNoTemp && u.temp <= t.base_temp + kCoolDelta;
@@ -346,7 +355,8 @@ Step Auto::step(const View &v, int64_t now)
             if (!watched || u.rh < start_at - kSlack || (t.above_since == 0 && u.rh < start_at)) {
                 t.above_since = 0;
             } else if (t.above_since == 0 && !judge_now_) {
-                t.above_since = now;
+                // Damp from the first reports on after a long pause: nobody has just opened a lid.
+                t.above_since = rested_ && now - fresh_since_ < kReportS ? now - kDampS + kReportS : now;
                 out.changed = true;   // the waiting time survives a restart
             } else if (judge_now_ || now - t.above_since >= kDampS) {
                 report(What::Due, u);
@@ -399,9 +409,11 @@ Step Auto::step(const View &v, int64_t now)
             break;
         }
 
-        // By itself within the time window. Not again in the same window if it ended with a problem.
+        // By itself within the time window. Not again in the same window if it ended with a problem. What counts for
+        // a stopped drying is when it was stopped: the phase begins only after cooling down, hours later.
+        const int64_t problem = t.note == Note::Stopped ? t.heat_end : t.since;
         if (night && watched && (t.phase == Phase::Idle || t.phase == Phase::Due) && u.rh >= u.goal + v.night_margin &&
-            (t.note == Note::None || t.since < v.window_start)) {
+            (t.note == Note::None || problem < v.window_start)) {
             if (now - t.since > kForgetS) t.pass = 0;
             if (t.pass >= kMaxPasses) {
                 report(What::Stuck, u);
@@ -441,7 +453,7 @@ Step Auto::step(const View &v, int64_t now)
         next->own = true;
         enter(*next, Phase::Starting);
         out.start = next->id;
-        out.until = next->night != 0 || v.only_window ? v.window_end : 0;
+        out.until = bound(v, *next) ? v.window_end : 0;
     }
     return out;
 }

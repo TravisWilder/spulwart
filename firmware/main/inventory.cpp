@@ -31,7 +31,7 @@ constexpr const char *kSnapshot = "/data/spools.jsonl";
 constexpr const char *kSnapshotTmp = "/data/spools.tmp";
 constexpr const char *kLog = "/data/spools.log";
 constexpr size_t kCompactAfter = 200;     // log lines
-constexpr size_t kMaxLine = 2048;
+constexpr size_t kMaxLine = 8192;   // longest one: the order of 100 locations, 3.4 KB, more with quotes in the names
 constexpr int kFillMax = 20;              // changes at a time, well below the length of the queue
 
 struct Item {
@@ -476,7 +476,16 @@ core::Result put_location(const core::Location &l, const char *old_name)
     const int64_t now = now_s();
     const core::Result r = g_inv->put_location(l, old_name, now);
     if (r == core::Result::Ok) enqueue(core::loc_put_line(l, old_name, now), old_name == nullptr || old_name[0] == '\0' ? 0 : kAllSpools);   // renamed: its spools move along
+    if (r == core::Result::Ok && old_name != nullptr && old_name[0] != '\0' && !core::same_name(old_name, l.name)) {
+        enqueue(core::loc_order_line(g_inv->locations()), 0);
+    }
     return r;
+}
+
+void order_locations(JsonArrayConst names)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    if (g_inv->order_locations(names)) enqueue(core::loc_order_line(g_inv->locations()), 0);
 }
 
 core::Result remove_location(const char *name)

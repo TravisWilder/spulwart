@@ -43,6 +43,7 @@ def aus_copyright_rst(start, end):
 APACHE = f"{IDF}/components/esp_wifi/lib/LICENSE"
 BSD3 = f"{TEXTS}/BSD-3-Clause.txt"
 OFL = f"{ROOT}/tools/fonts/OFL.txt"
+INTER = f"{ROOT}/tools/fonts/Inter-OFL.txt"
 
 # Part: name, license, URL, text (file or function), note.
 # Order = order in the output.
@@ -85,6 +86,8 @@ PARTS = {
                     f"{MC}/lvgl__lvgl/src/stdlib/builtin/LICENSE_SPRINTF.txt"),
     "montserrat": Part("Montserrat (font)", "OFL-1.1", "https://github.com/JulietaUla/Montserrat", OFL,
                        "Used as bitmap fonts on the display."),
+    "inter": Part("Inter (font, web app)", "OFL-1.1", "https://github.com/rsms/inter", INTER,
+                  "Reduced to the characters and weights the web app uses."),
     "fontawesome": Part("Font Awesome 5 Free (symbols in LVGL's fonts)", "OFL-1.1 (fonts)", "https://fontawesome.com",
                         f"{TEXTS}/font-awesome.txt", "The text of the SIL Open Font License 1.1 is printed under Montserrat."),
     "mozilla": Part("CA certificates from Mozilla", "MPL-2.0", "https://curl.se/docs/caextract.html", None,
@@ -94,7 +97,7 @@ PARTS = {
     "esmenv": Part("esm-env (web app)", "MIT", "https://github.com/benmccann/esm-env", f"{ROOT}/webapp/node_modules/esm-env/LICENSE"),
 }
 # Without an object file of their own in the image: only headers, data or parts of the web app.
-ALWAYS = ("arduinojson", "montserrat", "fontawesome", "mozilla", "svelte", "esmenv")
+ALWAYS = ("arduinojson", "montserrat", "inter", "fontawesome", "mozilla", "svelte", "esmenv")
 WEB_PACKAGES = {"svelte", "esm-env"}
 
 # Source file -> part, the first match wins.

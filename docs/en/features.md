@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.45.0. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.46.0. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -42,24 +42,26 @@ Everything you need with a spool in your hand.
 
 In the browser under **Inventory**.
 
+- **Spools in the printer:** At the top are all AMS units as on the **Status** page, plus the number of each spool. Tap a spool to edit it, the arrows next to it to assign another one.
 - **Details per spool:** Material, subtype, brand, up to four colors with name and opacity, nozzle temperature, light transmission (TD value, for example for HueForge), weights, location and place, slicer profile, note.
 - **What is left, and why:** The remaining filament follows from the last weighing, the empty weight and the consumption since then. The dialog shows the calculation.
 - **Colors:** Pick any color, type a color code or choose from a list: basic colors and the colors of your own spools.
 - **Materials as buttons:** Every material stands above the list with its number of spools; one click shows only this one.
 - **Search and filters:** Free text or exact conditions: `material:PETG left<200g`, `color:red`, `is:weigh`, `dried>90d`, `no:location`, with a minus in front for “not”.
-- **Columns and views:** 22 columns to choose from. Filters and sorting can be saved as a view and are available in every browser.
+- **Columns and views:** 22 columns to choose from. **Location** shows where the spool is right now: its AMS slot or its storage location. **Storage location** is also available as a column of its own. Filters and sorting can be saved as a view and are available in every browser.
 - **Up to 1000 spools:** That is how many the memory holds; used-up ones count until you delete them.
 - **Numbers:** Every spool gets a number of its own. If you like, Spulwart gives out the numbers of deleted spools again, so that they stay short on labels: Settings → General → Spools. _(not yet tested on the device)_
 - **Pages:** 20 spools per page, or 50, 100 or all if you like. Search, filters, sorting, labels and the table always cover all pages. The browser fetches only what has changed.
 - **Drying per spool:** Spulwart remembers when a spool was last dried. If an AMS heats long enough, it enters this by itself for all spools inside, no matter who started the drying. A traffic light shows, depending on the material, when it is time again. Dry locations and an AMS with little humidity stretch the time. _(not yet tested on the device)_
 - **Last used:** The last counted print of every spool. `lastused>180d` finds what has been lying around for long. _(not yet tested on the device)_
-- **Stock:** Several identical, unused spools share one row. **Split off** turns one of them into a single spool.
+- **Stock:** Several identical, unused spools share one row. **Split off** turns one of them into a single spool. In a location with places a stock takes one place per spool, next to each other, for example 9–12. _(not yet tested on the device)_
 - **Table:** Download the list as shown as a CSV file for Excel and LibreOffice.
 - **Always up to date:** What happens on the display or in another browser shows up by itself within a few seconds in **Inventory**, **Storage** and **Statistics**: new spools, weights, tags. _(not yet tested on the device)_
 - **Labels:** Print labels with a QR code, number, material, color and more, for one spool or for the whole list as shown. On rolls from 30 × 20 to 62 × 29 mm, in a size of your own or on A4 sheets. The QR code opens the spool in the browser like its NFC tag. _(not yet tested on the device)_
 - **Label printer through Home Assistant:** A Niimbot B1 prints the label right away, from the browser or with the printer symbol on the display. [How to set it up](guide.md#printing-labels-through-home-assistant). _(not yet tested on the device)_
 - **Price:** Enter what the full spool costs. This gives the value of your stock and the cost of every print. You choose the currency. _(not yet tested on the device)_
 - **Duplicate and use up:** Use a spool as a template; mark empty spools as used up and show them again if you want to.
+- **Delete:** In the list and in the window of a spool, after a question. A stock is deleted with all of its spools.
 - **Import from SpoolEase:** Reads the inventory from the old SD card or from files, with a preview. Spools already imported are skipped.
 
 ![Inventory in the browser: the printer's slots and a list of all spools.](img/w-inventory.png)
@@ -86,7 +88,7 @@ For NTAG213, 215 and 216. The [flow after scanning](scan-flow.md) shows step by 
 - **View tag:** Shows what is on the tag and how it differs from the saved spool. _(not yet tested on the device)_
 - **Write:** Stores the spool's address and its details in the open OpenSpool format. Your phone opens the spool's page with the tag. Tags are never locked.
 - **Erase:** Clears the tag and unlinks it from the spool. The display asks first.
-- **Tags on storage locations:** At the device they let you put spools away; your phone opens the location in the browser.
+- **Tags for storage locations:** At the reader of the device they let you put away several spools in a row; your phone opens the location in the browser. [Where the tag goes](guide.md#6-add-storage-locations)
 - **Bambu spools at your own reader:** Reads material, color, weight and ID. You enter the base key this needs yourself; Spulwart does not include it. _(not yet tested on the device)_
 - **OpenPrintTag:** Is read if the data is on an NTAG. The PN532 cannot read the original tags (ISO 15693). _(not yet tested on the device)_
 
@@ -108,7 +110,7 @@ The reader sits next to the scale: scanning and weighing is one movement.
 - **Weighing in a bag:** Enter once what your bag or box with desiccant weighs, then one tap deducts it. _(not yet tested on the device)_
 - **Weighing filament without adding the spool:** Put a spool on, choose the empty spool from the list, and the scale shows the filament alone. _(not yet tested on the device)_
 - **Tare and calibration:** On the display and in the browser, with a check at the end. Tap the scale reading to see the weight in large digits.
-- **Self diagnosis:** If the reader or the scale is missing, the scale keeps cutting out or does not settle, or the zero point is off, the display says so in one line at the bottom, and the browser on the **Status** page. Both explain what you can check. _(not yet tested on the device)_
+- **Self diagnosis:** If the reader or the scale is missing, the scale keeps cutting out or does not settle, or the zero point is off, the display says so in one line at the bottom, and the browser under **Settings → About**. Both explain what you can check. _(not yet tested on the device)_
 - **“Please weigh” list:** Collects spools whose consumption is not known exactly or that came out of the AMS after a print.
 
 ![Scale settings in the browser: weight, calibration, your own spool types.](img/w-scale.png)
@@ -118,6 +120,7 @@ The reader sits next to the scale: scanning and weighing is one movement.
 In the browser under **Storage**.
 
 - **Locations with and without places:** Shelves with up to 999 numbered places, boxes without numbers, 100 locations at most.
+- **Your own order:** Move the locations with the mouse, a finger or the arrows, or sort them alphabetically. The display and the selection lists follow it. _(not yet tested on the device)_
 - **Suggestion when putting away:** First the spool's own place, otherwise a location that already holds the same material or brand.
 - **Location after weighing:** If a spool has no location yet, the display asks for it after weighing. Can be turned off. _(not yet tested on the device)_
 - **Not in storage:** Shows which spools came out of the AMS and are not back in their place yet.
@@ -144,9 +147,9 @@ Tested with the Bambu Lab H2C.
 - **Bambu spools in the AMS:** The AMS reads their tag; Spulwart assigns them or offers to add them. _(not yet tested on the device)_
 - **Pause, resume, stop:** On the display and in the browser; stop asks for confirmation. Needs write access.
 - **Drying filament:** In the AMS 2 Pro and AMS HT: choose temperature and duration, start, stop, see the time left. The suggestion follows the most sensitive material in the AMS. Needs write access.
-- **Automatic drying:** Watches the humidity of each AMS and suggests what is too damp. Once you approve, Spulwart dries in stages of usually 6 hours, measures after each one and stops as soon as the target is reached. Several AMS units at the same time if there is enough power; during a print only those it does not need. With the last seven days as a chart; off by default. _(not yet tested on the device)_
-- **Drying on a schedule:** Within a fixed time window, for example at night: by itself on chosen days of the week if an AMS is clearly too damp, or after your approval. Switches the printer and the AMS on through their plugs and off again afterwards. _(not yet tested on the device)_
-- **Printer messages:** Code, severity and the slot concerned. A QR code or link leads to the manufacturer's explanation.
+- **Automatic drying:** Watches the humidity of each AMS and suggests what is too damp. Once you approve, Spulwart dries in stages of usually 6 hours, measures after each one and stops as soon as the target is reached. Several AMS units at the same time if there is enough power; during a print only those it does not need. With the last seven days as a chart; off by default.
+- **Drying on a schedule:** Within a fixed time window, for example at night: by itself on chosen days of the week if an AMS is clearly too damp, or after your approval. Switches the printer and the AMS on through their plugs and off again afterwards.
+- **Printer messages:** Code, severity and the slot concerned. A QR code or link leads to the manufacturer's explanation. In the web app, the **X** hides them until there is a new message or an old one comes back, for each browser. To see them again: **Status → Technical details**.
 - **Several printers:** Up to three. Tapping the name switches between them; an error or a pause brings the printer concerned to the front. _(not yet tested on the device)_
 - **Another printer under the same number:** If you enter a different serial number, Spulwart asks and then forgets slot assignments, history and automatic drying with its schedule. Spools and smart plugs stay. _(not yet tested on the device)_
 - **Hiding external spools:** For each printer, in the browser and on the display. _(not yet tested on the device)_
@@ -171,11 +174,11 @@ For Shelly plugs that power the printer and the power adapters of the AMS.
 
 - **Switching on:** With one tap on the display or in the browser. Spulwart then connects to the printer by itself.
 - **Switching off:** Asks for confirmation, and only works when nothing is printing, the nozzle is below 50 °C, no AMS is drying and no firmware is being installed.
-- **Switching off after the print:** Can be chosen for each print. Waits until everything has cooled down. A new print cancels it. _(not yet tested on the device)_
+- **Switching off after the print:** Can be chosen for each print. Waits until everything has cooled down. A new print cancels it; only that is _not yet tested on the device_.
 - **While it is off:** Spulwart does not try to reach the printer. It connects again as soon as the plug is on.
 - **Short Wi-Fi dropouts:** If the plug does not answer once, the last state stays. Only after four failed attempts, about 20 seconds, does it count as not reachable.
 - **Power adapters of the AMS:** A plug for each AMS HT and each AMS 2 Pro with a power adapter of its own, switched on the **Status** page. Automatic drying switches it by itself when needed. When Spulwart switches the printer off, by hand or after the print, the plugs of its AMS go off with it. _(not yet tested on the device)_
-- **One plug for several AMS:** If several adapters are on one Shelly, it goes on as soon as one of them needs power for drying, and off only when all of them are done and have cooled down. _(not yet tested on the device)_
+- **One plug for several AMS:** If several adapters are on one Shelly, it goes on as soon as one of them needs power for drying, and off only when all of them are done and have cooled down.
 - **Supported devices:** Shelly generation 1, and generation 2 and later, with or without a password. The power in watts is shown if the Shelly measures it.
 
 ## Integration
@@ -197,9 +200,10 @@ For home automation and your own programs, under **Settings → APIs**. The rack
 - **Wi-Fi over USB:** After the first installation in the browser you enter your Wi-Fi right there, without the detour over the phone. _(not yet tested on the device)_
 - **Language and time zone:** German or English, time zone by region and city with daylight saving time. Both under **Settings → General → Language**, together with the currency.
 - **Theme:** Dark, light or like the system, for each browser.
+- **Page width:** Normal, wide or the whole window, for each browser under **Settings → General → Web**. With enough room, all AMS units stand in one row on the **Status** page.
 - **Events:** What has happened since the last start: prints, assignments, connections, errors.
 - **Log:** The device's own messages since the last start under **Settings → Log**: follow them live, filter by importance, download. Readable for everyone who may open the web app, so without signing in only with “Web access without password”. Never with an access key. _(not yet tested on the device)_
-- **About:** Version, links to the project page, the guide and the releases on GitHub, and all licenses under **Settings → About**.
+- **About:** State of the console (Wi-Fi, reader, scale, memory, version), links to the project page, the guide and the releases on GitHub, and all licenses under **Settings → About**.
 
 ## Backup and update
 
@@ -210,5 +214,5 @@ Under **Settings → Backup** and **Update**.
 - **Files on the SD card:** View and download them in the browser, read-only.
 - **Update from the browser:** Upload a file; every open browser shows the progress and reloads afterwards. If the new version does not start, the device returns to the old one.
 - **Safe mode:** After three quick crashes in a row only Wi-Fi, web interface, inventory and update start, so that you can fix the cause. If that does not help either, the device starts the other version.
-- **Two versions on the device:** The **Status** page (under “Technical details”) and the settings on the display show both places for the firmware, their versions and which one is running.
+- **Two versions on the device:** The page **Settings → About** (under “Technical details”) and the settings on the display show both places for the firmware, their versions and which one is running.
 - **Update over the network:** Fetches signed firmware from the project's releases on GitHub, or from an address and with a key of your own. Once a day the device looks for a new version and announces it in the browser and on the display; you can turn that off. It installs only when you tell it to, and never during a print.

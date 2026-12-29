@@ -1,7 +1,9 @@
 // Tests for the storage helpers (made-up data only).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sameName, spoolsAt, freePlaces, ranges, whereIs, slotMap } from '../src/lib/storage.js';
+import { parseFilter } from '../src/lib/filter.js';
+import { placeText } from '../src/lib/spools.js';
+import { sameName, spoolsAt, freePlaces, ranges, whereIs, slotMap, moved, alphabetical, fits, firstFit } from '../src/lib/storage.js';
 
 const spools = [
   { id: 1, location: 'Regal A', place: 2 },
@@ -22,6 +24,32 @@ test('names regardless of upper and lower case', () => {
 test('spools of a location by place, without archived ones', () => {
   assert.deepEqual(spoolsAt(spools, 'Regal A').map((s) => s.id), [3, 1, 2]);
   assert.deepEqual(spoolsAt(spools, 'nix'), []);
+});
+
+test('a stock takes one place per spool', () => {
+  const loc = { name: 'Regal', places: 8 };
+  const list = [{ id: 1, location: 'Regal', place: 2, count: 3 }, { id: 2, location: 'Regal', place: 7, count: 4 }, { id: 3, location: 'Regal', place: 0, count: 2 },
+    { id: 4, location: 'Regal', place: 12, count: 2 }];   // reaches beyond the last place, or lies there: places were taken away later
+  const free = freePlaces(loc, list);
+  assert.deepEqual(free, [1, 5, 6]);
+  assert.deepEqual(freePlaces(loc, list, 1), [1, 2, 3, 4, 5, 6]);
+  assert.ok(fits(free, 5, 2) && !fits(free, 6, 2) && !fits(free, 1, 2) && fits(free, 1));
+  assert.deepEqual([firstFit(free), firstFit(free, 2), firstFit(free, 3), firstFit([], 1)], [1, 5, 0, 0]);
+  assert.deepEqual(list.map(placeText), ['2–4', '7–10', '', '12–13']);
+  assert.equal(placeText({ place: 3 }), '3');
+  const at = (q) => list.filter((s) => parseFilter(q).test(s)).map((s) => s.id);
+  assert.deepEqual([at('platz:4'), at('platz=2'), at('place:5'), at('platz>6'), at('ohne:platz')], [[1], [1], [], [2, 4], [3]]);
+});
+
+test('order of the locations', () => {
+  const list = ['A', 'B', 'C', 'D'];
+  assert.deepEqual(moved(list, 0, 1), ['B', 'A', 'C', 'D']);
+  assert.deepEqual(moved(list, 3, 0), ['D', 'A', 'B', 'C']);
+  assert.deepEqual(moved(list, 0, 3), ['B', 'C', 'D', 'A']);
+  assert.deepEqual(moved(list, 0, -1), list);   // already at the end
+  assert.deepEqual(moved(list, 3, 4), list);
+  assert.deepEqual(alphabetical(['regal 10', 'Kiste', 'Regal 2', 'Ablage']), ['Ablage', 'Kiste', 'Regal 2', 'regal 10']);
+  assert.deepEqual(list, ['A', 'B', 'C', 'D']);   // the list itself stays as it is
 });
 
 test('free places', () => {

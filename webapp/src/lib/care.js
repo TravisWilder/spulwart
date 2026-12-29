@@ -36,6 +36,11 @@ export function dryState(s, limits, now) {
   return age.counted >= due ? 'due' : age.counted >= soon ? 'soon' : 'ok';
 }
 
+// In use, but nobody knows when it was dried: no traffic light, so it needs a mention of its own.
+// The filter finds the same spools in the inventory (tests/care.test.mjs compares both).
+export const isUndated = (s) => !s.archived && !isStock(s) && !(s.dried > 0);
+export const UNDATED = { de: 'ohne:getrocknet -ist:vorrat', en: 'no:dried -is:stock' };
+
 // One line for tooltip and dialog; t: translation.
 export function dryText(s, t, now) {
   const age = dryAge(s, now);

@@ -9,8 +9,10 @@ export const COLUMNS = {
   brand: { title: 'col_brand', value: (s) => s.brand },
   color_name: { title: 'col_name', value: (s) => s.color_name },
   remaining_g: { title: 'col_remaining', num: true, value: (s) => g(s.remaining_g) },
-  location: { title: 'col_location', value: (s) => s.location },
-  slot: { title: 'csv_slot', value: (s, slots) => slots[s.id] ?? '' },
+  // Where it is right now: its AMS slot, otherwise its storage location. (Up to 0.45.10 `location` was only the
+  // latter and `slot` a column of its own: a saved selection shows the one column by itself.)
+  location: { title: 'col_where', value: (s, slots) => slots[s.id] || s.location },
+  storage: { title: 'col_location', value: (s) => s.location },
   count: { title: 'csv_count', num: true, value: countOf },
   label_g: { title: 'label_g', num: true, unit: ' g', value: (s) => g(s.label_g) },
   empty_g: { title: 'empty_g', num: true, unit: ' g', value: (s) => g(s.empty_g) },
@@ -34,6 +36,9 @@ export function validColumns(list) {
   if (!Array.isArray(list)) return DEFAULT_COLUMNS;
   return Object.keys(COLUMNS).filter((k) => list.includes(k));
 }
+
+// Saved sort order: the column of the AMS slots is part of `location` now.
+export const validSort = (sort) => ({ key: sort?.key === 'slot' ? 'location' : String(sort?.key ?? 'id'), dir: sort?.dir === -1 ? -1 : 1 });
 
 // Sort; unknown values are always at the end.
 export function sortSpools(list, { key, dir }, slots = {}) {

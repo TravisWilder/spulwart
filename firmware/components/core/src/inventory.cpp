@@ -1,7 +1,10 @@
 #include "core/inventory.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <strings.h>
+
+#include "core/json_text.hpp"
 
 namespace core {
 namespace {
@@ -76,19 +79,19 @@ bool Inventory::tags_free(const Spool &s, uint32_t except_id) const
 }
 
 // Convert the location to its stored spelling and check the place, but only if location or
-// place change (weighing and consumption write the spool back unchanged and must
+// place change or a stock grows (weighing and consumption write the spool back unchanged and must
 // never fail because the number of places was reduced later).
 Result Inventory::check_place(Spool &s, const Spool *cur) const
 {
     const Location *l = find_location(s.location);
     if (l != nullptr) copy_name(s.location, l->name);
-    if (cur != nullptr && s.place == cur->place && same_name(s.location, cur->location)) return Result::Ok;
+    if (cur != nullptr && s.place == cur->place && s.count <= cur->count && same_name(s.location, cur->location)) return Result::Ok;
     if (s.location[0] == '\0' || l == nullptr || l->places == 0) {
         s.place = 0;
         return Result::Ok;
     }
     if (s.place > l->places) return Result::Invalid;
-    if (s.place != 0 && !s.archived && place_taken(l->name, s.place, s.id)) return Result::NoPlace;
+    if (s.place != 0 && !s.archived && (s.last_place() > l->places || place_taken(l->name, s.place, s.last_place(), s.id))) return Result::NoPlace;
     return Result::Ok;
 }
 
@@ -166,9 +169,16 @@ Result Inventory::split(uint32_t id, const char *tag, int64_t now, Spool &out, c
     if (!cur->stock()) return Result::Invalid;
     Spool s = duplicate_of(*cur);
     if (tag != nullptr && tag[0] != '\0' && !s.add_tag(tag)) return Result::Invalid;
-    if (const Result r = add(s, now, blocked); r != Result::Ok) return r;
+    const Location *l = find_location(cur->location);
+    const uint32_t last = cur->last_place();
+    if (l != nullptr && last != 0 && last <= l->places && !place_taken(l->name, last, last, id)) s.place = static_cast<uint16_t>(last);
+    cur->count--;   // first, so that its last place is free
+    const Result r = add(s, now, blocked);
     cur = find_mut(id);   // add() may have moved the list
-    cur->count--;
+    if (r != Result::Ok) {
+        cur->count++;
+        return r;
+    }
     cur->updated = now;
     out = s;
     return Result::Ok;
@@ -282,6 +292,23 @@ Result Inventory::remove_location(const char *name, int64_t now)
     return Result::Ok;
 }
 
+bool Inventory::order_locations(JsonArrayConst names)
+{
+    bool changed = false;
+    size_t at = 0;   // the locations before it have their final place
+    for (JsonVariantConst v : names) {
+        const int found = location_index(v | "");
+        if (found < 0 || static_cast<size_t>(found) < at) continue;   // unknown, or named twice
+        const auto to = locs_.begin() + static_cast<long>(at), from = locs_.begin() + found;
+        if (from != to) {
+            std::rotate(to, from, from + 1);
+            changed = true;
+        }
+        at++;
+    }
+    return changed;
+}
+
 size_t Inventory::adopt_locations()
 {
     size_t added = 0;
@@ -310,14 +337,15 @@ void Inventory::used_places(const char *name, uint32_t except_spool, uint8_t *bi
     memset(bits, 0, kMaxPlaces / 8 + 1);
     for (const Spool &s : list_) {
         if (s.archived || s.id == except_spool || s.place == 0 || s.place > kMaxPlaces) continue;
-        if (same_name(s.location, name)) bits[s.place / 8] |= static_cast<uint8_t>(1u << (s.place % 8));
+        if (!same_name(s.location, name)) continue;
+        for (uint32_t p = s.place; p <= std::min<uint32_t>(s.last_place(), kMaxPlaces); p++) bits[p / 8] |= static_cast<uint8_t>(1u << (p % 8));
     }
 }
 
-bool Inventory::place_taken(const char *name, uint16_t place, uint32_t except_spool) const
+bool Inventory::place_taken(const char *name, uint32_t place, uint32_t last, uint32_t except_spool) const
 {
     for (const Spool &s : list_) {
-        if (!s.archived && s.id != except_spool && s.place == place && same_name(s.location, name)) return true;
+        if (!s.archived && s.id != except_spool && s.place != 0 && s.place <= last && s.last_place() >= place && same_name(s.location, name)) return true;
     }
     return false;
 }
@@ -342,12 +370,18 @@ uint16_t Inventory::free_place(const char *name, uint32_t spool) const
     if (l == nullptr || l->places == 0) return 0;
     uint8_t bits[kMaxPlaces / 8 + 1];
     used_places(name, spool, bits);
-    auto is_free = [&](uint16_t p) { return p >= 1 && p <= l->places && !(bits[p / 8] & (1u << (p % 8))); };
-    if (const Spool *s = find(spool); s != nullptr && same_name(s->location, name) && is_free(s->place)) {
-        return s->place;
-    }
-    for (uint16_t p = 1; p <= l->places; p++) {
-        if (is_free(p)) return p;
+    const Spool *s = find(spool);
+    const uint32_t need = s != nullptr ? s->count : 1;
+    auto is_free = [&](uint32_t first) {
+        if (first == 0 || first + need - 1 > l->places) return false;
+        for (uint32_t p = first; p < first + need; p++) {
+            if (bits[p / 8] & (1u << (p % 8))) return false;
+        }
+        return true;
+    };
+    if (s != nullptr && same_name(s->location, name) && is_free(s->place)) return s->place;
+    for (uint32_t p = 1; p + need - 1 <= l->places; p++) {
+        if (is_free(p)) return static_cast<uint16_t>(p);
     }
     return 0;
 }
@@ -392,7 +426,7 @@ Result Inventory::reuse(uint32_t spool, int64_t now)
         s->gross_g = kUnknown;
         s->used_dg = 0;
     }
-    if (s->place != 0 && place_taken(s->location, s->place, s->id)) s->place = 0;
+    if (s->place != 0 && place_taken(s->location, s->place, s->last_place(), s->id)) s->place = 0;
     s->out = s->location[0] != '\0';
     s->archived = false;
     s->updated = now;
@@ -409,7 +443,8 @@ Result Inventory::store(uint32_t spool, const char *location, uint16_t place, in
     if (l->places > 0) {
         if (place != 0) {
             if (place > l->places) return Result::Invalid;
-            if (place_taken(l->name, place, spool)) return Result::NoPlace;
+            const uint32_t last = uint32_t{place} + s->count - 1;
+            if (last > l->places || place_taken(l->name, place, last, spool)) return Result::NoPlace;
             p = place;
         } else {
             p = free_place(l->name, spool);
@@ -499,6 +534,17 @@ std::string loc_del_line(const char *name, int64_t now)
     return out;
 }
 
+std::string loc_order_line(const Inventory::LocList &locs)
+{
+    JsonDocument doc;
+    doc["op"] = "loc_order";
+    JsonArray names = doc["names"].to<JsonArray>();
+    for (const Location &l : locs) names.add(text(l.name));
+    std::string out;
+    serializeJson(doc, out);
+    return out;
+}
+
 namespace {
 
 bool blank(std::string_view line)
@@ -564,6 +610,11 @@ bool apply_log_line(Inventory &inv, std::string_view line)
         const char *name = doc["name"] | "";
         if (name[0] == '\0') return false;
         inv.remove_location(name, t);   // it is not an error if the location is already gone
+        return true;
+    }
+    if (strcmp(op, "loc_order") == 0) {
+        if (!doc["names"].is<JsonArrayConst>()) return false;
+        inv.order_locations(doc["names"].as<JsonArrayConst>());
         return true;
     }
     return false;

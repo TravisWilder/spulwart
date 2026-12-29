@@ -1,9 +1,10 @@
 <script>
-  // The printer on the status page: header with plugs, messages, the running print, AMS with their spools.
+  // The printer on the status page: header with plugs, the running print, messages, AMS with their spools, automatic drying.
   import { t, tJob, fmt, ui } from '../lib/i18n.svelte.js';
   import { api } from '../lib/api.svelte.js';
   import { fetchSpools } from '../lib/live.svelte.js';
   import { leftText } from '../lib/dry.js';
+  import { forgetGone, hide, isHidden, showAgain } from '../lib/hidden.svelte.js';
   import { actionsFor, finishText } from '../lib/jobctl.js';
   import { watchNfc } from '../lib/nfc.svelte.js';
   import { editedInSlot } from '../lib/slots.js';
@@ -17,6 +18,7 @@
   import PrinterSwitch from './PrinterSwitch.svelte';
   import SlotButton from './SlotButton.svelte';
   import SlotDialog from './SlotDialog.svelte';
+  import SlotGrid from './SlotGrid.svelte';
   import SpoolDialog from './SpoolDialog.svelte';
 
   let { s, reload } = $props();   // s: the whole answer of /api/status
@@ -56,6 +58,10 @@
     editing = null;
     reload();
   }
+  function removed() {
+    editing = null;
+    reload();
+  }
   $effect(() => { if (editing) return watchNfc(); });   // the dialog offers the scanned tag
   function slotDone(msg) {
     slotMsg = msg.text ? { ...msg, text: `${slot.name}: ${msg.text}` } : msg;
@@ -66,32 +72,70 @@
 
   // Messages only while the printer is connected (otherwise outdated); most severe first.
   const rank = { fatal: 0, serious: 1, common: 2, unknown: 3, info: 4 };
-  const hms = $derived(online ? [...(printer.hms || [])].sort((a, b) => rank[a.level] - rank[b.level]) : []);
-  const hmsErr = $derived(online ? printer.print_error : '');
+  const id = $derived(printer.id ?? 0);
+  const reported = $derived(online ? [...(printer.hms || []).map((h) => h.code), printer.print_error].filter(Boolean) : []);
+  const away = $derived(reported.filter((c) => isHidden(id, c)));   // put away with the X
+  const hms = $derived(online ? (printer.hms || []).filter((h) => !away.includes(h.code)).sort((a, b) => rank[a.level] - rank[b.level]) : []);
+  const hmsErr = $derived(online && !away.includes(printer.print_error) ? printer.print_error : '');
+  $effect(() => { if (online) forgetGone(id, reported); });
   // Colors as on the printer: red only for errors, orange for warnings.
   const hmsClass = (l) => (l === 'fatal' ? 'bad' : l === 'serious' ? 'warn' : '');
 
   const climate = (u) => [u.temp_c !== undefined ? fmt(u.temp_c, 1) + ' °C' : '',
     u.humidity_pct !== undefined ? u.humidity_pct + ' %' : u.humidity_level !== undefined ? 'H' + u.humidity_level : ''].filter(Boolean).join(' · ');
 
+  const groups = $derived([
+    ...printer.units.map((u) => ({ key: u.id, name: unitName(u.id), trays: u.trays, unit: u })),
+    ...(printer.external.length ? [{ key: 'external', name: t('external'), trays: printer.external }] : []),
+  ]);
+
   onMount(loadViews);   // limit for spools that are running out
 </script>
 
-{#snippet slots(list)}
-  <div class="trays">
-    {#each list as tr (tr.id)}
-      <SlotButton tray={tr} active={tr.slot === printer.active_slot} nozzles={['left', 'right'].filter((n) => printer.loaded?.[n] === tr.slot)} 
-        onclick={() => (tr.spool_id ? edit(tr) : choose(tr))} onchange={() => choose(tr)} />
-    {/each}
-  </div>
+{#snippet one(tr)}
+  <SlotButton tray={tr} active={tr.slot === printer.active_slot} nozzles={['left', 'right'].filter((n) => printer.loaded?.[n] === tr.slot)}
+    onclick={() => (tr.spool_id ? edit(tr) : choose(tr))} onchange={() => choose(tr)} />
+{/snippet}
+
+{#snippet head({ unit: u })}
+  {#if u}
+    <span class="hint">{climate(u)}</span>
+    {#if u.dry && online}
+      <button type="button" class={['sec', 'small', 'dry', u.dry.left_min && 'on']} title={t('dry_open', { u: unitName(u.id) })} onclick={() => (dryUnit = u.id)}>
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5c2.4 3 4.4 5.5 4.4 8.1a4.4 4.4 0 0 1-8.8 0C3.6 7 5.6 4.5 8 1.5z"/></svg>
+        {u.dry.left_min ? t('dry_left', { t: leftText(u.dry.left_min) }) : t('dry')}
+      </button>
+    {/if}
+  {/if}
+{/snippet}
+
+{#snippet progress({ unit: u })}
+  {const done = $derived(dryDone(u?.dry))}
+  {#if done !== null}<span class="meter low dry-bar" title={t('dry_running', { c: u.dry.set_temp, h: u.dry.set_hours })}><span style="width:{done}%"></span></span>{/if}
 {/snippet}
 
 <section>
   <PrinterSwitch />
   {#key printer.id}<PrinterHead {printer} {reload} />{/key}
+  {#if printing}
+    <div class="job">
+      <div class="job-line">
+        <span class="job-name" data-private>{printer.job_name || tJob(printer.job_state)}</span>
+        {#if printer.percent >= 0}<span class="job-pct">{printer.percent} %</span>{/if}
+      </div>
+      {#if printer.percent >= 0}<span class="meter"><span style="width:{Math.min(100, printer.percent)}%"></span></span>{/if}
+      <div class="job-foot">
+        <span class="hint job-meta">{meta}</span>
+        {#key printer.id}<JobControl {printer} {reload} />{/key}
+      </div>
+    </div>
+  {/if}
   {#if hms.length || hmsErr}
     <div class={['callout', 'hms', hms.length ? hmsClass(hms[0].level) : 'warn']} role="status">
       <b>{t('hms_title')}</b> <span class="hint">· {t('hms_describe_hint')}</span>
+      <button type="button" class="sec icon away" title={t('hms_hide')} aria-label={t('hms_hide')} onclick={() => hide(id, reported)}>
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
       <ul>
         {#each hms as h (h.code)}
           <li>
@@ -115,49 +159,13 @@
       {/each}
     </div>
   {/if}
-  {#if printing}
-    <div class="job">
-      <div class="job-line">
-        <span class="job-name" data-private>{printer.job_name || tJob(printer.job_state)}</span>
-        {#if printer.percent >= 0}<span class="job-pct">{printer.percent} %</span>{/if}
-      </div>
-      {#if printer.percent >= 0}<span class="meter"><span style="width:{Math.min(100, printer.percent)}%"></span></span>{/if}
-      <div class="job-foot">
-        <span class="hint job-meta">{meta}</span>
-        {#key printer.id}<JobControl {printer} {reload} />{/key}
-      </div>
-    </div>
-  {/if}
-  {#key printer.id}<AutoDry {printer} {unitName} {reload} />{/key}
-  <div class="units">
-    {#each printer.units as u (u.id)}
-      {const done = $derived(dryDone(u.dry))}
-      <div class="unit">
-        <div class="unit-head">
-          <b>{unitName(u.id)}</b>
-          <span class="hint">{climate(u)}</span>
-          {#if u.dry && online}
-            <button type="button" class={['sec', 'small', 'dry', u.dry.left_min && 'on']} title={t('dry_open', { u: unitName(u.id) })} onclick={() => (dryUnit = u.id)}>
-              <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5c2.4 3 4.4 5.5 4.4 8.1a4.4 4.4 0 0 1-8.8 0C3.6 7 5.6 4.5 8 1.5z"/></svg>
-              {u.dry.left_min ? t('dry_left', { t: leftText(u.dry.left_min) }) : t('dry')}
-            </button>
-          {/if}
-        </div>
-        {#if done !== null}<span class="meter low dry-bar" title={t('dry_running', { c: u.dry.set_temp, h: u.dry.set_hours })}><span style="width:{done}%"></span></span>{/if}
-        {@render slots(u.trays)}
-      </div>
-    {/each}
-    {#if printer.external.length}
-      <div class="unit">
-        <div class="unit-head"><b>{t('external')}</b></div>
-        {@render slots(printer.external)}
-      </div>
-    {/if}
-  </div>
+  <SlotGrid {groups} slot={one} {head} below={progress} />
   {#if slotMsg.text}<p class={['msg', slotMsg.kind]} role="status">{slotMsg.text}</p>{/if}
+  {#key printer.id}<AutoDry {printer} {unitName} {reload} />{/key}
   <details>
     <summary>{t('tech_details')}</summary>
     <dl>
+      {#if away.length}<dt>{t('hms_hidden')}</dt><dd>{away.join(', ')} <button type="button" class="small sec" onclick={() => showAgain(id)}>{t('hms_show')}</button></dd>{/if}
       <dt>{t('reports')}</dt><dd>{printer.reports}</dd>
       <dt>{t('link_stats')}</dt><dd>{printer.connects} / {printer.disconnects} / {printer.heartbeat_acks}</dd>
       {#if printer.last_error}<dt>{t('last_error')}</dt><dd data-private>{printer.last_error}</dd>{/if}
@@ -165,13 +173,15 @@
   </details>
 </section>
 {#if slot}{#key slot.id}<SlotDialog slot={slot.id} name={slot.name} ondone={slotDone} onclose={() => (slot = null)} />{/key}{/if}
-{#if editing}<SpoolDialog spool={editing.spool} spools={editing.spools} slot={editing.slot} slotName={editing.name} onsaved={edited} onclose={() => (editing = null)} />{/if}
+{#if editing}<SpoolDialog spool={editing.spool} spools={editing.spools} slot={editing.slot} slotName={editing.name} onsaved={edited} ondeleted={removed} onclose={() => (editing = null)} />{/if}
 {#if dryUnit !== null}
   {#key dryUnit}<DryDialog {printer} unit={printer.units.find((u) => u.id === dryUnit)} name={unitName(dryUnit)} {reload} onclose={() => (dryUnit = null)} />{/key}
 {/if}
 
 <style>
-  .hms { margin-top: 12px; }
+  .hms { margin-top: 12px; position: relative; }
+  .hms:has(> .away) { padding-right: 44px; }
+  .away { position: absolute; top: 5px; right: 6px; background: transparent; border-color: transparent; }
   .hms ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline; }
   .hms li { display: contents; }
   .hms li.err { display: block; grid-column: 1 / -1; }
@@ -186,14 +196,10 @@
   .job .meter { height: 6px; margin: 6px 0 4px; }
   .job-foot { display: flex; gap: 6px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .job-meta { font-variant-numeric: tabular-nums; }
-  .units { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 14px; gap: 10px; }
-  .unit { padding: 10px; border-radius: 8px; min-width: 0; }
-  .unit-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; min-height: 30px; }
   .dry { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .dry svg { width: 12px; height: 12px; color: var(--acc); }
   .dry.on, .dry.on svg { color: var(--warn); }
   .dry-bar { margin: 6px 0 2px; }
-  .trays { gap: 4px; margin-top: 8px; }
   details { margin-top: 12px; font-size: 13px; }
   summary { color: var(--dim); cursor: pointer; width: fit-content; }
   summary:hover { color: var(--fg); }
@@ -201,5 +207,4 @@
   dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 20px; margin: 8px 0 0; }
   dt { color: var(--dim); }
   dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-  @media (max-width: 820px) { .units { grid-template-columns: minmax(0, 1fr); } }
 </style>

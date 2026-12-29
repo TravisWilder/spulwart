@@ -13,8 +13,9 @@ B=/cache/tests/labels
 idf.py --preview -B $B -DSDKCONFIG=$B/sdkconfig -DIDF_TARGET=linux build > $B/build.log 2>&1 || { grep -E "error|Error" $B/build.log | head -20; tail -5 $B/build.log; exit 1; }
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=other.example -keyout $B/tls.key -out $B/tls.crt 2> /dev/null   # only for this run
 cat $B/tls.crt $B/tls.key > $B/tls.pem
+rm -f $B/server.log   # else the "ready" of the last run can be taken for that of this one
 python3 -I fake_ha.py $B/messages.jsonl $B/tls.pem > $B/server.log 2>&1 &
 trap 'kill %1' EXIT
-for i in $(seq 50); do grep -q ready $B/server.log && break; sleep 0.1; done
+for i in $(seq 150); do grep -q ready $B/server.log && break; sleep 0.1; done
 timeout 60 $B/labels_test.elf
 IN

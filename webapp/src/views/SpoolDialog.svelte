@@ -5,9 +5,9 @@
   import { nfc, recentTag } from '../lib/nfc.svelte.js';
   import ProfileField from './ProfileField.svelte';
   import Swatches from './Swatches.svelte';
-  import { sameName, freePlaces, ranges } from '../lib/storage.js';
+  import { sameName, freePlaces, fits, firstFit, ranges } from '../lib/storage.js';
   import ColorList from './ColorList.svelte';
-  import { allTags, couldBeEmpty, fullSpoolEmpty, maxEmpty, parsePrice, suggestEmpty, surelyFull, MAX_TAGS } from '../lib/spools.js';
+  import { allTags, couldBeEmpty, fullSpoolEmpty, maxEmpty, parsePrice, placeText, suggestEmpty, surelyFull, MAX_TAGS } from '../lib/spools.js';
   import { dayOf, dryState, dryText, unixOf } from '../lib/care.js';
   import { views } from '../lib/views.svelte.js';
   import { isPaletteName, parseHex } from '../lib/colors.js';
@@ -15,8 +15,9 @@
   import { loadTypes, saveTypes, spoolTypes } from '../lib/spooltypes.svelte.js';
   import LabelDialog from './LabelDialog.svelte';
   import RulerPanel from './RulerPanel.svelte';
+  import { removeSpool } from '../lib/remove.js';
 
-  let { spool, spools = [], slot = null, slotName = '', onsaved, onclose } = $props();
+  let { spool, spools = [], slot = null, slotName = '', onsaved, ondeleted, onclose } = $props();
 
   const COMMON = ['PLA', 'PLA+', 'PETG', 'ABS', 'ASA', 'TPU', 'PA', 'PC', 'PVA', 'HIPS', 'PLA-CF', 'PETG-CF', 'PA-CF', 'PET-CF'];
   const materials = $derived([...new Set([...spools.map((s) => s.material).sort(), ...COMMON])]);
@@ -58,10 +59,13 @@
     return cur && !names.some((n) => sameName(n, cur)) ? [cur, ...names] : names;
   });
   const freeHere = $derived(curLoc ? freePlaces(curLoc, spools, s0.id ?? 0) : []);
+  // A stock takes one place per spool, next to each other.
+  const spoolsHere = $derived(stock ? Math.min(parseInt(f.count), 999) : 1);
   const placeTaken = $derived.by(() => {
     const p = parseInt(f.place);
-    return curLoc && curLoc.places > 0 && p > 0 && !freeHere.includes(p) && p <= curLoc.places;
+    return curLoc && curLoc.places > 0 && p > 0 && !fits(freeHere, p, spoolsHere) && p <= curLoc.places;
   });
+  const placeFree = $derived(firstFit(freeHere, spoolsHere));
   const usedG = s0.used_g ?? 0;   // since it was last weighed (prints)
 
   // Scale: offer a stable weight as the gross weight (only if there is a scale).
@@ -278,6 +282,13 @@
     }
   }
 
+  async function remove() {
+    const r = await removeSpool(s0);
+    if (r?.ok) { ondeleted(s0); return; }
+    fieldError = { field: '', text: '' };
+    if (r) error = t(r.data.error || 'failed');
+  }
+
   // showModal() puts the focus on the first input field (material). On touch
   // devices that opens the keyboard and the material list right away; for existing
   // spools it is annoying on a PC too. In that case the heading gets the focus.
@@ -435,10 +446,12 @@
         {#if !stock}<div class={{ two: !(curLoc?.places > 0) }}><label for="tag">{t('tag_short')}</label><input id="tag" maxlength="20" pattern="[0-9a-fA-F]*" placeholder={t('tag_none')} title={t('tag')} bind:value={f.tag}></div>{/if}
         {#if curLoc && curLoc.places > 0}
           <div class="full hint">
-            {#if placeTaken}<span class="msg err">{t('loc_place_taken')}</span>{/if}
+            {#if placeTaken}<span class="msg err">{t(stock ? 'loc_stock_taken' : 'loc_place_taken', { n: spoolsHere })}</span>
+            {:else if stock && parseInt(f.place) > 0}{t('loc_stock_places', { list: placeText({ place: parseInt(f.place), count: spoolsHere }) })}{' '}
+            {:else if stock && freeHere.length && !placeFree}<span class="msg err">{t('loc_stock_no_room', { n: spoolsHere })}</span>{/if}
             {freeHere.length ? t('loc_free_list', { list: ranges(freeHere.slice(0, 30)) }) : t('loc_full')}
-            {#if !(parseInt(f.place) > 0) && freeHere.length}
-              <button type="button" class="small sec gap" onclick={() => (f.place = String(freeHere[0]))}>{t('loc_suggest_place', { n: freeHere[0] })}</button>
+            {#if (!(parseInt(f.place) > 0) || (stock && placeTaken)) && placeFree}
+              <button type="button" class="small sec gap" onclick={() => (f.place = String(placeFree))}>{t('loc_suggest_place', { n: placeText({ place: placeFree, count: spoolsHere }) })}</button>
             {/if}
           </div>
         {/if}
@@ -513,6 +526,7 @@
       {#if error}<span class="msg err">{error}</span>{/if}
       {#if !isNew}<button type="button" class="sec" onclick={() => (label = true)}>{t('label_one')}</button>{/if}
       <label class="check done"><input type="checkbox" bind:checked={f.archived}> {t('archived')}</label>
+      {#if !isNew}<button type="button" class="danger" onclick={remove}>{t('delete')}</button>{/if}
     </div>
   </form>
 </dialog>

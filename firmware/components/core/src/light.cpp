@@ -1,17 +1,18 @@
 #include "core/light.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 namespace core::light {
 
-Range range_of(const Location &l, uint16_t place)
+Range range_of(const Location &l, uint16_t place, uint16_t count)
 {
     if (l.led_count == 0) return {};
     if (place == 0 || l.places == 0 || place > l.places) return {l.led_first, l.led_count};
     // Evenly distributed; with more places than LEDs, neighbors share one.
     uint32_t a = uint32_t{place - 1u} * l.led_count / l.places;
-    uint32_t b = uint32_t{place} * l.led_count / l.places;
+    uint32_t b = std::min<uint32_t>(uint32_t{place} + count - 1, l.places) * l.led_count / l.places;
     if (b <= a) b = a + 1;
     if (l.led_reverse) {
         const uint32_t from = l.led_count - b;
