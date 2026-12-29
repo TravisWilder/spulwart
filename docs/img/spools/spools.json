@@ -1,0 +1,9 @@
+{
+  "spools": [
+    { "id": "esun-abs", "g": 262, "de": "eSUN schwarz 1 kg", "en": "eSUN black 1 kg" },
+    { "id": "giantarm-petg", "g": 192, "de": "Giantarm schwarz 1 kg", "en": "Giantarm black 1 kg" },
+    { "id": "sunlu-blue", "g": 163, "de": "Sunlu dunkelblau 1 kg", "en": "Sunlu dark blue 1 kg" },
+    { "id": "sunlu-petg", "g": 130, "de": "Sunlu schwarz 1 kg", "en": "Sunlu black 1 kg" },
+    { "id": "refill-white", "g": 229, "de": "Refill-Spule weiß", "en": "Refill spool white" }
+  ]
+}
