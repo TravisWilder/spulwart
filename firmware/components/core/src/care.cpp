@@ -6,6 +6,7 @@ namespace core::care {
 namespace {
 
 constexpr int kGapMin = 5;
+constexpr int kTriedMin = 5;   // stopped earlier: not worth a word
 
 }  // namespace
 
@@ -36,7 +37,7 @@ bool settle(Spool &s, Air air, int64_t now)
     return true;
 }
 
-int Heat::feed(const Look &l, int64_t up_s, uint32_t (&out)[kMaxSlots])
+int Heat::feed(const Look &l, int64_t up_s, uint32_t (&out)[kMaxSlots], Ends *ends)
 {
     int n = 0;
     const bool on = l.left_min > 0;
@@ -52,6 +53,17 @@ int Heat::feed(const Look &l, int64_t up_s, uint32_t (&out)[kMaxSlots])
     // Already heating when first seen (this device was just started): the time before counts, too.
     const int before = on && !was_on && l.set_hours > 0 ? std::clamp(l.set_hours * 60 - l.left_min, 0, l.set_hours * 60) : 0;
 
+    const int need = std::max(1, l.need_hours * 60 - kSlackMin);
+    const auto over = [&](const Part &p, int more) {
+        if (ends == nullptr || left_ <= 0 || p.total + more < kTriedMin || ends->count == kMaxSlots) return;
+        const bool counts = p.told > 0 || p.min + (warm_ ? more : 0) >= need;
+        ends->list[ends->count++] = {p.spool, p.total + more, temp_, counts, !counts && p.total + more >= need, lost};
+    };
+    for (const Part &o : parts_) {
+        const bool here = std::find(l.spools, l.spools + std::min(l.count, kMaxSlots), o.spool) != l.spools + std::min(l.count, kMaxSlots);
+        if (o.spool != 0 && (!on || !was_on || !here)) over(o, here ? step : 0);
+    }
+
     Part next[kMaxSlots];
     int count = 0;
     for (int i = 0; i < l.count && i < kMaxSlots; i++) {
@@ -61,11 +73,11 @@ int Heat::feed(const Look &l, int64_t up_s, uint32_t (&out)[kMaxSlots])
             if (o.spool == l.spools[i]) p = o;
         }
         p.spool = l.spools[i];
-        if (on && !was_on) p.min = p.told = 0;
+        if (on && !was_on) p.min = p.told = p.total = 0;
+        p.total += was_on ? step : before;
         if (was_on ? warm_ : l.temp == 0 || l.temp >= l.need_temp - kColder) p.min += was_on ? step : before;
         next[count++] = p;
     }
-    const int need = std::max(1, l.need_hours * 60 - kSlackMin);
     for (int i = 0; i < count; i++) {
         Part &p = next[i];
         const bool first = p.told == 0 && p.min >= need;
@@ -77,6 +89,7 @@ int Heat::feed(const Look &l, int64_t up_s, uint32_t (&out)[kMaxSlots])
     }
     std::copy(std::begin(next), std::end(next), std::begin(parts_));
     if (on) warm_ = l.temp == 0 || l.temp >= l.need_temp - kColder;
+    if (on) temp_ = l.temp;
     left_ = l.left_min;
     last_ = up_s;
     return n;

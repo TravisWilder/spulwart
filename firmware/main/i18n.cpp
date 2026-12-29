@@ -444,6 +444,7 @@ constexpr Entry kTexts[] = {
     {"Home Assistant ist nicht erreichbar", "Home Assistant cannot be reached"},
     {"Home Assistant nimmt das Etikett nicht an", "Home Assistant does not accept the label"},
     {"Das Etikett ließ sich nicht senden", "The label could not be sent"},
+    {"%s ist unterteilt. Wähle einen Ort darunter.", "%s is divided up. Choose a location in it."},
 };
 static_assert(sizeof(kTexts) / sizeof(kTexts[0]) == kKeyCount, "i18n: text table incomplete");
 

@@ -9,6 +9,7 @@ Spulwart führt Buch über dein Filament: ein kleines Display mit NFC-Leser und 
 - **[Anleitung](docs/de/guide.md):** verdrahten, aufspielen, einrichten und im Alltag benutzen
 - **[Ablauf nach dem Scannen](docs/de/scan-flow.md):** jede Karte am Display, jede Eingabe und wohin sie führt
 - **[Alle Funktionen](docs/de/features.md):** die vollständige Übersicht, mit Angabe, was am Gerät schon geprüft ist
+- **[Leere Spulen](docs/de/empty-spools.md):** Leergewichte mit Bildern zum Wiedererkennen
 - **[Technischer Aufbau](docs/de/architecture.md):** was im Image steckt, welche Bibliotheken benutzt werden, wie der Quelltext gegliedert ist
 
 ## So funktioniert es

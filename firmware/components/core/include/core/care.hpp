@@ -44,19 +44,34 @@ public:
         int count = 0;
         uint32_t spools[kMaxSlots] = {};
     };
+    // A drying that is over for one spool: it ended, another one began or the spool was taken out.
+    struct End {
+        uint32_t spool = 0;
+        int min = 0;             // heated, however warm it was
+        int temp = 0;            // set temperature, 0 = not reported
+        bool counts = false;     // it was long and warm enough
+        bool cold = false;       // long enough, but too cold
+        bool lost = false;       // the end was not seen: at least that long
+    };
+    struct Ends {
+        int count = 0;
+        End list[kMaxSlots];
+    };
     // Call about once a minute with a current report; up_s: seconds since the start of the device.
     // Returns the number of spools in out that now count as dried: as soon as it was long enough,
     // and once more at the end if the heating went on for a while.
-    int feed(const Look &l, int64_t up_s, uint32_t (&out)[kMaxSlots]);
+    int feed(const Look &l, int64_t up_s, uint32_t (&out)[kMaxSlots], Ends *ends = nullptr);
 
 private:
     struct Part {
         uint32_t spool = 0;
-        int min = 0;             // heated so far
+        int min = 0;             // heated so far, warm enough
+        int total = 0;           // … however warm
         int told = 0;            // … when it was last returned, 0 = not yet
     } parts_[kMaxSlots];
     int left_ = 0;               // of the last look
     bool warm_ = false;          // … was it warm enough
+    int temp_ = 0;               // … set temperature
     int64_t last_ = 0;
 };
 

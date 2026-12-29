@@ -9,6 +9,7 @@ Spulwart keeps the books on your filament: a small display with an NFC reader an
 - **[Guide](docs/en/guide.md):** wiring, installing, setup and daily use
 - **[Flow after scanning](docs/en/scan-flow.md):** every card on the display, every input and where it leads
 - **[All features](docs/en/features.md):** the full list, and what has been tested on the device so far
+- **[Empty spools](docs/en/empty-spools.md):** empty weights with pictures to recognize them
 - **[Technical overview](docs/en/architecture.md):** what is in the image, which libraries are used, how the source is organized
 
 ## How it works

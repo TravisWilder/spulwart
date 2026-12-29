@@ -10,11 +10,14 @@
 //   GET  /api/spools/export          file in the snapshot format
 //   POST /api/spools/import?mode=replace|append   the same file
 //   GET  /api/locations              storage locations with occupancy
-//   POST /api/location/save          {"old":"..", "name":"..", "places":n, "tag":".."}
+//   POST /api/location/save          {"old":"..", "name":"..", "places":n, "tag":"..", "parent":"..", "kind":"room|shelf|level", "columns":n}
 //   POST /api/location/delete        {"name":".."}
-//   POST /api/location/order         {"names":["..", ".."]}   the order in which /api/locations and the display list them
+//   POST /api/location/order         {"names":["..", ".."], "parents":[-1, 0]}   the order in which /api/locations and
+//                                    the display list them; parents: position in names of the location above, -1 = none
 //   POST /api/spool/store            {"id":N, "location":"..", "place":n}  (without location: suggestion)
 //   GET  /api/spool/suggest?id=N     {"location":"..", "place":n}
+//   GET  /api/spool/history?id=N     {"id":N,"entries":[…]}: what happened to it (core/history.hpp), the oldest first;
+//                                    where: name of the slot, ams: of its AMS
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -30,8 +33,10 @@
 #include "core/json_text.hpp"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "history.hpp"
 #include "inventory.hpp"
 #include "light.hpp"
+#include "psram.hpp"
 #include "slotset.hpp"
 #include "web_internal.hpp"
 
@@ -93,6 +98,8 @@ esp_err_t send_result(httpd_req_t *req, core::Result r)
     case core::Result::Full: return send_error(req, "507 Insufficient Storage", "full");
     case core::Result::NameInUse: return send_error(req, "409 Conflict", "name_in_use");
     case core::Result::NoPlace: return send_error(req, "409 Conflict", "no_place");
+    case core::Result::Group:
+    case core::Result::HasSpools: return send_error(req, "409 Conflict", core::result_name(r));
     default: return send_error(req, "400 Bad Request", "invalid_value");
     }
 }
@@ -235,16 +242,8 @@ esp_err_t post_duplicate(httpd_req_t *req)
     if (!authorized(req)) return deny(req);
     JsonDocument in(json_alloc());
     if (!read_json(req, in)) return send_error(req, "400 Bad Request", "bad_request");
-    const uint32_t id = in["id"] | 0u;
     core::Spool s;
-    bool found = false;
-    inv::read([&](const core::Inventory &i) {
-        if (const core::Spool *cur = i.find(id)) {
-            s = core::duplicate_of(*cur);
-            found = true;
-        }
-    });
-    if (!found) return send_error(req, "404 Not Found", "not_found");
+    if (!inv::copy_of(in["id"] | 0u, s)) return send_error(req, "404 Not Found", "not_found");
     const core::Result r = inv::add(s);
     return r == core::Result::Ok ? send_spool(req, s) : send_result(req, r);
 }
@@ -419,16 +418,22 @@ esp_err_t post_import(httpd_req_t *req)
             bool exists = false;
             inv::read([&](const core::Inventory &i) { exists = i.find_location(l.name) != nullptr; });
             if (exists) continue;
-            if (inv::put_location(l, "") == core::Result::TagInUse) {
+            core::Result r = inv::put_location(l, "");
+            if (r == core::Result::TagInUse) {
                 l.tag[0] = '\0';
+                r = inv::put_location(l, "");
+            }
+            if (r != core::Result::Ok && l.parent[0] != '\0') {   // the location above it does not fit here
+                l.parent[0] = '\0';
                 inv::put_location(l, "");
             }
         }
         for (; !staged.empty(); staged.pop_front()) {
             core::Spool &s = staged.front();
             core::Result r = inv::add(s, s.created);
-            if ((r == core::Result::NoPlace || r == core::Result::Invalid) && s.place != 0) {
+            if (((r == core::Result::NoPlace || r == core::Result::Invalid) && s.place != 0) || r == core::Result::Group) {
                 s.place = 0;
+                if (r == core::Result::Group) s.location[0] = '\0';
                 r = inv::add(s, s.created);
             }
             if (r == core::Result::Ok) {
@@ -517,8 +522,8 @@ esp_err_t post_location_order(httpd_req_t *req)
     if (!authorized(req)) return deny(req);
     JsonDocument in(json_alloc());
     if (!read_json(req, in, 8192) || !in["names"].is<JsonArrayConst>()) return send_error(req, "400 Bad Request", "bad_request");
-    inv::order_locations(in["names"].as<JsonArrayConst>());
-    return send_ok(req);
+    const core::Result r = inv::arrange_locations(in["names"].as<JsonArrayConst>(), in["parents"].as<JsonArrayConst>());
+    return r == core::Result::Ok ? send_ok(req) : send_result(req, r);
 }
 
 esp_err_t post_store(httpd_req_t *req)
@@ -570,6 +575,36 @@ esp_err_t get_suggest(httpd_req_t *req)
     return send_json(req, doc);
 }
 
+esp_err_t get_spool_history(httpd_req_t *req)
+{
+    if (!authorized(req)) return deny(req);
+    char query[32] = {};
+    uint32_t id = 0;
+    bool found = false;
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK || !query_number(query, "id", found, id) || !found) {
+        return send_error(req, "400 Bad Request", "bad_request");
+    }
+    static core::history::Book &book = keep<core::history::Book>();   // one request at a time
+    if (!history::read(id, book)) return send_error(req, "404 Not Found", "not_found");
+    JsonDocument doc(json_alloc());
+    doc["id"] = id;
+    JsonArray list = doc["entries"].to<JsonArray>();
+    book.each([&](history::Entry &e) {
+        JsonObject o = list.add<JsonObject>();
+        core::history::to_json(e, o);
+        if (e.slot == core::history::kNoValue) return false;
+        const uint16_t slot = static_cast<uint16_t>(e.slot);
+        char name[16];
+        ams::slot_name(slot, name, sizeof(name));
+        o["where"] = name;
+        if (core::slot::external(slot)) return false;
+        ams::unit_name(core::slot::unit_of(slot), name, sizeof(name));
+        o["ams"] = name;
+        return false;
+    });
+    return send_json(req, doc);
+}
+
 }  // namespace
 
 void register_inventory(httpd_handle_t server)
@@ -594,6 +629,7 @@ void register_inventory(httpd_handle_t server)
         {"/api/location/order", HTTP_POST, post_location_order},
         {"/api/spool/store", HTTP_POST, post_store},
         {"/api/spool/suggest", HTTP_GET, get_suggest},
+        {"/api/spool/history", HTTP_GET, get_spool_history},
     };
     for (const Route &r : routes) {
         add_route(server, r.uri, r.method, r.handler);

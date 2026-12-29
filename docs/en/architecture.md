@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.46.0; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.46.6; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -29,7 +29,7 @@ Source code, tests and documentation were created with the help of artificial in
 | Compiler | GCC 15.2, optimized for speed (`-O2`) |
 | Touch interface | LVGL 9 |
 | Web interface | Svelte 5, one single file inside the firmware, plus the font Inter for systems without Apple's |
-| Image size | about 2.7 MB, 41 percent of the partition is still free |
+| Image size | about 2.7 MB, 40 percent of the partition is still free |
 
 ## The firmware image
 
@@ -53,7 +53,7 @@ The 16 MB of flash are divided like this:
 | `phy_init` | `0x1b000` | 4 KB | Reserved for Wi-Fi calibration data |
 | `ota_0` | `0x20000` | 4.5 MB | Firmware, first slot |
 | `ota_1` | `0x4a0000` | 4.5 MB | Firmware, second slot |
-| `storage` | `0x920000` | 6.9 MB | Inventory, humidity history (LittleFS) |
+| `storage` | `0x920000` | 6.9 MB | Inventory, history per spool and of the humidity (LittleFS) |
 
 ### What takes up the space
 
@@ -64,7 +64,7 @@ The 16 MB of flash are divided like this:
 | Wi-Fi (precompiled by Espressif) and WPA | 342 KB | 13 % |
 | Encryption and certificates (Mbed TLS) | 208 KB | 8 % |
 | FreeRTOS, drivers and system start | 194 KB | 7 % |
-| Embedded files: web app with its font, license texts, API description, icon | 239 KB | 9 % |
+| Embedded files: web app with its font, license texts, API description, icon | 259 KB | 9 % |
 | Text constants of all parts, merged by the linker | 146 KB | 5 % |
 | File systems, settings store, flash and SD card | 128 KB | 5 % |
 | TCP/IP and mDNS | 125 KB | 5 % |
@@ -184,6 +184,7 @@ Often there are files with the same name in both places: `core/plug.hpp` knows t
 | `autodry` | Automatic drying: record the humidity, dry the damp AMS units once approved or on a schedule, switching smart plugs for it. Runs in the `printer` task |
 | `care` | Drying per spool: detects when an AMS has heated long enough and counts the time in dry air |
 | `inventory` | Spools and locations in memory and on flash |
+| `history` | History per spool: collects the entries of all modules in PSRAM, the `store` task writes them |
 | `nfc`, `scale` | Reader and scale. `core/weigh` decides whether a weight fits the spool, `core/health` detects faults of reader and scale |
 | `spooltypes` | Your own spool types and known empty weights |
 | `plug`, `light`, `ha`, `labels` | Smart plug, shelf light, Home Assistant, labels to Home Assistant |
@@ -212,7 +213,7 @@ The touch interface, reader and scale run on core 1, Wi-Fi and most network serv
 | LVGL | 1 | 4 | 12 KB | Touch interface |
 | `nfc` | 1 | 4 | 6 KB, PSRAM | Reader |
 | `scale` | 1 | 4 | 8 KB, PSRAM | Scale, 10 values per second |
-| `store` | 1 | 2 | 4 KB | Write the inventory to flash |
+| `store` | 1 | 2 | 4 KB | Write the inventory and the history to flash |
 | `usage` | 1 | 1 | 8 KB, PSRAM | Print files, one task per printer |
 | `printer` | 0 | 5 | 6 KB | Connection, one task per printer |
 | MQTT | any | 5 | 10 KB | Receive reports, one task per printer |
@@ -246,11 +247,12 @@ ESP-IDF adds its own tasks for Wi-Fi, TCP/IP and timers.
 | NVS, areas `ams`, `usage`, `scale` | Assignment of the slots, running print, calibration | Key and value |
 | `/data/spools.jsonl` | Inventory, last complete state | JSON Lines |
 | `/data/spools.log` | Changes since then | JSON Lines |
+| `/data/hist/` | History, one file per spool, at most 4 KB; not part of any backup | Binary |
 | `/data/web_*.json` | Saved views, slicer profiles and spool types of the web app | JSON |
 | SD card, `spulwart/config.bak` | Backup of the settings, encrypted | JSON |
 | SD card, `spulwart/inventory.jsonl` | Backup of the inventory, readable | JSON Lines |
 
-Every change to the inventory first adds one line to the log. After 200 lines Spulwart writes a new complete state and empties the log. If the power fails in between, the last state and the log are still there. Up to 2000 spools and 100 locations are possible.
+Every change to the inventory first adds one line to the log. After 200 lines Spulwart writes a new complete state and empties the log. If the power fails in between, the last state and the log are still there. Up to 1000 spools and 100 locations are possible.
 
 ## Network connections
 
@@ -290,7 +292,7 @@ Only the time and the update lead to the internet: once a day the device asks fo
 
 ## Web app
 
-- **One file:** Vite packs script and styles into a single HTML file of about 546 KB. Compressed it takes 173 KB in the image, and the device delivers it that way.
+- **One file:** Vite packs script and styles into a single HTML file of about 587 KB. Compressed it takes 187 KB in the image, and the device delivers it that way.
 - **Nothing from outside:** no fonts, scripts or images from other servers; the web app's font comes from the device, too.
 - **Current values:** the page asks for them regularly, every 1 to 5 seconds depending on the page, and pauses while it is hidden. There are no WebSockets.
 - **API:** JSON under `/api/`. The part that is open to your own programs is described as OpenAPI 3.1; you can download it from the device at `/api/openapi.json`.

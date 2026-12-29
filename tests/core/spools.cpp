@@ -639,7 +639,9 @@ TEST(test_locations)
     auto order = [](Inventory &i, const char *json) {
         JsonDocument d;
         CHECK(!deserializeJson(d, json));
-        return i.order_locations(d.as<JsonArrayConst>());
+        bool changed = false;
+        CHECK(i.arrange_locations(d.as<JsonArrayConst>(), {}, changed) == Result::Ok);
+        return changed;
     };
     auto names = [](const Inventory &i) {
         std::string out;
@@ -931,6 +933,33 @@ TEST(test_care)
         CHECK(cut.feed(look(359, {4}), t += 60, out) == 0 && cut.feed(look(0, {4}), t += 86400, out) == 0);
         CHECK(cut.feed(look(355, {4}), t += 60, out) == 0);
     }
+    {   // what is said about a drying once it is over: whole, stopped too early, too cold, spool taken out, end not seen
+        const auto run = [&](std::initializer_list<cc::Heat::Look> looks, int gap_s = 60) {
+            cc::Heat h;
+            cc::Heat::Ends all;
+            int64_t t = 0;
+            for (const cc::Heat::Look &l : looks) {
+                cc::Heat::Ends e;
+                h.feed(l, t += &l == looks.end() - 1 ? gap_s : 60, out, &e);
+                for (int i = 0; i < e.count; i++) all.list[all.count++] = e.list[i];
+            }
+            return all;
+        };
+        cc::Heat::Ends e = run({look(10, {7}), look(0, {7})});   // 5 h 50 min before the device was started
+        CHECK(e.count == 1 && e.list[0].spool == 7 && e.list[0].min == 352 && e.list[0].temp == 45 && e.list[0].counts && !e.list[0].cold && !e.list[0].lost);
+        e = run({look(290, {7, 8}), look(0, {7, 8}), look(0, {7, 8})});
+        CHECK(e.count == 2 && e.list[1].spool == 8 && e.list[1].min == 72 && !e.list[1].counts && !e.list[1].cold);
+        e = run({look(10, {7}, 30), look(0, {7})});
+        CHECK(e.count == 1 && e.list[0].temp == 30 && !e.list[0].counts && e.list[0].cold);
+        e = run({look(290, {7, 8}), look(289, {8}), look(288, {8})});
+        CHECK(e.count == 1 && e.list[0].spool == 7 && e.list[0].min == 70 && !e.list[0].counts);
+        e = run({look(200, {7}), look(0, {7})}, 8 * 3600);
+        CHECK(e.count == 1 && e.list[0].min == 160 && e.list[0].lost);
+        e = run({look(200, {7}), look(360, {7}), look(359, {7})});   // started again meanwhile
+        CHECK(e.count == 1 && e.list[0].min == 160 && !e.list[0].lost);
+        CHECK(run({look(358, {7}), look(0, {7})}).count == 0);       // only tried
+        CHECK(run({look(0, {7}), look(0, {7}), look(0, {})}).count == 0);
+    }
     {   // empty slots, another spool in between
         cc::Heat h;
         int64_t t = 0;
@@ -1062,4 +1091,145 @@ TEST(test_changes)
     CHECK(c.since(1105 - core::Changes::kKeep, ids) && ids.size() == core::Changes::kKeep && ids.front() == 37 && ids.back() == 100);
     c.note(1200, 3);                                   // a gap: what was before is not known
     CHECK(!c.since(1105, ids) && c.since(1199, ids) && ids == V({3}));
+}
+
+// Locations within each other: a room, a shelf in it, its levels and their places.
+TEST(test_location_tree)
+{
+    Inventory inv;
+    auto put = [&](const char *name, const char *parent, const char *old = "", int places = 0) {
+        Location l;
+        if (const Location *cur = inv.find_location(old)) l = *cur;
+        strcpy(l.name, name);
+        strcpy(l.parent, parent);
+        if (places > 0) l.places = static_cast<uint16_t>(places);
+        return inv.put_location(l, old, 5);
+    };
+    // Name(level) of every location, in their order
+    auto shown = [](const Inventory &i) {
+        std::string out;
+        for (const Location &l : i.locations()) {
+            int level = 0;
+            for (const Location *p = i.find_location(l.parent); p != nullptr; p = i.find_location(p->parent)) level++;
+            out += (out.empty() ? "" : " ") + std::string(l.name) + std::to_string(level);
+        }
+        return out;
+    };
+    auto arrange = [](Inventory &i, const char *json) {
+        JsonDocument d;
+        CHECK(!deserializeJson(d, json));
+        bool changed = false;
+        const Result r = i.arrange_locations(d["names"].as<JsonArrayConst>(), d["parents"].as<JsonArrayConst>(), changed);
+        return std::string(result_name(r)) + (changed ? " changed" : "");
+    };
+
+    // Fields
+    Location l;
+    CHECK(!parse_loc(R"({"name":"Regal","parent":" Keller ","kind":"shelf","columns":3})", l));
+    CHECK(strcmp(l.parent, "Keller") == 0 && l.kind == LocKind::Shelf && l.columns == 3);
+    CHECK(location_line(l) == R"({"loc":{"name":"Regal","places":0,"tag":"","parent":"Keller","kind":"shelf","columns":3}})");
+    CHECK(!parse_loc(R"({"places":2})", l) && l.columns == 3 && l.kind == LocKind::Shelf && strcmp(l.parent, "Keller") == 0);   // left out: stays
+    CHECK(!parse_loc(R"({"parent":"","kind":"","columns":0})", l) && location_line(l) == R"({"loc":{"name":"Regal","places":2,"tag":""}})");
+    Location bad;
+    CHECK(strcmp(parse_loc(R"({"name":"X","kind":"house"})", bad).field, "kind") == 0 && strcmp(parse_loc(R"({"name":"X","kind":1})", bad).field, "kind") == 0);
+    CHECK(strcmp(parse_loc(R"({"name":"X","columns":7})", bad).reason, "range") == 0 && strcmp(parse_loc(R"({"name":"X","columns":"2"})", bad).reason, "invalid") == 0);
+    CHECK(strcmp(parse_loc(R"({"name":"X","parent":"0123456789012345678901234567890123"})", bad).reason, "too_long") == 0);
+
+    // New ones come last within their parent; the list follows the tree
+    CHECK(put("Keller", "") == Result::Ok && put("Tisch", "") == Result::Ok && put("Regal", "keller") == Result::Ok);
+    CHECK(put("oben", "Regal") == Result::Ok && put("unten", "Regal") == Result::Ok);
+    CHECK(put("links", "oben", "", 4) == Result::Ok && put("rechts", "oben", "", 4) == Result::Ok);
+    CHECK(shown(inv) == "Keller0 Regal1 oben2 links3 rechts3 unten2 Tisch0");
+    CHECK(strcmp(inv.find_location("Regal")->parent, "Keller") == 0);   // stored spelling
+    CHECK(inv.is_group("regal") && !inv.is_group("links") && !inv.is_group("") && inv.has_tree());
+    CHECK(put("X", "nix") == Result::NotFound && put("X", "X") == Result::NotFound);
+    CHECK(put("Regal", "Regal", "Regal") == Result::Invalid && put("Keller", "links", "Keller") == Result::Invalid);   // below itself
+    CHECK(put("e", "links") == Result::Ok && put("f", "e") == Result::Ok && put("g", "f") == Result::Invalid);        // too deep
+    CHECK(put("Keller", "Tisch", "Keller") == Result::Invalid);
+    CHECK(inv.remove_location("f", 6) == Result::Ok && inv.remove_location("e", 6) == Result::Ok && !inv.is_group("links"));
+
+    // Spools lie only where nothing is below
+    Spool a = make_spool("PLA", "M", "links", 2), b = make_spool("PLA", "M", "Regal");
+    CHECK(inv.add(a, 7) == Result::Ok && inv.add(b, 7) == Result::Group);
+    b.location[0] = '\0';
+    CHECK(inv.add(b, 7) == Result::Ok && inv.store(b.id, "oben", 0, 8) == Result::Group);
+    strcpy(b.location, "Keller");
+    CHECK(inv.update(b, 8) == Result::Group && inv.find(b.id)->location[0] == '\0');
+    CHECK(strcmp(inv.suggest(b.id).loc->name, "links") == 0);   // never a location that is divided up
+    CHECK(put("Fach", "links") == Result::HasSpools && put("Tisch", "links", "Tisch") == Result::HasSpools);
+    // A used-up spool does not count. In use again, it has lost the location that has been divided up meanwhile.
+    Spool gone = make_spool("ABS", "M", "Tisch");
+    CHECK(inv.add(gone, 8) == Result::Ok);
+    gone.archived = true;
+    CHECK(inv.update(gone, 8) == Result::Ok && put("Lade", "Tisch") == Result::Ok && inv.reuse(gone.id, 9) == Result::Ok);
+    CHECK(inv.find(gone.id)->location[0] == '\0' && !inv.find(gone.id)->out);
+
+    // Every change goes into the log together with the order. Applied to the state before and to the one after it, it
+    // gives the same result.
+    const Inventory before = inv;
+    std::vector<std::string> log;
+    auto done = [&] { log.push_back(loc_order_line(inv.locations())); };
+    CHECK(loc_order_line(inv.locations()) == R"({"op":"loc_order","names":["Keller","Regal","oben","links","rechts","unten","Tisch","Lade"],"parents":[-1,0,1,2,2,1,-1,6]})");
+    // Renaming takes the locations below along
+    Location ren = *inv.find_location("Regal");
+    strcpy(ren.name, "Schrank");
+    CHECK(inv.put_location(ren, "Regal", 10) == Result::Ok);
+    log.push_back(loc_put_line(ren, "Regal", 10)), done();
+    CHECK(shown(inv) == "Keller0 Schrank1 oben2 links3 rechts3 unten2 Tisch0 Lade1");
+    // Deleting moves them up one level
+    CHECK(inv.remove_location("oben", 11) == Result::Ok);
+    log.push_back(loc_del_line("oben", 11)), done();
+    CHECK(shown(inv) == "Keller0 Schrank1 links2 rechts2 unten2 Tisch0 Lade1" && inv.find(a.id)->place == 2);
+    // Another place in the tree: everything below comes along, and what is left out stays where it is
+    CHECK(arrange(inv, R"({"names":["Tisch","Schrank","Zuviel","rechts"],"parents":[-1,0,0,1]})") == "ok changed");
+    done();
+    CHECK(shown(inv) == "Tisch0 Schrank1 rechts2 links2 unten2 Lade1 Keller0");
+    const std::string now = shown(inv);
+    CHECK(arrange(inv, R"({"names":["Tisch","Schrank"],"parents":[1,0]})") == "invalid" && shown(inv) == now);       // a circle
+    CHECK(arrange(inv, R"({"names":["Tisch"],"parents":[0]})") == "invalid" && shown(inv) == now);
+    CHECK(arrange(inv, R"({"names":["links","Keller"],"parents":[-1,0]})") == "location_has_spools" && shown(inv) == now);
+    CHECK(arrange(inv, R"({"names":["Tisch","Schrank"],"parents":[-1,0]})") == "ok");
+    CHECK(arrange(inv, R"({"names":["Keller","unten","rechts"]})") == "ok changed");   // only the order, as in 0.46.0
+    done();
+    CHECK(shown(inv) == "Keller0 Tisch0 Schrank1 unten2 rechts2 links2 Lade1");
+    for (Inventory start : {before, inv}) {
+        for (const auto &line : log) CHECK(apply_log_line(start, line));
+        start.mend_tree();
+        CHECK(shown(start) == shown(inv));
+        for (const Location &x : inv.locations()) CHECK(location_line(*start.find_location(x.name)) == location_line(x));
+        for (const Spool &x : inv.all()) CHECK(spool_line(*start.find(x.id)) == spool_line(x));
+    }
+    // A line without parents (none is in another one, or an older version wrote it) dissolves the tree
+    Inventory flat = inv;
+    CHECK(apply_log_line(flat, R"({"op":"loc_order","names":["Tisch"]})") && !flat.has_tree());
+
+    // Damaged data: whatever does not lead to the top becomes a topmost location, nothing is lost
+    Inventory torn;
+    auto raw = [&](const char *name, const char *parent) {
+        Location x;
+        strcpy(x.name, name);
+        strcpy(x.parent, parent);
+        torn.put_location_raw(x, "", 0);
+    };
+    raw("A", "B"), raw("B", "A"), raw("C", "fehlt"), raw("D", "D"), raw("E", "C");
+    torn.mend_tree();
+    CHECK(shown(torn) == "A0 B1 C0 E1 D0");
+    Inventory deep;
+    for (int i = 0; i < 100; i++) {
+        Location x;
+        snprintf(x.name, sizeof(x.name), "%d", i);
+        if (i > 0) snprintf(x.parent, sizeof(x.parent), "%d", i - 1);
+        deep.put_location_raw(x, "", 0);
+    }
+    deep.mend_tree();
+    CHECK(deep.locations().size() == 100 && shown(deep).find("99") != std::string::npos);
+    // The longest order line fits into one line of the log
+    Inventory full;
+    for (int i = 0; i < 100; i++) {
+        Location x;
+        strcpy(x.name, ("Ein Lagerort mit langem Namen" + std::to_string(i)).c_str());
+        if (i > 0) strcpy(x.parent, "Ein Lagerort mit langem Namen0");
+        CHECK(full.put_location(x, "", 0) == Result::Ok);
+    }
+    CHECK(loc_order_line(full.locations()).size() < 4096);
 }

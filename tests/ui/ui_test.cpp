@@ -141,6 +141,12 @@ core::Result add(core::Spool &s, int64_t)
     return fake::invent->add(s, 1);
 }
 core::Result update(core::Spool &s, bool undone) { return fake::invent->update(s, 1, undone); }
+bool copy_of(uint32_t id, core::Spool &out)
+{
+    const core::Spool *s = fake::invent->find(id);
+    if (s != nullptr) out = core::duplicate_of(*s);
+    return s != nullptr;
+}
 core::Result split(uint32_t id, const char *tag, core::Spool &out)
 {
     fake::gen++;
@@ -1758,6 +1764,27 @@ int main(int argc, char **argv)
         CHECK(on_card("9-12"));
         shot("34c-stock-stored");
         CHECK(fake::invent->remove(st.id) == core::Result::Ok);
+        // Divided up: its tag shows it, but nothing is stored there, and it is not offered either
+        core::Location part;
+        strlcpy(part.name, "Regal A links", sizeof(part.name));
+        strlcpy(part.parent, "Regal A", sizeof(part.parent));
+        CHECK(fake::invent->put_location(part, "", 1) == core::Result::Ok);
+        reset();
+        scan("04cc01");
+        snprintf(line, sizeof(line), i18n::tr(i18n::kPlacesBelow), "Regal A");
+        CHECK(ui::g_card_kind == ui::CardKind::Location && on_card(line) && !on_card(i18n::tr(i18n::kStoreScanHint)));
+        shot("34d-location-divided");
+        scan("04AA01");
+        CHECK(ui::g_card_kind == CardKind::Tag && fake::invent->count_at("Regal A") == 0);
+        memset(ui::g_pick_names, 0, sizeof(ui::g_pick_names));
+        ui::open_loc_picker(pla, CardKind::Tag);
+        run(300);
+        CHECK(on_card("Regal A links"));
+        for (const char *name : ui::g_pick_names) CHECK(strcmp(name, "Regal A") != 0);
+        scan("04cc01");   // choosing with the tag of the divided one: says why not
+        CHECK(on_card(line));
+        reset();
+        fake::invent->remove_location("Regal A links", 1);
         fake::invent->remove_location("Regal A", 1);
     }
 

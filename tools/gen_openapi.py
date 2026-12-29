@@ -48,6 +48,8 @@ read_only = {"remaining_g": d(I, "Filament left"), "weigh_needed": B, "printed_g
              "created": d(I, "Unix time"), "updated": d(I, "Unix time")}
 read_only = {k: v | {"readOnly": True} for k, v in read_only.items()}
 leds = {"led_first": d(I, "First LED of the shelf light, from 0"), "led_count": d(I, "0 = no light"), "led_reverse": d(B, "Place 1 is at the far end")}
+tree = {"parent": d(S, "Name of the location this one is in, empty = topmost. Spools lie only in locations that no other one names as its parent."),
+        "kind": d(S, "room, shelf, level or empty"), "columns": d(I, "The locations in it are shown in that many columns, 0 = automatically")}
 
 doc = {
     "openapi": "3.1.0",
@@ -74,12 +76,23 @@ doc = {
         "/api/spool/store": post("Put a spool into a storage location. Without a location the suggested one is used.",
                                  obj({"id": I, "location": S, "place": I}, ["id"]), ref("Spool"), missing | {"409": answer(ref("Error"), "No free place")}),
         "/api/spool/suggest": get("Suggested storage location for a spool", obj({"location": {"type": ["string", "null"]}, "place": I}), [id_param]),
+        "/api/spool/history": get("What happened to a spool, the oldest entry first. Only what is known is in an entry; about the last 100 are kept.",
+                                  obj({"id": I, "entries": arr(obj({
+                                      "kind": {"type": "string", "enum": ["created", "taken_off", "split", "weighed", "weigh_undone", "adjusted", "printed", "moved", "stored",
+                                                                          "loaded", "unloaded", "stay", "dried", "emptied", "reused", "counted"]},
+                                      "time": d(I, "Unix time; missing if the clock was not set"), "where": d(S, "Tray"), "ams": d(S, "Its AMS"),
+                                      "delta_g": d(N, "Change of the filament"), "left_g": d(I, "Filament left afterwards"), "gross_g": d(I, "Weight with the spool"),
+                                      "minutes": d(I, "How long it was in the AMS or was heated"), "temp": d(I, "Degrees Celsius"),
+                                      "rh_before": d(I, "Humidity in percent, measured cold"), "rh_after": I, "rh_min": I, "rh_avg": I, "rh_max": I,
+                                      "name": d(S, "Name of the print"), "layer": I, "layers": I, "from": S, "to": S, "from_place": I, "place": I,
+                                      "count": I, "count_before": I, "spool": d(I, "Number of the other spool")}))}), [id_param]),
         "/api/locations": get("Storage locations with occupancy, in the user's order", obj({"locations": arr(ref("Location")), "light": d(B, "Shelf light is set up")})),
         "/api/location/save": post("Create or change a location. 'old' is the present name when renaming.",
-                                   obj({"old": S, "name": S, "places": I, "tag": S} | leds, ["name"]), ref("Location"), missing),
-        "/api/location/delete": post("Delete a location", obj({"name": S}, ["name"]), ok, missing),
-        "/api/location/order": post("Order of the locations. Unknown names are skipped; locations that are left out follow after the named ones.",
-                                    obj({"names": arr(S)}, ["names"]), ok),
+                                   obj({"old": S, "name": S, "places": I, "tag": S} | tree | leds, ["name"]), ref("Location"), missing),
+        "/api/location/delete": post("Delete a location. Those in it move up one level.", obj({"name": S}, ["name"]), ok, missing),
+        "/api/location/order": post("Order of the locations and what they are in. Unknown names are skipped; locations that are left out follow after the named ones.",
+                                    obj({"names": arr(S), "parents": d(arr(I), "For each name the position in 'names' of the location it is in, -1 = topmost. Left out: nothing changes there.")}, ["names"]),
+                                    ok | {"409": answer(ref("Error"), "Spools lie in a location that others are to be put into")}),
         "/api/ams": get("Trays of the printer and the spools in them; 'assigned' lists the spools in all printers", {"type": "object"}, [printer_param]),
         "/api/ams/assign": post("Tell which spool is in a tray (spool_id 0 = none). With write access to the printer, the tray is set there too.",
                                 obj({"slot": d(I, "'slot' from /api/ams"), "spool_id": I}, ["slot", "spool_id"]), ok),
@@ -94,7 +107,7 @@ doc = {
         "schemas": {
             "Ok": obj({"ok": B}), "Error": obj({"error": d(S, "Short code"), "field": S, "reason": S}, ["error"]),
             "Spool": obj(spool | read_only),
-            "Location": obj({"name": S, "places": d(I, "0 = unlimited"), "tag": S, "count": I, "free": I} | leds),
+            "Location": obj({"name": S, "places": d(I, "0 = unlimited"), "tag": S, "count": I, "free": I} | tree | leds),
         },
     },
 }

@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.46.0. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.46.6. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -61,10 +61,14 @@ Im Browser unter **Inventar**.
 - **Etikettendrucker über Home Assistant:** Ein Niimbot B1 druckt das Etikett sofort, aus dem Browser oder mit dem Druckersymbol am Display. [So richtest du es ein](guide.md#etiketten-über-home-assistant-drucken). _(am Gerät noch nicht geprüft)_
 - **Preis:** Trage ein, was die volle Spule kostet. Daraus ergeben sich der Wert des Bestands und die Kosten jedes Drucks. Die Währung wählst du selbst. _(am Gerät noch nicht geprüft)_
 - **Duplizieren und Aufbrauchen:** Eine Spule als Vorlage nehmen; leere Spulen als aufgebraucht markieren und auf Wunsch wieder einblenden.
+- **Verlauf je Spule:** Drucke mit Gramm, Wägungen, Trocknen, Ortswechsel und jeder Aufenthalt im AMS mit der Feuchte dort, auf Wunsch gefiltert. Etwa die letzten 100 Einträge bleiben. [Was darin steht](guide.md#der-verlauf-einer-spule). _(am Gerät noch nicht geprüft)_
+- **Bearbeiten, wo du gerade bist:** Ein Klick auf eine Spule öffnet ihr Fenster auch auf den Seiten **Status**, **Lager** und **Statistik**. Danach bist du wieder dort, wo du warst.
 - **Löschen:** In der Liste und im Fenster einer Spule, nach einer Rückfrage. Ein Vorrat verschwindet dabei mit allen Spulen.
 - **Übernahme aus SpoolEase:** Liest das Inventar von der alten SD-Karte oder aus Dateien, mit Vorschau. Schon übernommene Spulen werden übersprungen.
 
 ![Inventar im Browser: Fächer des Druckers und Liste aller Spulen.](img/w-inventory.png)
+
+![Verlauf einer Spule: Drucke, Wägungen, Trocknen und Ortswechsel mit Datum und Rest.](img/w-history.png)
 
 ![Etiketten im Browser: Größe und Angaben wählen, daneben die Vorschau mit QR-Code.](img/w-labels.png)
 
@@ -104,7 +108,8 @@ Der Leser sitzt neben der Waage: scannen und auflegen ist eine Bewegung.
 - **Aufgebraucht, aber doch nicht leer:** Scannst du eine Spule, die als aufgebraucht gilt, sagt es ihre Karte, auch wenn du sie über ihre Nummer öffnest. Ein Tipp auf **Wieder in Benutzung** holt sie zurück; vorher legt Spulwart sie weder ins AMS noch ins Lager. _(am Gerät noch nicht geprüft)_
 - **Leergewicht für die ganze Marke:** Sobald du von einer Marke eine leere Spule gewogen hast, trägt Spulwart ihr Leergewicht auf Wunsch bei allen anderen Spulen dieser Marke und Größe nach, denen es noch fehlt. _(am Gerät noch nicht geprüft)_
 - **Mit dem Lineal schätzen:** Drei Durchmesser messen, und Spulwart schätzt, wie viel Filament auf einer angebrochenen Spule ist. Ein geschätzter Wert ist mit „≈“ gekennzeichnet, bis ein gewogener ihn ersetzt. _(am Gerät noch nicht geprüft)_
-- **Eigene Spulenarten:** Name und Leergewicht einmal eintragen, danach im Dialog der Spule nur noch auswählen.
+- **Eigene Spulenarten:** Name und Leergewicht einmal eintragen, danach im Dialog der Spule nur noch auswählen. Auf Wunsch wählst du ein Bild aus der Liste leerer Spulen: Es steht dann neben der Spulenart und im Dialog der Spule, so siehst du, welche Spule gemeint ist. Dort kannst du die Art auch wählen, indem du ihr Bild antippst. Dein Browser lädt die Bilder von GitHub, ohne Internet fehlen sie einfach.
+- **Liste leerer Spulen:** Kennst du ein Leergewicht nicht, führt im Browser ein Link zu [Leergewichten mit Bildern](empty-spools.md), im Dialog der Spule und bei den Spulenarten. Neue Spulen kommen ohne Update der Firmware dazu.
 - **Nachfragen, wenn das Gewicht nicht passt:** Ist eine Spule schwerer, als sie nach dem letzten Wiegen und den Drucken seitdem sein kann, speichert Spulwart nicht, sondern fragt: mit Beutel, andere Spule oder trotzdem speichern. Auch, wenn die Spule offenbar nicht richtig aufliegt. Ab wie viel Gramm gefragt wird, stellst du ein. _(am Gerät noch nicht geprüft)_
 - **Rückgängig:** Nach dem Wiegen zeigt das Display Rest, Rest vorher und Unterschied. Ein Tipp stellt das alte Gewicht wieder her; was inzwischen gedruckt wurde, bleibt abgezogen. _(am Gerät noch nicht geprüft)_
 - **Mit Beutel wiegen:** Einmal eintragen, was dein Beutel oder deine Dose mit Trockenmittel wiegt, dann zieht ein Tipp das Gewicht ab. _(am Gerät noch nicht geprüft)_
@@ -120,6 +125,7 @@ Der Leser sitzt neben der Waage: scannen und auflegen ist eine Bewegung.
 Im Browser unter **Lager**.
 
 - **Orte mit und ohne Plätze:** Regale mit bis zu 999 nummerierten Plätzen, Kisten ohne Nummern, höchstens 100 Orte.
+- **Räume, Regale, Ebenen:** Orte lassen sich ineinander legen, zum Beispiel ein Raum mit einem Regal, dessen Ebenen und darin links, Mitte und rechts, bis zu sechs Stufen tief. Die Lagerseite zeigt sie wie im echten Regal nebeneinander, egal wie breit das Fenster ist. [So geht es](guide.md#räume-regale-und-ebenen) _(am Gerät noch nicht geprüft)_
 - **Eigene Reihenfolge:** Verschiebe die Orte mit der Maus, dem Finger oder den Pfeilen oder sortiere sie alphabetisch. Display und Auswahllisten folgen ihr. _(am Gerät noch nicht geprüft)_
 - **Vorschlag beim Einlagern:** Zuerst der eigene Platz der Spule, sonst ein Ort, an dem schon gleiches Material oder dieselbe Marke liegt.
 - **Lagerort nach dem Wiegen:** Hat eine Spule noch keinen Ort, fragt das Display nach dem Wiegen danach. Lässt sich abschalten. _(am Gerät noch nicht geprüft)_
@@ -127,7 +133,7 @@ Im Browser unter **Lager**.
 - **Trocken gelagert:** Markiere einen Ort, zum Beispiel eine dichte Box mit Trockenmittel. Dort zählt ein Tag seit dem Trocknen nur als Viertel. _(am Gerät noch nicht geprüft)_
 - **Regallicht:** Ein LED-Streifen am Regal zeigt weiß, wo eine Spule liegt, und grün, wohin sie gehört. Dafür brauchst du ein Gerät mit der freien Firmware WLED. _(am Gerät noch nicht geprüft)_
 
-![Lagerorte im Browser: Regal mit Plätzen, Trockenbox, Kellerkiste.](img/w-storage.png)
+![Lagerorte im Browser: ein Raum mit einem Regal mit Plätzen, einer Trockenbox und einer Kiste.](img/w-storage.png)
 
 ## Drucker und AMS
 

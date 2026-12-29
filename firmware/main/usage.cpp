@@ -27,6 +27,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "ftps.hpp"
+#include "history.hpp"
 #include "inventory.hpp"
 #include "nvs.h"
 #include "printer.hpp"
@@ -526,7 +527,8 @@ void reset_refill_locked(Ctx *g)
 // --- Accounting --------------------------------------------------------------
 
 // empty: the spool ran empty, set its remaining amount to 0; *grams then returns what that took.
-bool apply_to_spool(uint32_t id, float *grams_io, bool weigh, bool empty = false)
+// *left: what is left afterwards.
+bool apply_to_spool(uint32_t id, float *grams_io, bool weigh, int32_t *left, bool empty = false)
 {
     float grams = *grams_io;
     core::Spool s;
@@ -546,6 +548,7 @@ bool apply_to_spool(uint32_t id, float *grams_io, bool weigh, bool empty = false
     if (grams > 0) s.add_usage(grams);
     if (const time_t now = time(nullptr); (grams > 0 || weigh) && now > 1700000000) s.used_at = now;
     if (inv::update(s) != core::Result::Ok) return false;
+    *left = s.remaining_g();
     if (grams > 0 || empty) events::add(events::Kind::Used, {.spool = id, .value = static_cast<int32_t>(grams * 10 + 0.5f)});
     if (weigh) events::add(events::Kind::WeighNeeded, {.spool = id});
     return true;
@@ -613,6 +616,28 @@ void title_locked(const Ctx *g, char *out, size_t cap)
     else core::job::file_title(c.file, out, cap);
 }
 
+// The entry in the history of the spool
+void tell_history(const Ctx *g, const Record &rec, const Line &l, const Item &it, int32_t left)
+{
+    namespace ch = core::history;
+    history::Entry e;
+    e.kind = history::Kind::Printed;
+    e.time = std::max<int64_t>(rec.time, 0);
+    e.slot = l.slot;
+    e.set_name(rec.name);
+    if (it.dg >= 0) e.delta_dg = -it.dg;
+    if (left >= 0) e.left_g = left;
+    if (rec.outcome == Outcome::Failed && g->layer > 0) {
+        e.layer = g->layer;
+        const int layers = state::read_printer(g->printer, [](const state::Printer &p) { return p.total_layers; });
+        if (layers > 0) e.layers = layers;
+    }
+    e.mark = static_cast<uint8_t>((rec.outcome == Outcome::Failed ? ch::kFailed : 0) | (rec.outcome == Outcome::Unknown ? ch::kEndUnknown : 0) |
+                                  (it.dg < 0 ? ch::kAmountUnknown : 0) | (it.flags & kItemWeigh ? ch::kEstimated : 0) |
+                                  (it.flags & kItemEmptied ? ch::kRanOut : 0) | (it.flags & kItemRefill ? ch::kRefill : 0));
+    history::add(it.spool, e);
+}
+
 void account_locked(Ctx *g, Outcome outcome)
 {
     Persist &c = g->cur;
@@ -640,10 +665,11 @@ void account_locked(Ctx *g, Outcome outcome)
         const bool known = outcome != Outcome::Unknown && c.source == Source::File && l.grams >= 0;
         const bool chain = next >= 0 || (l.flags & kRefill) != 0;   // the filament came from more than one spool
         Item it{l.spool, 0, l.from_layer, static_cast<uint8_t>(l.flags & kRefill ? kItemRefill : 0)};
+        int32_t left = core::kUnknown;
         if ((l.flags & kEmpty) || (next >= 0 && (c.lines[next].flags & kRunout))) {
             // The printer reported this spool empty: that is more exact than any calculation.
             float taken = 0;
-            if (!apply_to_spool(l.spool, &taken, false, true)) continue;
+            if (!apply_to_spool(l.spool, &taken, false, &left, true)) continue;
             it.dg = static_cast<int32_t>(taken * 10 + 0.5f);
             it.flags |= kItemEmptied;
         } else if (known) {
@@ -654,16 +680,17 @@ void account_locked(Ctx *g, Outcome outcome)
             const bool weigh = chain && !exact;
             if (g_used <= 0 && !weigh) continue;
             if (g_used < 0) g_used = 0;
-            if (!apply_to_spool(l.spool, &g_used, weigh)) continue;
+            if (!apply_to_spool(l.spool, &g_used, weigh, &left)) continue;
             it.dg = static_cast<int32_t>(g_used * 10 + 0.5f);
             if (weigh) it.flags |= kItemWeigh;
         } else {
             if (outcome == Outcome::Failed && (percent <= 0 || (g->layer == 0 && counts_layers(g)))) continue;   // nothing printed
             float none = 0;
-            if (!apply_to_spool(l.spool, &none, true)) continue;
+            if (!apply_to_spool(l.spool, &none, true, &left)) continue;
             it.dg = -1;
         }
         if (rec.count < kMaxItems) rec.items[rec.count++] = it;
+        tell_history(g, rec, l, it, left);
     }
     ESP_LOGI(TAG, "Job settled: %s, %d %%, layer %d, source %s, %d spools", outcome_name(outcome), percent,
              g->layer, source_name(rec.source), rec.count);

@@ -49,6 +49,12 @@
 #                            much CPU time, memory and stack is left under load (tools/diag_view.py)
 #   tools/api.sh export      how long the encrypted export of the settings takes; with a throw-away
 #                            password, the file is not kept
+#   tools/api.sh loc-tree file.json   puts storage locations into each other, from a JSON list of
+#                            {"name", "parent", "kind", "columns"}, those above first: creates what is missing, changes
+#                            nothing else, then lists the tree; only when the owner asks
+#   tools/api.sh spool-types file.json   adds spool types or changes those of the same name, from a JSON list of
+#                            {"name", "g", "img"} (img: short name of the picture, docs/img/spools/spools.json), keeps
+#                            the others, then lists them; only when the owner asks
 #   tools/api.sh loc-order   test: turns the order of the storage locations round, restarts the device, looks whether
 #                            it has kept it and restores the old order; shows no names
 #   tools/api.sh open /api/log   without signing in: only the HTTP status and the size, to see
@@ -61,7 +67,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 PATH_ARG=${1:?path missing, e.g. /api/ams}
-case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|job|load|export|open|printer-on|printer-off|spool-profile|spool-add|spool-place|spool-empty|spool-maker|spool-note|spool-weight|spool-color-name|spool-color|spool-merge|spool-delete|spool-split|spool-brand|spool-subtype|loc-places|dry-plan|dry-stop|loc-order) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
+case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|job|load|export|open|printer-on|printer-off|spool-profile|spool-add|spool-place|spool-empty|spool-maker|spool-note|spool-weight|spool-color-name|spool-color|spool-merge|spool-delete|spool-split|spool-brand|spool-subtype|loc-places|loc-tree|spool-types|dry-plan|dry-stop|loc-order) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
 ENV_FILE=$ROOT/.env; [ -f "$ENV_FILE" ] || ENV_FILE=$(dirname "$ROOT")/.env   # in the project or one level above
 [ -f "$ENV_FILE" ] || { echo ".env is missing" >&2; exit 1; }
 
@@ -286,6 +292,48 @@ print("%s: %s places" % (r["name"], r["places"]))' "$name" || exit 1
   done
   exit
 fi
+if [ "$PATH_ARG" = spool-types ]; then
+  [ -f "${2:-}" ] || { echo "usage: spool-types <file.json>" >&2; exit 2; }
+  known=$(curl -sS -f --max-time 15 -b "$JAR" "$BASE/api/store?name=spooltypes")
+  body=$(python3 -c '
+import json, sys
+types = {t["name"].lower(): t for t in json.loads(sys.argv[2]).get("types", [])}
+for t in json.load(open(sys.argv[1])):
+    assert set(t) <= {"name", "g", "img"} and t.get("name") and 5 <= t["g"] <= 5000, t
+    types[t["name"].lower()] = types.get(t["name"].lower(), {}) | t
+assert len(types) <= 60
+print(json.dumps({"types": sorted(types.values(), key=lambda t: t["name"].lower())}))' "$2" "$known")
+  curl -sS --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' \
+       --data "$body" "$BASE/api/store?name=spooltypes" -o /dev/null -w 'HTTP %{http_code}\n'
+  curl -sS -f --max-time 15 -b "$JAR" "$BASE/api/store?name=spooltypes" | python3 -c '
+import json, sys
+for t in json.load(sys.stdin)["types"]: print(t["name"], t["g"], "g", t.get("img", "-"))'
+  exit
+fi
+
+if [ "$PATH_ARG" = loc-tree ]; then
+  [ -f "${2:-}" ] || { echo "usage: loc-tree <file.json>" >&2; exit 2; }
+  known=$(curl -sS -f --max-time 15 -b "$JAR" "$BASE/api/locations")
+  python3 -c '
+import json, sys
+have = {l["name"].lower() for l in json.loads(sys.argv[2])["locations"]}
+for l in json.load(open(sys.argv[1])):
+    assert set(l) <= {"name", "parent", "kind", "columns"} and l.get("name"), l
+    print(json.dumps(({"old": l["name"]} if l["name"].lower() in have else {}) | l))' "$2" "$known" |
+    while IFS= read -r body; do
+      curl -sS --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' --data-binary "$body" "$BASE/api/location/save" | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+if "places" not in r: sys.exit("refused: %s %s" % (sys.argv[1], r))' "$body" || exit 1
+    done
+  curl -sS -f --max-time 15 -b "$JAR" "$BASE/api/locations" | python3 -c '
+import json, sys
+all_ = json.load(sys.stdin)["locations"]
+up = {l["name"].lower(): l.get("parent", "").lower() for l in all_}
+def level(n): return 0 if not up.get(n) else 1 + level(up[n])
+for l in all_: print("%s%s: %d places, %d spools" % ("  " * level(l["name"].lower()), l["name"], l["places"], l["count"]))'
+  exit
+fi
 if [ "$PATH_ARG" = dry-plan ]; then
   [[ ${2:-} =~ ^(off|[0-9]{1,2})$ ]] || { echo "usage: dry-plan <points above the target>|off" >&2; exit 2; }
   body=$(curl -sS -f --max-time 15 -b "$JAR" "$BASE/api/drying" | python3 -c '
@@ -312,8 +360,12 @@ if [ "$PATH_ARG" = loc-order ]; then
   post() { curl -sS -f --max-time 15 -b "$JAR" -o /dev/null -H 'X-Spulwart: 1' -H 'Content-Type: application/json' --data-binary "$2" "$BASE$1"; }
   order() { curl -sS -f --max-time 5 -b "$JAR" "$BASE/api/locations" 2>/dev/null | python3 -c '
 import json, sys
-names = [l["name"] for l in json.load(sys.stdin)["locations"]]
-print(json.dumps({"names": names[::-1] if sys.argv[1:] else names}))' "$@" 2>/dev/null; }
+all_ = json.load(sys.stdin)["locations"]
+if sys.argv[1:]:   # within each location, since the list follows the tree
+    kids = lambda up: [x for l in reversed(all_) if l.get("parent", "") == up for x in [l, *kids(l["name"])]]
+    all_ = kids("")
+names = [l["name"] for l in all_]
+print(json.dumps({"names": names, "parents": [names.index(l["parent"]) if l.get("parent") else -1 for l in all_]}))' "$@" 2>/dev/null; }
   old=$(order); new=$(order reversed)
   [ -n "$old" ] && [ "$old" != "$new" ] || { echo "fewer than two locations" >&2; exit 1; }
   trap 'post /api/location/order "$old" || echo "The old order could not be restored" >&2; rm -f "$JAR"' EXIT

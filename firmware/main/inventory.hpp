@@ -73,8 +73,10 @@ int fill_empty(uint32_t spool);
 
 // Storage locations (logged like spools). old_name empty = new location.
 core::Result put_location(const core::Location &l, const char *old_name);
+// A new spool like this one (core::duplicate_of), not saved yet. Without its location if that takes no spools any more.
+bool copy_of(uint32_t id, core::Spool &out);
 core::Result remove_location(const char *name);
-void order_locations(JsonArrayConst names);   // see core::Inventory::order_locations
+core::Result arrange_locations(JsonArrayConst names, JsonArrayConst parents);   // see core::Inventory
 // Mark a spool as not stored or as stored again (only on change).
 core::Result set_out(uint32_t spool, bool out);
 // Spool was taken out of the AMS: if consumption was booked since the last weighing, it goes
@@ -103,7 +105,7 @@ struct Info {
     size_t log_lines = 0;
     int bad_lines = 0;          // skipped while loading
     size_t fs_total = 0;
-    size_t fs_used = 0;
+    size_t fs_used = 0;         // up to ten minutes old
 };
 Info info();
 

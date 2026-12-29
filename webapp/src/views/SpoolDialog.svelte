@@ -3,9 +3,10 @@
   import { api, poll } from '../lib/api.svelte.js';
   import { t, fmt, ui } from '../lib/i18n.svelte.js';
   import { nfc, recentTag } from '../lib/nfc.svelte.js';
+  import EmptySpoolsLink from './EmptySpoolsLink.svelte';
   import ProfileField from './ProfileField.svelte';
   import Swatches from './Swatches.svelte';
-  import { sameName, freePlaces, fits, firstFit, ranges } from '../lib/storage.js';
+  import { leavesOf, sameName, freePlaces, fits, firstFit, ranges } from '../lib/storage.js';
   import ColorList from './ColorList.svelte';
   import { allTags, couldBeEmpty, fullSpoolEmpty, maxEmpty, parsePrice, placeText, suggestEmpty, surelyFull, MAX_TAGS } from '../lib/spools.js';
   import { dayOf, dryState, dryText, unixOf } from '../lib/care.js';
@@ -15,6 +16,8 @@
   import { loadTypes, saveTypes, spoolTypes } from '../lib/spooltypes.svelte.js';
   import LabelDialog from './LabelDialog.svelte';
   import RulerPanel from './RulerPanel.svelte';
+  import SpoolHistory from './SpoolHistory.svelte';
+  import TypePhoto from './TypePhoto.svelte';
   import { removeSpool } from '../lib/remove.js';
 
   let { spool, spools = [], slot = null, slotName = '', onsaved, ondeleted, onclose } = $props();
@@ -54,7 +57,7 @@
   let locs = $state([]);
   const curLoc = $derived(locs.find((l) => sameName(l.name, f.location)) || null);
   const locOptions = $derived.by(() => {
-    const names = locs.map((l) => l.name);
+    const names = leavesOf(locs).map((l) => l.name);
     const cur = f.location.trim();
     return cur && !names.some((n) => sameName(n, cur)) ? [cur, ...names] : names;
   });
@@ -239,6 +242,7 @@
   const MORE = ['td', 'nozzle_min_c', 'nozzle_max_c', 'slicer_profile'];
   let more = $state(false);
   let label = $state(false);   // label dialog
+  let past = $state(false);    // the tab with the history; what was entered in the form stays meanwhile
   const moreSet = $derived([
     f.nozzle_min_c || f.nozzle_max_c ? `${f.nozzle_min_c || '…'}–${f.nozzle_max_c || '…'} °C` : '',
     f.td ? `TD ${f.td} mm` : '',
@@ -322,7 +326,15 @@
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
       </button>
     </div>
-    <div class="dlg-body">
+    {#if !isNew}
+      <div class="parts" role="tablist">
+        {#each [false, true] as p (p)}
+          <button type="button" role="tab" aria-selected={past === p} onclick={() => (past = p)}>{t(p ? 'hist_tab' : 'hist_tab_data')}</button>
+        {/each}
+      </div>
+    {/if}
+    {#if past}<div class="dlg-body"><SpoolHistory id={s0.id} /></div>{/if}
+    <div class="dlg-body" style:display={past ? 'none' : null}>
       <div class="dlg-section">{t('sec_filament')}</div>
       <div class="form-grid">
         <div>
@@ -379,6 +391,7 @@
         </div>
         <div><label for="price" title={t('price_full')}>{t('price')}</label><span class="suffix" data-unit={views.currency}><input id="price" inputmode="decimal" maxlength="9" pattern="\d+([.,]\d\d?)?" title={t('price_full')} placeholder={t('unknown')} bind:value={f.price}></span></div>
         {#if !single}<div><label for="count">{t('spool_count')}</label><input id="count" type="number" min="1" max="999" bind:value={f.count}></div>{/if}
+        <TypePhoto types={spoolTypes.list} selected={typeKey} onpick={chooseType} />
         {#if !emptyMissing || stock}<div class="full hint">{rest.how}{#if rest.grams !== null}{' = '}<b class="result">{t(stock ? 'calc_rest_each' : 'calc_rest', { g: rest.grams })}</b>{/if}</div>{/if}
         {#if stock}<div class="full hint">{t('stock_hint')}</div>{/if}
         {#if !stock && scaleG !== null && String(scaleG) !== String(f.gross_g)}
@@ -400,6 +413,7 @@
           <div class="full"><button type="button" class="small sec" onclick={() => setEmpty(emptyOwn.grams, emptyOwn.estimated)}>{ownText}</button></div>
         {/if}
         {#if f.empty_est && text(f.empty_g) !== ''}<div class="full hint">{t('empty_est_hint')}</div>{/if}
+        {#if text(f.empty_g) === '' || f.empty_est}<EmptySpoolsLink full />{/if}
         {#if emptyScale !== null}
           <div class="full"><button type="button" class="small sec" onclick={takeEmpty}>{t('empty_from_scale', { g: emptyScale })}</button></div>
         {/if}
@@ -519,7 +533,8 @@
       </details>
     </div>
 
-    <div class="dlg-foot">
+    {#if past}<div class="dlg-foot"><button type="button" class="sec" onclick={() => dlg.close()}>{t('close')}</button></div>{/if}
+    <div class="dlg-foot" style:display={past ? 'none' : null}>
       <button type="submit">{t('save')}</button>
       <button type="button" class="sec" onclick={() => dlg.close()}>{t('cancel')}</button>
       {#if fieldError.text}<span class="msg err">{fieldError.text}</span>{/if}
@@ -534,6 +549,9 @@
 
 <style>
   .ask .row { margin: 8px 0; flex-wrap: wrap; }
+  .parts { display: flex; gap: 4px; padding: 8px 12px 0; }
+  .parts button { padding: 7px 14px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--dim); font-size: 14px; }
+  .parts button[aria-selected=true] { color: var(--fg); border-color: var(--line); background: var(--bg); }
   .usage-info { display: grid; gap: 6px; margin-top: 10px; }
   .dlg-foot .msg { margin: 0; }
   .dry-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; align-self: end; min-height: 38px; }

@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.46.0. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.46.6. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -61,10 +61,14 @@ In the browser under **Inventory**.
 - **Label printer through Home Assistant:** A Niimbot B1 prints the label right away, from the browser or with the printer symbol on the display. [How to set it up](guide.md#printing-labels-through-home-assistant). _(not yet tested on the device)_
 - **Price:** Enter what the full spool costs. This gives the value of your stock and the cost of every print. You choose the currency. _(not yet tested on the device)_
 - **Duplicate and use up:** Use a spool as a template; mark empty spools as used up and show them again if you want to.
+- **History per spool:** Prints with grams, weighings, drying, changes of location and every stay in the AMS with the humidity there, filtered if you like. About the last 100 entries are kept. [What is in it](guide.md#the-history-of-a-spool). _(not yet tested on the device)_
+- **Edit where you are:** Clicking a spool opens its window on the **Status**, **Storage** and **Statistics** pages, too. Afterwards you are back where you were.
 - **Delete:** In the list and in the window of a spool, after a question. A stock is deleted with all of its spools.
 - **Import from SpoolEase:** Reads the inventory from the old SD card or from files, with a preview. Spools already imported are skipped.
 
 ![Inventory in the browser: the printer's slots and a list of all spools.](img/w-inventory.png)
+
+![History of a spool: prints, weighings, drying and changes of location with date and remaining weight.](img/w-history.png)
 
 ![Labels in the browser: choose size and details, with a preview including the QR code.](img/w-labels.png)
 
@@ -104,7 +108,8 @@ The reader sits next to the scale: scanning and weighing is one movement.
 - **Used up, but not empty after all:** If you scan a spool that counts as used up, its card says so, also when you open it by its number. One tap on **Use again** brings it back; before that, Spulwart puts it neither into the AMS nor into storage. _(not yet tested on the device)_
 - **Empty weight for the whole brand:** Once you have weighed an empty spool of a brand, Spulwart enters its empty weight, if you want, for all other spools of this brand and size that still lack it. _(not yet tested on the device)_
 - **Estimating with a ruler:** Measure three diameters, and Spulwart estimates how much filament is on an opened spool. An estimated value is marked with “≈” until a weighed one replaces it. _(not yet tested on the device)_
-- **Your own spool types:** Enter name and empty weight once, then just pick them in the spool dialog.
+- **Your own spool types:** Enter name and empty weight once, then just pick them in the spool dialog. If you like, choose a picture from the list of empty spools: it then stands next to the type and in the spool dialog, so you see which spool is meant, and there you can also choose the type by tapping its picture. Your browser loads the pictures from GitHub, without internet they are simply missing.
+- **List of empty spools:** If you do not know an empty weight, a link in the browser leads to [empty weights with pictures](empty-spools.md), in the spool dialog and next to the spool types. New spools are added without a firmware update.
 - **Asking when the weight does not fit:** If a spool is heavier than it can be after the last weighing and the prints since, Spulwart does not save but asks: in a bag, a different spool, or save anyway. The same if the spool is evidently not placed properly. You set from how many grams it asks. _(not yet tested on the device)_
 - **Undo:** After weighing, the display shows what is left, what was left before and the difference. One tap brings the old weight back; what has been printed since stays deducted. _(not yet tested on the device)_
 - **Weighing in a bag:** Enter once what your bag or box with desiccant weighs, then one tap deducts it. _(not yet tested on the device)_
@@ -120,6 +125,7 @@ The reader sits next to the scale: scanning and weighing is one movement.
 In the browser under **Storage**.
 
 - **Locations with and without places:** Shelves with up to 999 numbered places, boxes without numbers, 100 locations at most.
+- **Rooms, shelves, levels:** Locations can be put into each other, for example a room with a shelf, its levels, and left, middle and right on each, up to six steps deep. The storage page shows them next to each other as on the real shelf, however wide the window is. [How it works](guide.md#rooms-shelves-and-levels) _(not yet tested on the device)_
 - **Your own order:** Move the locations with the mouse, a finger or the arrows, or sort them alphabetically. The display and the selection lists follow it. _(not yet tested on the device)_
 - **Suggestion when putting away:** First the spool's own place, otherwise a location that already holds the same material or brand.
 - **Location after weighing:** If a spool has no location yet, the display asks for it after weighing. Can be turned off. _(not yet tested on the device)_
@@ -127,7 +133,7 @@ In the browser under **Storage**.
 - **Kept dry:** Mark a location, for example a sealed box with desiccant. There, a day since the drying counts only as a quarter. _(not yet tested on the device)_
 - **Rack light:** An LED strip on the shelf shows in white where a spool is and in green where it belongs. You need a device running the free WLED firmware for this. _(not yet tested on the device)_
 
-![Storage locations in the browser: shelf with places, dry box, cellar crate.](img/w-storage.png)
+![Storage locations in the browser: a room with a shelf with places, a dry box and a crate.](img/w-storage.png)
 
 ## Printer and AMS
 

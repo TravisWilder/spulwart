@@ -17,6 +17,15 @@ test('add, replace, remove', () => {
   assert.deepEqual(withoutType(a, 'Pappe'), []);
 });
 
+test('picture of a type', () => {
+  const a = withType([], { name: 'Pappe', g: 147, img: 'karton-1' });
+  assert.deepEqual(a, [{ name: 'Pappe', g: 147, img: 'karton-1' }]);
+  assert.deepEqual(withType(a, { name: 'pappe ', g: 150 }), [{ name: 'pappe', g: 150, img: 'karton-1' }]);   // saved from the spool dialog
+  assert.deepEqual(withType(a, { name: 'Pappe', g: 147, img: '' }), [{ name: 'Pappe', g: 147 }]);
+  assert.deepEqual(withType(a, { name: 'Pappe', g: 147, img: 'neu' })[0].img, 'neu');
+  assert.deepEqual(validTypes({ types: [{ name: 'Pappe', g: 147, img: '../x' }] }), [{ name: 'Pappe', g: 147 }]);
+});
+
 test('from own spools', () => {
   const s = (brand, label_g, empty_g, gross_g = -1) => ({ brand, label_g, empty_g, gross_g });
   const rows = typesFromSpools([s('B', 1000, 200), s('A', 1000, 163), s('a ', 1000, 163, 163), s('A', 250, 64), s('A', 1000, -1), s('', 1000, 180)], 'a');

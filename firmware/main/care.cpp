@@ -15,6 +15,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
+#include "history.hpp"
 #include "inventory.hpp"
 #include "psram.hpp"
 #include "state.hpp"
@@ -25,6 +26,7 @@ namespace {
 const char *TAG = "care";
 constexpr int kTickS = 60;
 constexpr int kAirEvery = 10;        // ticks: dry air is checked every ten minutes
+constexpr int kStayFirst = 5, kStayEvery = 360;   // … whether a spool has been in its AMS for a week, every six hours
 constexpr int kAirChanges = 16;      // at a time; the rest with the next tick (the journal queue holds 32)
 
 struct Watch {
@@ -86,6 +88,18 @@ Watch *watch_of(int printer, int unit)
     return free;
 }
 
+void tell_dried(int printer, int unit, const core::care::Heat::End &end)
+{
+    namespace ch = core::history;
+    history::Entry e;
+    e.kind = history::Kind::Dried;
+    e.slot = ams::key(printer, unit, 0);   // for the whole AMS
+    e.minutes = end.min;
+    if (end.temp > 0) e.temp = end.temp;
+    e.mark = static_cast<uint8_t>((end.counts ? 0 : end.cold ? ch::kCold : ch::kShort) | (end.lost ? ch::kAtLeast : 0));
+    history::add(end.spool, e);
+}
+
 void watch_heat(int printer, Seen (&seen)[state::kMaxUnits], int count)
 {
     for (Watch &w : watches(printer)) {   // an AMS that is no longer there makes room
@@ -100,7 +114,9 @@ void watch_heat(int printer, Seen (&seen)[state::kMaxUnits], int count)
             if (ams::unfed(slot) || !ams::reserved(slot)) s.look.spools[s.look.count++] = ams::spool_in(slot);
         }
         uint32_t done[core::care::kMaxSlots];
-        const int n = w->heat.feed(s.look, esp_timer_get_time() / 1000000, done);
+        core::care::Heat::Ends ends;
+        const int n = w->heat.feed(s.look, esp_timer_get_time() / 1000000, done, &ends);
+        for (int k = 0; k < ends.count; k++) tell_dried(printer, s.id, ends.list[k]);
         if (n == 0) continue;
         const int known = inv::mark_dried(done, n);
         char name[16];
@@ -149,6 +165,11 @@ void task(void *)
             if (!state::configured(i)) continue;
             Seen seen[state::kMaxUnits];
             watch_heat(i, seen, look(i, seen));
+        }
+        static int stay = kStayFirst;
+        if (--stay <= 0) {
+            for (const ams::Entry &e : ams::all()) history::check(e.spool, e.slot);
+            stay = kStayEvery;
         }
         static bool more = true;
         if (more || tick % kAirEvery == 0) more = watch_air();

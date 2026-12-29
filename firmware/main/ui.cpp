@@ -3014,12 +3014,10 @@ void on_spool_chosen(lv_event_t *e)
         assign_from_card(g_card_slot, id);
         return;
     }
-    static core::Spool &sp = keep<core::Spool>();
     if (g_pick_for == PickFor::Template) {
         // Like "Duplicate" in the browser: everything except what belongs to the single spool.
         static core::Spool &copy = keep<core::Spool>();
-        if (find_spool(id, sp)) copy = core::duplicate_of(sp);
-        finish_new(sp.id == id ? add_with_tag(copy) : 0);
+        finish_new(inv::copy_of(id, copy) ? add_with_tag(copy) : 0);
         return;
     }
     link_tag(id);
@@ -3499,8 +3497,8 @@ void do_store(uint32_t spool, const char *where)
         return;
     }
     char buf[80];
-    if (r == core::Result::NoPlace) {
-        snprintf(buf, sizeof(buf), tr(i18n::kNoPlaceIn), where);
+    if (r == core::Result::NoPlace || r == core::Result::Group) {
+        snprintf(buf, sizeof(buf), tr(r == core::Result::Group ? i18n::kPlacesBelow : i18n::kNoPlaceIn), where);
     } else {
         strlcpy(buf, core::result_name(r), sizeof(buf));
     }
@@ -3528,6 +3526,7 @@ void show_location_card(const char *tag)
         char name[32];
         int count;
         int free;
+        bool group;       // others lie below it, nothing is stored here
         int n;
         Item items[16];   // to find them again: which spools belong here
     };
@@ -3540,6 +3539,7 @@ void show_location_card(const char *tag)
         strlcpy(in.name, l->name, sizeof(in.name));
         in.count = inv.count_at(l->name);
         in.free = inv.free_places(l->name);
+        in.group = inv.is_group(l->name);
         in.n = 0;
         for (const core::Spool &s : inv.all()) {
             if (s.archived || !core::same_name(s.location, l->name) || in.n >= 16) continue;
@@ -3559,15 +3559,18 @@ void show_location_card(const char *tag)
     }
     lv_obj_t *c = open_card(CardKind::Location, kAccent);
     label(c, in.name, &sw_font_28);
-    char buf[64], f[24];
-    snprintf(buf, sizeof(buf), tr(i18n::kSpoolsAt), in.count);
-    if (in.free >= 0) {
+    char buf[80], f[24];
+    if (in.group) snprintf(buf, sizeof(buf), tr(i18n::kPlacesBelow), in.name);
+    else snprintf(buf, sizeof(buf), tr(i18n::kSpoolsAt), in.count);
+    if (in.free >= 0 && !in.group) {
         if (in.free == 0) strlcpy(f, tr(i18n::kFull), sizeof(f));
         else snprintf(f, sizeof(f), tr(i18n::kFreeN), in.free);
         strlcat(buf, "  ·  ", sizeof(buf));
         strlcat(buf, f, sizeof(buf));
     }
-    label(c, buf, &sw_font_20, kDim);
+    lv_obj_t *what = label(c, buf, &sw_font_20, kDim);
+    lv_label_set_long_mode(what, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(what, lv_pct(100));
     if (in.n > 0) {
         EXT_RAM_BSS_ATTR static char list[16 * 40];
         size_t used = 0;
@@ -3591,9 +3594,11 @@ void show_location_card(const char *tag)
         lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(l, lv_pct(100));
     }
-    lv_obj_t *h = label(c, tr(i18n::kStoreScanHint), &sw_font_14, kAccent);
-    lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(h, lv_pct(100));
+    if (!in.group) {
+        lv_obj_t *h = label(c, tr(i18n::kStoreScanHint), &sw_font_14, kAccent);
+        lv_label_set_long_mode(h, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(h, lv_pct(100));
+    }
     g_write_label = label(c, "", &sw_font_14);
     lv_label_set_long_mode(g_write_label, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(g_write_label, lv_pct(100));
@@ -3642,7 +3647,7 @@ void open_loc_picker(uint32_t spool, CardKind from)
         };
         if (sg.loc != nullptr) add(*sg.loc, true);
         for (const core::Location &l : inv.locations()) {
-            if (sg.loc == nullptr || &l != sg.loc) add(l, false);
+            if ((sg.loc == nullptr || &l != sg.loc) && !inv.is_group(l.name)) add(l, false);
         }
     });
     lv_obj_t *card = open_card(CardKind::LocPicker, kAccent);
@@ -3703,10 +3708,11 @@ void ask_place_of(uint32_t spool)
 // New tag: location tag, or a spool in storing mode? Then it is handled here.
 bool handle_storage_scan(const state::Nfc &n)
 {
-    bool is_loc = false;
+    bool is_loc = false, group = false;
     uint32_t spool = 0;
     inv::read([&](const core::Inventory &inv) {
         is_loc = inv.find_location_by_tag(n.uid) != nullptr;
+        group = inv.is_group(g_store_loc);
         if (const core::Spool *s = inv.find_by_tag(n.uid); s != nullptr && !s->archived) spool = s->id;
     });
     if (is_loc) {
@@ -3714,7 +3720,7 @@ bool handle_storage_scan(const state::Nfc &n)
         return true;
     }
     const uint32_t now = lv_tick_get();
-    if (spool != 0 && g_store_until_ms != 0 && static_cast<int32_t>(now - g_store_until_ms) < 0) {
+    if (spool != 0 && !group && g_store_until_ms != 0 && static_cast<int32_t>(now - g_store_until_ms) < 0) {
         g_store_until_ms = now + kStoreArmMs;
         do_store(spool, g_store_loc);
         return true;

@@ -16,6 +16,8 @@ placeholders (only on screen, nothing is saved), so that pages can be checked wi
 UI_TABS=Einstellungen,Lager limits the run to these tabs. UI_DEMO=1 adds Bambu spools to /api/ams, a Home Assistant
 section (/api/ha), and sample printer messages and a weigh list to /api/status.
 
+UI_SPOOL=17 adds the history of this spool and the pictures of the spool types in its window (changes nothing).
+
 UI_WATCH=70 takes no pictures: it keeps the pages open for that many seconds and prints every change of the bar
 about an update and every reload, to see on the device what an open browser shows during an update.
 
@@ -230,6 +232,27 @@ def main():
                     os.chmod(dpath, 0o600)
                     page.keyboard.press("Escape")
                     page.wait_for_timeout(300)
+            if os.environ.get("UI_SPOOL"):
+                current["tab"] = "Verlauf"
+                page.goto(f"http://{host}/#spool={int(os.environ['UI_SPOOL'])}")
+                page.get_by_role("tab", name="Verlauf").click()
+                page.locator("dialog .list li, dialog .msg").first.wait_for(timeout=5000)
+                page.wait_for_timeout(500)
+                page.evaluate("window.__mask()")
+                path = os.path.join(out, f"{name}-history.png")
+                page.screenshot(path=path)
+                os.chmod(path, 0o600)
+                page.get_by_role("tab", name="Angaben").click()
+                by_photo = page.get_by_role("button", name="Spulenart nach Bild wählen")
+                if by_photo.count():
+                    current["tab"] = "Spulenart nach Bild"
+                    by_photo.click()
+                    page.locator(".pics").scroll_into_view_if_needed()
+                    page.wait_for_function("[...document.querySelectorAll('.pics img')].every((i) => i.complete && i.naturalWidth > 0)", timeout=10000)
+                    page.evaluate("window.__mask()")
+                    path = os.path.join(out, f"{name}-type-by-photo.png")
+                    page.screenshot(path=path)
+                    os.chmod(path, 0o600)
             ctx.close()
         browser.close()
     print("\n".join(problems) if problems else "no errors")

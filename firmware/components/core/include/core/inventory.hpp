@@ -7,7 +7,8 @@
 //                   {"op":"del","id":N}         deletes
 //                   {"op":"loc","old":"..","t":T,"loc":{...}}  create, change or rename a location
 //                   {"op":"loc_del","name":"..","t":T}         delete a location
-//                   {"op":"loc_order","names":[..]}            order of all locations
+//                   {"op":"loc_order","names":[..],"parents":[..]}   order of all locations and their tree: per
+//                       name the position of the one it is in, -1 = topmost; without parents all are topmost
 // All operations are repeatable: applying the same line twice gives
 // the same result. Merging relies on this (see store on the device).
 #pragma once
@@ -24,7 +25,8 @@
 
 namespace core {
 
-enum class Result { Ok, NotFound, Invalid, TagInUse, Full, NameInUse, NoPlace };
+// Group: spools cannot lie there, the location has others below it. HasSpools: it cannot take others, spools lie there.
+enum class Result { Ok, NotFound, Invalid, TagInUse, Full, NameInUse, NoPlace, Group, HasSpools };
 const char *result_name(Result r);
 
 class Inventory {
@@ -67,18 +69,27 @@ public:
     // ---- Storage locations. Only spools that are not archived count as occupying. A place belongs
     // to its spool even while the spool is in the AMS (it returns there). A stock takes one place per
     // spool, next to each other. Data from before 0.45.8 may overlap: a stock had only one place then.
+    // The list is in the order of the tree: each location is followed by those below it.
     const LocList &locations() const { return locs_; }
+    bool is_group(const char *name) const;   // others lie below it, so no spools
+    bool has_tree() const;                   // some location is in another one
     const Location *find_location(const char *name) const;
     const Location *find_location_by_tag(const char *tag) const;
-    // Create (old_name empty) or change. When renaming, the spools move along.
+    // Create (old_name empty) or change. When renaming, the spools and the locations below move along.
     Result put_location(const Location &l, const char *old_name, int64_t now);
     // Without checks (loading, log). Entries with the same name are merged.
     void put_location_raw(const Location &l, const char *old_name, int64_t now);
-    // Deletes the location; its spools lose location and place.
+    // Deletes the location; its spools lose location and place, the locations below it move up one level.
     Result remove_location(const char *name, int64_t now);
     // Puts the locations into this order (the user's own; everything that lists them follows it). Unknown names are
-    // skipped, locations that are not named keep their order behind the others. false = nothing has changed.
-    bool order_locations(JsonArrayConst names);
+    // skipped, locations that are not named keep their order behind the others. parents: per name the position (in
+    // names) of the location it is in, -1 = topmost; null = the tree stays as it is. Everything or nothing is taken over.
+    Result arrange_locations(JsonArrayConst names, JsonArrayConst parents, bool &changed);
+    // The same without checks (log).
+    void arrange_raw(JsonArrayConst names, JsonArrayConst parents);
+    // After loading: locations whose parent is missing, too deep or below themselves become topmost ones; then the
+    // order of the tree.
+    void mend_tree();
     // Create a location for every location name used by spools that is still missing (without places).
     // Returns the number of new locations.
     size_t adopt_locations();
@@ -107,6 +118,10 @@ private:
     uint32_t free_number(const std::vector<uint32_t> &blocked) const;   // below next_id_, 0 = none
     Spool *find_mut(uint32_t id);
     int location_index(const char *name) const;
+    // locs in the order of names and, unless null, with these parents.
+    static LocList arranged(const LocList &locs, JsonArrayConst names, JsonArrayConst parents);
+    static bool sound(const LocList &locs);   // no parent is missing, nothing lies below itself or too deep
+    static void sort_tree(LocList &locs);     // only for a sound one
     Result check_place(Spool &s, const Spool *cur) const;
     // Occupied places (one bit per place 1..kMaxPlaces) without the spool except_spool.
     void used_places(const char *name, uint32_t except_spool, uint8_t *bits) const;
@@ -126,7 +141,8 @@ std::string location_line(const Location &l);
 std::string loc_put_line(const Location &l, const char *old_name, int64_t now);
 std::string loc_del_line(const char *name, int64_t now);
 // Up to 100 names of 31 bytes. Belongs into the log after renaming, too: an earlier line with the old name would
-// otherwise put the location at the end when the log is applied to a snapshot that already contains it.
+// otherwise put the location at the end when the log is applied to a snapshot that already contains it. With a tree it
+// belongs behind every change of a location, for the same reason.
 std::string loc_order_line(const Inventory::LocList &locs);
 
 // Reads one line of the snapshot (header or spool) or of the log.

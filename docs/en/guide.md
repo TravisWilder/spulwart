@@ -188,7 +188,7 @@ In the browser you can do the same under **Settings → Scale**. If the empty sc
 
 ## 6 Add storage locations
 
-In the browser under **Storage → New location**. A shelf gets as many places as it has compartments; a box gets 0 places and then has no numbers. New locations are added at the end; under **Storage → Order** you arrange them as you like.
+In the browser under **Storage → New location**. A shelf gets as many places as it has compartments; a box gets 0 places and then has no numbers. New locations are added at the end; under **Storage → Arrange** you arrange them as you like.
 
 With an NFC tag for the location you can put away many spools at once: first hold the location's tag to the reader of the device, then one spool after another. Each gets its own place or the next free one. **Done** ends this, otherwise it ends 60 seconds after the last scan.
 
@@ -203,6 +203,23 @@ With an NFC tag for the location you can put away many spools at once: first hol
 It works without a tag, too: scan the spool, tap **Store** on the display and choose the location.
 
 ![Card of the storage location Shelf with used and free places.](img/d-location.png)
+
+### Rooms, shelves and levels
+
+Locations can be put into each other. An example with a shelf in the cellar that has room on the left, in the middle and on the right of each level:
+
+1. Create the room: **Storage → New location**, name “Cellar”, kind **Room**.
+2. Create the shelf: name “Cellar shelf”, **Is in** “Cellar”, kind **Shelf**. The plus next to a location puts the next one right into it.
+3. Create the levels in the shelf and their locations in each level.
+4. If the locations exist already, open **Storage → Arrange**. Dragging up or down changes the order, right or left changes what a location is in. The arrows do the same. What is in a location comes along.
+
+Good to know:
+
+- **Spools** lie only in locations that are not divided up further. Nothing can be put into a location with spools.
+- **Names** are unique. The storage page leaves out what the location above says already: “Cellar shelf left” in “Cellar shelf” is shown as “left”. Everywhere else you see the full name.
+- **Renaming** changes only this one location. If the shelf is then no longer called what the names in it begin with, those are shown in full again.
+- **Columns:** Two to four locations stand in one row by themselves. With the pencil at the location above you set another number.
+- **Deleting:** The locations in it move up one step, their spools stay where they are.
 
 ## 7 Add spools
 
@@ -255,6 +272,7 @@ Spulwart only knows how much is left on an opened spool once it knows the empty 
 
 - **You have already weighed an empty spool of this brand:** Spulwart suggests its empty weight, one tap is enough.
 - **You do not have an empty one yet:** Choose **Later**. As soon as the first spool of the brand is empty and you weigh it with **Spool is empty**, Spulwart offers to enter the empty weight for all the others. In the browser the offer is shown above the inventory.
+- **You recognize it in a picture:** The [list of empty spools](empty-spools.md) has empty weights with photos. If a spool lacks its empty weight, a link in the browser leads there. Under **Settings → Scale → Spool types** you can choose one of these pictures for a type; name and empty weight are filled in with it. In the spool's window, **Choose the spool type by picture** then shows your types as pictures to tap on.
 - **You want to know right away:** Open the spool in the browser and choose **Estimate with a ruler**. Measure the diameter of rim, filament and core; Spulwart also tells you how far off it may be. It is most accurate with an almost empty spool.
 
 Estimated values carry the sign “≈”. A weighed empty weight replaces them.
@@ -386,6 +404,20 @@ Spulwart reads from the print file how many grams of each filament are needed an
 - Or choose **Send** in Bambu Studio with “External” as the target, and start the print afterwards.
 
 If Spulwart finds no file, it marks the spools involved with “please weigh”. Put them on the scale once and the numbers are right again. If you cancel a print, the layer reached counts.
+
+### The history of a spool
+
+_(not yet tested on the device)_
+
+Open a spool in the browser and choose **History**. The newest entry is at the top:
+
+- **Consumption:** every print with grams and AMS slot, also if it was cancelled, and every weighing with how far it is off the calculation.
+- **Drying:** duration, temperature and the humidity in the AMS before and after. A drying that ended too early or in which the AMS did not get warm enough is listed, too; it does not count as dried.
+- **Location:** created, moved, into the AMS and out again. Each stay in the AMS comes with how humid it was there. If it lasts longer than a week, one entry is added every week.
+
+![History of a spool: prints, weighings, drying and changes of location with date and remaining weight.](img/w-history.png)
+
+About the last 100 entries are kept per spool. Recording starts with version 0.46.3, earlier events are missing. The history is only on the device: it is not part of the backup and disappears when you delete the spool.
 
 ## 10 Smart plug and other extras
 

@@ -19,6 +19,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "history.hpp"
 #include "psram.hpp"
 #include "settings.hpp"
 
@@ -31,11 +32,12 @@ constexpr const char *kSnapshot = "/data/spools.jsonl";
 constexpr const char *kSnapshotTmp = "/data/spools.tmp";
 constexpr const char *kLog = "/data/spools.log";
 constexpr size_t kCompactAfter = 200;     // log lines
-constexpr size_t kMaxLine = 8192;   // longest one: the order of 100 locations, 3.4 KB, more with quotes in the names
+constexpr size_t kMaxLine = 8192;   // longest one: the order of 100 locations, 3.8 KB, more with quotes in the names
 constexpr int kFillMax = 20;              // changes at a time, well below the length of the queue
 
 struct Item {
-    char *line;     // nullptr = compact only
+    char *line;            // nullptr = compact only
+    bool wake = false;     // … not even that: a history has something to write
 };
 
 std::mutex g_mu;    // protects g_inv and g_next
@@ -50,10 +52,16 @@ struct Removed {
 Removed g_removed[32];   // the latest ones, under g_mu
 size_t g_removed_next = 0;
 core::Changes *g_changes = nullptr;   // under g_mu, like g_inv
+core::Spool *g_before = nullptr;      // under g_mu: the spool before a change, for its history
 QueueHandle_t g_queue = nullptr;
 std::atomic<uint32_t> g_generation{0};
 std::atomic<size_t> g_log_lines{0};
 bool g_mounted = false;
+// Counting them takes the longer the more files there are (a quarter of a second with 1000 histories): not for
+// every request, only now and then in "store".
+constexpr int64_t kCountUs = 10LL * 60 * 1000 * 1000;
+std::atomic<size_t> g_fs_total{0}, g_fs_used{0};
+std::atomic<bool> g_woken{false};
 int g_bad_lines = 0;
 
 int64_t now_s()
@@ -89,6 +97,34 @@ void enqueue(const std::string &line, uint32_t spool)
 }
 
 void log_spool(const core::Spool &s) { enqueue(core::put_line(s), s.id); }
+
+// g_mu is held. Before a change and after it: what is worth an entry in the history of the spool.
+void remember(uint32_t id)
+{
+    const core::Spool *s = g_inv->find(id);
+    if (s != nullptr) *g_before = *s;
+    else g_before->id = 0;
+}
+void tell(const core::Spool &now, bool weighing_undone = false)
+{
+    if (g_before->id != now.id) return;
+    core::history::compare(*g_before, now, weighing_undone, [&](const history::Entry &e) { history::add(now.id, e); });
+}
+
+void wake()
+{
+    if (g_woken.exchange(true)) return;
+    const Item it{nullptr, true};
+    if (xQueueSend(g_queue, &it, 0) != pdTRUE) g_woken = false;   // full: "store" looks anyway once it is empty
+}
+
+void count_space()
+{
+    size_t total = 0, used = 0;
+    if (!g_mounted || esp_littlefs_info("storage", &total, &used) != ESP_OK) return;
+    g_fs_total = total;
+    g_fs_used = used;
+}
 
 // Numbers that must not be given out again yet. Before taking g_mu.
 std::vector<uint32_t> blocked_numbers()
@@ -174,10 +210,13 @@ bool compact()
 
 void store_task(void *)
 {
+    int64_t counted = esp_timer_get_time();
+    bool changed = false;
     for (;;) {
         Item it;
         if (xQueueReceive(g_queue, &it, portMAX_DELAY) != pdTRUE) continue;
-        bool want_compact = it.line == nullptr;
+        bool want_compact = it.line == nullptr && !it.wake;
+        changed = changed || !it.wake;
         if (it.line != nullptr) {
             FILE *f = fopen(kLog, "a");
             bool ok = f != nullptr && fprintf(f, "%s\n", it.line) >= 0;
@@ -197,6 +236,15 @@ void store_task(void *)
                 Item c{nullptr};
                 xQueueSend(g_queue, &c, 0);
             }
+        }
+        // The inventory comes first, its history once nothing else is waiting.
+        if (uxQueueMessagesWaiting(g_queue) != 0) continue;
+        g_woken = false;
+        changed = (g_mounted && history::flush()) || changed;
+        if (changed && esp_timer_get_time() - counted >= kCountUs) {
+            count_space();
+            counted = esp_timer_get_time();
+            changed = false;
         }
     }
 }
@@ -221,6 +269,7 @@ esp_err_t start()
     g_generation = esp_random() >> 1;
     g_reuse = settings::get_str(settings::kReuseNumbers) == "1";
     g_changes = &keep<core::Changes>();
+    g_before = &keep<core::Spool>();
     g_changes->note_all(g_generation);
 
     void *mem = heap_caps_malloc(sizeof(core::Inventory), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
@@ -247,8 +296,11 @@ esp_err_t start()
     }
     // Older data only has location names on the spools: create the locations for them.
     const size_t adopted = g_inv->adopt_locations();
+    g_inv->mend_tree();
 
+    count_space();
     g_queue = xQueueCreate(32, sizeof(Item));
+    history::start(wake);
     xTaskCreatePinnedToCore(store_task, "store", 4096, nullptr, 2, nullptr, 1);
     if (g_mounted && (g_log_lines > 50 || g_bad_lines > 0 || adopted > 0)) {
         Item c{nullptr};
@@ -333,6 +385,7 @@ core::Result add(core::Spool &s, int64_t created)
     const core::Result r = g_inv->add(s, created != 0 ? created : now_s(), reuse ? &blocked : nullptr);
     if (r == core::Result::Ok) {
         log_spool(s);
+        if (created == 0) history::add(s.id, core::history::created(s));   // not for an import: hundreds at once
         adopt_locked();
     }
     return r;
@@ -341,9 +394,11 @@ core::Result add(core::Spool &s, int64_t created)
 core::Result update(core::Spool &s, bool weighing_undone)
 {
     std::lock_guard<std::mutex> lock(g_mu);
+    remember(s.id);
     const core::Result r = g_inv->update(s, now_s(), weighing_undone);
     if (r == core::Result::Ok) {
         log_spool(s);
+        tell(s, weighing_undone);
         adopt_locked();
     }
     return r;
@@ -355,6 +410,7 @@ core::Result remove(uint32_t id)
     const core::Result r = g_inv->remove(id);
     if (r == core::Result::Ok) {
         enqueue(core::del_line(id), id);
+        history::remove(id);
         g_removed[g_removed_next++ % std::size(g_removed)] = {id, esp_timer_get_time()};
     }
     return r;
@@ -423,16 +479,22 @@ core::Result mark_empty(uint32_t spool, int32_t empty_g)
         s.gross_g = empty_g;
         s.used_dg = 0;
     }
+    remember(spool);
     const core::Result r = g_inv->update(s, now_s());
-    if (r == core::Result::Ok) log_spool(s);
+    if (r != core::Result::Ok) return r;
+    log_spool(s);
+    tell(s);
     return r;
 }
 
 core::Result reuse(uint32_t spool)
 {
     std::lock_guard<std::mutex> lock(g_mu);
+    remember(spool);
     const core::Result r = g_inv->reuse(spool, now_s());
-    if (r == core::Result::Ok) log_spool(*g_inv->find(spool));
+    if (r != core::Result::Ok) return r;
+    log_spool(*g_inv->find(spool));
+    tell(*g_inv->find(spool));
     return r;
 }
 
@@ -449,12 +511,24 @@ int fill_empty(uint32_t spool)
         core::Spool s = *g_inv->find(id);
         s.empty_g = empty_g;
         s.empty_est = estimated;
+        remember(id);
         if (g_inv->update(s, now_s()) != core::Result::Ok) continue;
         log_spool(s);
+        tell(s);
         n++;
     }
     if (n > 0) ESP_LOGI(TAG, "Empty weight of spool %u entered for %d more", static_cast<unsigned>(spool), n);
     return n;
+}
+
+bool copy_of(uint32_t id, core::Spool &out)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    const core::Spool *s = g_inv->find(id);
+    if (s == nullptr) return false;
+    out = core::duplicate_of(*s);
+    if (g_inv->is_group(out.location)) out.location[0] = '\0';
+    return true;
 }
 
 core::Result split(uint32_t id, const char *tag, core::Spool &out)
@@ -464,8 +538,15 @@ core::Result split(uint32_t id, const char *tag, core::Spool &out)
     std::lock_guard<std::mutex> lock(g_mu);
     const core::Result r = g_inv->split(id, tag, now_s(), out, reuse ? &blocked : nullptr);
     if (r == core::Result::Ok) {
+        const core::Spool &stock = *g_inv->find(id);
         log_spool(out);
-        log_spool(*g_inv->find(id));
+        log_spool(stock);
+        history::Entry e;
+        e.kind = history::Kind::Split;
+        e.ref = static_cast<int32_t>(out.id);
+        e.count = stock.count;
+        history::add(id, e);
+        history::add(out.id, core::history::created(out, id));
     }
     return r;
 }
@@ -476,16 +557,19 @@ core::Result put_location(const core::Location &l, const char *old_name)
     const int64_t now = now_s();
     const core::Result r = g_inv->put_location(l, old_name, now);
     if (r == core::Result::Ok) enqueue(core::loc_put_line(l, old_name, now), old_name == nullptr || old_name[0] == '\0' ? 0 : kAllSpools);   // renamed: its spools move along
-    if (r == core::Result::Ok && old_name != nullptr && old_name[0] != '\0' && !core::same_name(old_name, l.name)) {
+    if (r == core::Result::Ok && (g_inv->has_tree() || (old_name != nullptr && old_name[0] != '\0' && !core::same_name(old_name, l.name)))) {
         enqueue(core::loc_order_line(g_inv->locations()), 0);
     }
     return r;
 }
 
-void order_locations(JsonArrayConst names)
+core::Result arrange_locations(JsonArrayConst names, JsonArrayConst parents)
 {
     std::lock_guard<std::mutex> lock(g_mu);
-    if (g_inv->order_locations(names)) enqueue(core::loc_order_line(g_inv->locations()), 0);
+    bool changed = false;
+    const core::Result r = g_inv->arrange_locations(names, parents, changed);
+    if (changed) enqueue(core::loc_order_line(g_inv->locations()), 0);
+    return r;
 }
 
 core::Result remove_location(const char *name)
@@ -495,8 +579,10 @@ core::Result remove_location(const char *name)
     const core::Location *l = g_inv->find_location(name);
     if (l == nullptr) return core::Result::NotFound;
     const std::string line = core::loc_del_line(l->name, now);
+    const bool tree = g_inv->has_tree();
     const core::Result r = g_inv->remove_location(name, now);
     if (r == core::Result::Ok) enqueue(line, kAllSpools);
+    if (r == core::Result::Ok && tree) enqueue(core::loc_order_line(g_inv->locations()), 0);
     return r;
 }
 
@@ -597,10 +683,12 @@ size_t weigh_count()
 core::Result store(uint32_t spool, const char *location, uint16_t place, core::Spool *out)
 {
     std::lock_guard<std::mutex> lock(g_mu);
+    remember(spool);
     const core::Result r = g_inv->store(spool, location, place, now_s());
     if (r == core::Result::Ok) {
         const core::Spool *s = g_inv->find(spool);
         log_spool(*s);
+        tell(*s);
         if (out != nullptr) *out = *s;
     }
     return r;
@@ -609,6 +697,7 @@ core::Result store(uint32_t spool, const char *location, uint16_t place, core::S
 void replace_all(core::Inventory &&next)
 {
     next.adopt_locations();
+    next.mend_tree();
     {
         std::lock_guard<std::mutex> lock(g_mu);
         *g_inv = std::move(next);
@@ -616,6 +705,7 @@ void replace_all(core::Inventory &&next)
     }
     Item c{nullptr};
     xQueueSend(g_queue, &c, pdMS_TO_TICKS(1000));
+    history::sweep();
 }
 
 bool write_export(FILE *f)
@@ -633,7 +723,8 @@ Info info()
     }
     i.log_lines = g_log_lines;
     i.bad_lines = g_bad_lines;
-    if (g_mounted) esp_littlefs_info("storage", &i.fs_total, &i.fs_used);
+    i.fs_total = g_fs_total;
+    i.fs_used = g_fs_used;
     return i;
 }
 

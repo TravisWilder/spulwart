@@ -435,6 +435,7 @@ enum Key : uint16_t {
     kLabelConnect,
     kLabelAnswer,
     kLabelFailed,
+    kPlacesBelow,
     kKeyCount
 };
 

@@ -8,15 +8,18 @@
   import { GROUPS, UNDATED, dryAge, dryState, dryText, isUndated, validLimits } from '../lib/care.js';
   import { parseFilter } from '../lib/filter.js';
   import { filterHash } from '../lib/route.js';
+  import SpoolEditor from './SpoolEditor.svelte';
 
   // Overview of the inventory: key figures, remaining weight by material and brand, low filament.
   let spools = $state([]);
   let loaded = $state(false);
   let error = $state('');
+  let note = $state('');       // what happened at the printer with an edited spool
+  let editor = $state();       // the window of a spool
   const low = $derived(views.low);
 
   const settings = loadViews();
-  followInventory(async () => {
+  const load = followInventory(async () => {
     const [r] = await Promise.all([fetchSpools(), settings]);
     if (r.ok) spools = r.data.spools; else if (!loaded) error = t(r.data.error || 'failed');
     loaded = true;
@@ -101,6 +104,7 @@
 <section>
   <h2>{t('nav_overview')}</h2>
   {#if error}<div class="msg err">{error}</div>{/if}
+  {#if note}<div class="msg ok">{note}</div>{/if}
   {#if !loaded}
     <p class="hint">{t('working')}</p>
   {:else}
@@ -121,7 +125,7 @@
           {#if lowList.length}
             <ul class="plain">
               {#each lowList as s (s.id)}
-                <li><a href={'#spool=' + s.id}><b>#{s.id}</b></a> {name(s)} <span class="num right">{grams(s.remaining_g)} g</span></li>
+                <li><a href={'#spool=' + s.id} title={t('slot_edit')} onclick={(e) => editor.open(e, s)}><b>#{s.id}</b></a> {name(s)} <span class="num right">{grams(s.remaining_g)} g</span></li>
               {/each}
             </ul>
           {:else}<p class="hint">{t('ov_nothing')}</p>{/if}
@@ -131,7 +135,7 @@
           {#if weighList.length}
             <ul class="plain">
               {#each weighList as s (s.id)}
-                <li><a href={'#spool=' + s.id}><b>#{s.id}</b></a> {name(s)}</li>
+                <li><a href={'#spool=' + s.id} title={t('slot_edit')} onclick={(e) => editor.open(e, s)}><b>#{s.id}</b></a> {name(s)}</li>
               {/each}
             </ul>
           {:else}<p class="hint">{t('ov_nothing')}</p>{/if}
@@ -142,7 +146,7 @@
             {#if dampList.length}
               <ul class="plain">
                 {#each dampList as { s, state } (s.id)}
-                  <li><a href={'#spool=' + s.id}><b>#{s.id}</b></a> {name(s)} <span class={['right dry', state]} title={dryText(s, t)}>{t('care_since', { n: dryAge(s).days })}</span></li>
+                  <li><a href={'#spool=' + s.id} title={t('slot_edit')} onclick={(e) => editor.open(e, s)}><b>#{s.id}</b></a> {name(s)} <span class={['right dry', state]} title={dryText(s, t)}>{t('care_since', { n: dryAge(s).days })}</span></li>
                 {/each}
               </ul>
             {:else}<p class="hint">{t('ov_nothing')}</p>{/if}
@@ -200,6 +204,9 @@
     </div>
   {/if}
 </section>
+
+<SpoolEditor bind:this={editor} {spools} onchanged={load}
+  onmsg={(m) => { error = m.kind === 'err' ? m.text : ''; note = m.kind === 'err' ? '' : m.text; }} />
 
 <style>
   .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 12px; }

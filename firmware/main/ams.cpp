@@ -8,6 +8,7 @@
 #include "bambu.hpp"
 #include "core/vacant.hpp"
 #include "events.hpp"
+#include "history.hpp"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "inventory.hpp"
@@ -100,6 +101,29 @@ void remove_locked(uint16_t slot)
     for (auto it = g_map.begin(); it != g_map.end();) {
         it = it->slot == slot ? g_map.erase(it) : it + 1;
     }
+}
+
+// For the history of the spool. It only takes its own short lock.
+void tell_out(uint32_t spool, uint16_t slot)
+{
+    history::Entry e;
+    e.kind = history::Kind::Unloaded;
+    e.slot = slot;
+    history::add(spool, e);
+}
+// Not while holding a lock: where it comes from is in the inventory.
+void tell_in(uint32_t spool, uint16_t slot)
+{
+    history::Entry e;
+    e.kind = history::Kind::Loaded;
+    e.slot = slot;
+    inv::read([&](const core::Inventory &inv) {
+        const core::Spool *s = inv.find(spool);
+        if (s == nullptr || s->out || s->location[0] == '\0') return;
+        strlcpy(e.from, s->location, sizeof(e.from));
+        if (s->place != 0) e.from_place = s->place;
+    });
+    history::add(spool, e);
 }
 
 // Not while holding the state lock or the own one: the inventory has its own. Does nothing without a change.
@@ -206,11 +230,16 @@ bool slot_of(uint32_t spool, uint16_t *slot)
 void assign(uint16_t slot, uint32_t spool)
 {
     uint32_t displaced = 0;   // spool that was in this slot until now
+    bool stays = false;       // it is in this slot already
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         for (const Place &e : g_map) {
             if (e.slot == slot && e.spool != spool) displaced = e.spool;
-            if (e.slot != slot && e.spool == spool) remember_locked(e.slot, spool);   // moves to another slot
+            if (e.slot == slot && e.spool == spool) stays = true;
+            if (e.slot != slot && e.spool == spool) {   // moves to another slot
+                remember_locked(e.slot, spool);
+                tell_out(spool, e.slot);
+            }
         }
         if (displaced != 0) remember_locked(slot, displaced);
         remove_locked(slot);
@@ -230,6 +259,8 @@ void assign(uint16_t slot, uint32_t spool)
     } else if (displaced != 0) {
         events::add(events::Kind::Unassigned, {.spool = displaced, .slot = slot});
     }
+    if (displaced != 0) tell_out(displaced, slot);
+    if (spool != 0 && !stays) tell_in(spool, slot);
     // The spool has left its storage place (the place stays reserved for it).
     if (spool != 0) inv::set_out(spool, true);
     // The previous one is out of the AMS (unless it is now in another slot).
@@ -250,6 +281,7 @@ void forget_spool(uint32_t spool)
     for (auto it = g_map.begin(); it != g_map.end();) {
         if (it->spool == spool) {
             remember_locked(it->slot, spool);
+            tell_out(spool, it->slot);
             it = g_map.erase(it);
             changed = true;
         } else {
@@ -280,6 +312,7 @@ void observe(int printer, const state::Printer &p)
             events::add(events::Kind::Unassigned, {.spool = it->spool, .slot = it->slot});
             if (g_removed.size() < kMax) g_removed.push_back(it->spool);
             remember_locked(it->slot, it->spool);
+            tell_out(it->spool, it->slot);
             it = g_map.erase(it);
             changed = true;
         } else {
@@ -310,7 +343,9 @@ void forget_printer(int printer)
         std::lock_guard<std::mutex> lock(g_mutex);
         const auto here = [printer](const auto &e) { return core::slot::printer_of(e.slot) == printer; };
         for (const Place &e : g_map) {
-            if (here(e)) removed.push_back(e.spool);
+            if (!here(e)) continue;
+            removed.push_back(e.spool);
+            tell_out(e.spool, e.slot);
         }
         const size_t before = g_map.size() + g_prev.size();
         std::erase_if(g_map, here);

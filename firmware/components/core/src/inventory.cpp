@@ -17,6 +17,26 @@ void copy_name(char (&dst)[32], const char *src)
     dst[n] = '\0';
 }
 
+int index_in(const Inventory::LocList &locs, const char *name)
+{
+    if (name == nullptr || name[0] == '\0') return -1;
+    for (size_t i = 0; i < locs.size(); i++) {
+        if (same_name(locs[i].name, name)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+// Is every location above this one there, and are they not too many (which also finds a circle)?
+bool sound_above(const Inventory::LocList &locs, size_t i)
+{
+    for (int level = 1; locs[i].parent[0] != '\0'; level++) {
+        const int up = index_in(locs, locs[i].parent);
+        if (up < 0 || level >= kMaxLevels) return false;
+        i = static_cast<size_t>(up);
+    }
+    return true;
+}
+
 }  // namespace
 
 const char *result_name(Result r)
@@ -29,6 +49,8 @@ const char *result_name(Result r)
     case Result::Full: return "full";
     case Result::NameInUse: return "name_in_use";
     case Result::NoPlace: return "no_place";
+    case Result::Group: return "location_group";
+    case Result::HasSpools: return "location_has_spools";
     }
     return "unknown";
 }
@@ -86,6 +108,7 @@ Result Inventory::check_place(Spool &s, const Spool *cur) const
     const Location *l = find_location(s.location);
     if (l != nullptr) copy_name(s.location, l->name);
     if (cur != nullptr && s.place == cur->place && s.count <= cur->count && same_name(s.location, cur->location)) return Result::Ok;
+    if (l != nullptr && !s.archived && (cur == nullptr || !same_name(s.location, cur->location)) && is_group(l->name)) return Result::Group;
     if (s.location[0] == '\0' || l == nullptr || l->places == 0) {
         s.place = 0;
         return Result::Ok;
@@ -206,13 +229,49 @@ void Inventory::clear()
 
 // ---------------------------------------------------------------- storage locations
 
-int Inventory::location_index(const char *name) const
+int Inventory::location_index(const char *name) const { return index_in(locs_, name); }
+
+bool Inventory::is_group(const char *name) const
 {
-    if (name == nullptr || name[0] == '\0') return -1;
-    for (size_t i = 0; i < locs_.size(); i++) {
-        if (same_name(locs_[i].name, name)) return static_cast<int>(i);
+    if (name == nullptr || name[0] == '\0') return false;   // the topmost ones name no parent
+    return std::any_of(locs_.begin(), locs_.end(), [&](const Location &l) { return same_name(l.parent, name); });
+}
+
+bool Inventory::has_tree() const
+{
+    return std::any_of(locs_.begin(), locs_.end(), [](const Location &l) { return l.parent[0] != '\0'; });
+}
+
+bool Inventory::sound(const LocList &locs)
+{
+    for (size_t i = 0; i < locs.size(); i++) {
+        if (!sound_above(locs, i)) return false;
     }
-    return -1;
+    return true;
+}
+
+void Inventory::sort_tree(LocList &locs)
+{
+    LocList out;
+    out.reserve(locs.size());
+    // As deep as the tree, so at most kMaxLevels calls within each other.
+    auto add = [&](auto &self, const char *parent) -> void {
+        for (const Location &l : locs) {
+            if (parent == nullptr ? l.parent[0] != '\0' : !same_name(l.parent, parent)) continue;
+            out.push_back(l);
+            self(self, l.name);
+        }
+    };
+    add(add, nullptr);
+    locs = std::move(out);
+}
+
+void Inventory::mend_tree()
+{
+    for (size_t i = 0; i < locs_.size(); i++) {
+        if (!sound_above(locs_, i)) locs_[i].parent[0] = '\0';
+    }
+    sort_tree(locs_);
 }
 
 const Location *Inventory::find_location(const char *name) const
@@ -245,7 +304,19 @@ Result Inventory::put_location(const Location &l, const char *old_name, int64_t 
         const Location *t = find_location_by_tag(l.tag);
         if (t != nullptr && (self < 0 || t != &locs_[self])) return Result::TagInUse;
     }
-    put_location_raw(l, is_new ? "" : old_name, now);
+    Location put = l;
+    if (l.parent[0] != '\0') {
+        const int up = location_index(l.parent);
+        if (up < 0) return Result::NotFound;
+        copy_name(put.parent, locs_[up].name);   // its spelling
+        LocList next = locs_;
+        if (is_new) next.push_back(put);
+        else copy_name(next[self].parent, put.parent);
+        if (!sound(next)) return Result::Invalid;   // below itself, or too deep
+        if (!is_group(put.parent) && count_at(put.parent) > 0) return Result::HasSpools;
+    }
+    put_location_raw(put, is_new ? "" : old_name, now);
+    sort_tree(locs_);
     return Result::Ok;
 }
 
@@ -267,6 +338,9 @@ void Inventory::put_location_raw(const Location &l, const char *old_name, int64_
         }
     }
     if (!rename) return;
+    for (Location &below : locs_) {
+        if (same_name(below.parent, old_name)) copy_name(below.parent, l.name);
+    }
     for (Spool &s : list_) {
         if (same_name(s.location, old_name)) {
             copy_name(s.location, l.name);
@@ -279,9 +353,13 @@ Result Inventory::remove_location(const char *name, int64_t now)
 {
     const int i = location_index(name);
     if (i < 0) return Result::NotFound;
-    char gone[32];
+    char gone[32], above[32];
     copy_name(gone, locs_[i].name);
+    copy_name(above, locs_[i].parent);
     locs_.erase(locs_.begin() + i);
+    for (Location &l : locs_) {
+        if (same_name(l.parent, gone)) copy_name(l.parent, above);
+    }
     for (Spool &s : list_) {
         if (same_name(s.location, gone)) {
             s.location[0] = '\0';
@@ -292,21 +370,46 @@ Result Inventory::remove_location(const char *name, int64_t now)
     return Result::Ok;
 }
 
-bool Inventory::order_locations(JsonArrayConst names)
+Inventory::LocList Inventory::arranged(const LocList &locs, JsonArrayConst names, JsonArrayConst parents)
 {
-    bool changed = false;
-    size_t at = 0;   // the locations before it have their final place
+    LocList out = locs;
+    size_t at = 0, k = 0;   // the locations before `at` have their final place
     for (JsonVariantConst v : names) {
-        const int found = location_index(v | "");
+        const int up = parents[k++] | -1;
+        const int found = index_in(out, v | "");
         if (found < 0 || static_cast<size_t>(found) < at) continue;   // unknown, or named twice
-        const auto to = locs_.begin() + static_cast<long>(at), from = locs_.begin() + found;
-        if (from != to) {
-            std::rotate(to, from, from + 1);
-            changed = true;
+        const auto to = out.begin() + static_cast<long>(at), from = out.begin() + found;
+        std::rotate(to, from, from + 1);
+        if (!parents.isNull()) {
+            const int above = up < 0 ? -1 : index_in(out, names[static_cast<size_t>(up)] | "");
+            copy_name(out[at].parent, above < 0 ? "" : out[static_cast<size_t>(above)].name);
         }
         at++;
     }
-    return changed;
+    return out;
+}
+
+Result Inventory::arrange_locations(JsonArrayConst names, JsonArrayConst parents, bool &changed)
+{
+    changed = false;
+    LocList next = arranged(locs_, names, parents);
+    if (!sound(next)) return Result::Invalid;
+    for (const Location &l : next) {
+        if (l.parent[0] != '\0' && !is_group(l.parent) && count_at(l.parent) > 0) return Result::HasSpools;
+    }
+    sort_tree(next);
+    for (size_t i = 0; i < next.size() && !changed; i++) {
+        changed = strcmp(next[i].name, locs_[i].name) != 0 || strcmp(next[i].parent, locs_[i].parent) != 0;
+    }
+    locs_ = std::move(next);
+    return Result::Ok;
+}
+
+void Inventory::arrange_raw(JsonArrayConst names, JsonArrayConst parents)
+{
+    locs_ = arranged(locs_, names, parents);
+    if (!parents.isNull()) return;
+    for (Location &l : locs_) l.parent[0] = '\0';
 }
 
 size_t Inventory::adopt_locations()
@@ -392,14 +495,14 @@ Inventory::Suggestion Inventory::suggest(uint32_t spool) const
     const Spool *s = find(spool);
     if (s == nullptr) return out;
     auto room = [&](const Location &l) { return l.places == 0 || free_place(l.name, spool) != 0; };
-    if (const Location *home = find_location(s->location); home != nullptr && room(*home)) {
+    if (const Location *home = find_location(s->location); home != nullptr && !is_group(home->name) && room(*home)) {
         out.loc = home;
         out.place = free_place(home->name, spool);
         return out;
     }
     int best = -1;
     for (const Location &l : locs_) {
-        if (!room(l)) continue;
+        if (is_group(l.name) || !room(l)) continue;
         int score = 0;
         for (const Spool &o : list_) {
             if (o.archived || o.id == spool || !same_name(o.location, l.name)) continue;
@@ -426,6 +529,10 @@ Result Inventory::reuse(uint32_t spool, int64_t now)
         s->gross_g = kUnknown;
         s->used_dg = 0;
     }
+    if (is_group(s->location)) {   // others lie below it by now
+        s->location[0] = '\0';
+        s->place = 0;
+    }
     if (s->place != 0 && place_taken(s->location, s->place, s->last_place(), s->id)) s->place = 0;
     s->out = s->location[0] != '\0';
     s->archived = false;
@@ -439,6 +546,7 @@ Result Inventory::store(uint32_t spool, const char *location, uint16_t place, in
     if (s == nullptr) return Result::NotFound;
     const Location *l = find_location(location);
     if (l == nullptr) return Result::NotFound;
+    if (is_group(l->name)) return Result::Group;
     uint16_t p = 0;
     if (l->places > 0) {
         if (place != 0) {
@@ -540,6 +648,10 @@ std::string loc_order_line(const Inventory::LocList &locs)
     doc["op"] = "loc_order";
     JsonArray names = doc["names"].to<JsonArray>();
     for (const Location &l : locs) names.add(text(l.name));
+    if (std::any_of(locs.begin(), locs.end(), [](const Location &l) { return l.parent[0] != '\0'; })) {
+        JsonArray parents = doc["parents"].to<JsonArray>();
+        for (const Location &l : locs) parents.add(index_in(locs, l.parent));
+    }
     std::string out;
     serializeJson(doc, out);
     return out;
@@ -614,7 +726,7 @@ bool apply_log_line(Inventory &inv, std::string_view line)
     }
     if (strcmp(op, "loc_order") == 0) {
         if (!doc["names"].is<JsonArrayConst>()) return false;
-        inv.order_locations(doc["names"].as<JsonArrayConst>());
+        inv.arrange_raw(doc["names"].as<JsonArrayConst>(), doc["parents"].as<JsonArrayConst>());
         return true;
     }
     return false;

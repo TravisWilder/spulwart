@@ -8,6 +8,7 @@ constexpr Route kRoutes[] = {
     {"/api/spools", false, Need::Read},
     {"/api/spools/export", false, Need::Read},
     {"/api/spool/suggest", false, Need::Read},
+    {"/api/spool/history", false, Need::Read},
     {"/api/locations", false, Need::Read},
     {"/api/ams", false, Need::Read},
     {"/api/usage", false, Need::Read},

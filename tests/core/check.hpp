@@ -54,6 +54,7 @@
 #include "core/spool.hpp"
 #include "core/weigh.hpp"
 #include "core/health.hpp"
+#include "core/history.hpp"
 #include "core/improv.hpp"
 #include "core/pbkdf2.hpp"
 #include "core/enough.hpp"

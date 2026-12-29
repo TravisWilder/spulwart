@@ -50,6 +50,8 @@ class Device:
         self.scale = None        # reply of the scale, None = no scale
         self.assigned = []       # spools in slots: {"spool_id", "slot", "name"}
         self.set_result = "sent" # what happens at the printer after saving
+        self.past, self.past_reads = [], []   # history of a spool, and who asked for it
+        self.keeps = False   # True: a changed spool is there with the next look at the inventory
         self.keys = [{"id": 1, "name": "Hausautomation", "write": False, "created": 1767600000, "last_used": 1767700000}]
         self.https = {"enabled": False, "active": False, "host": "spulwart.local"}
         self.update = {"current": "0.0.0", "url": "", "default_url": "https://example.test/releases/latest/download/update.json", "auto": True,
@@ -187,6 +189,10 @@ class Device:
         if path == "/api/drying/history":
             rh = [44 - i % 3 for i in range(200)] + [12] * 24 + [None] * 4 + [24 + i // 20 for i in range(60)]
             return route.fulfill(json={"step_s": 1800, "end": 1800000000, "rh": rh, "heating": [0] * 200 + [1] * 24 + [0] * 64})
+        if path == "/api/spool/history":
+            nr = int(parse_qs(query)["id"][0])
+            self.past_reads.append(nr)
+            return route.fulfill(json={"id": nr, "entries": self.past}) if self.past is not None else route.fulfill(status=404, json={"error": "not_found"})
         if path == "/api/status":
             s = self.status()
             s["printer"]["id"] = nr
@@ -297,6 +303,10 @@ class Device:
             return route.fulfill(json={"count": len(missing)})
         if path == "/api/spool/save":
             in_slot = any(a["spool_id"] == body.get("id") for a in self.assigned)
+            for x in self.spools:
+                if self.keeps and x["id"] == body.get("id"):
+                    x.update(body)
+                    self.generation += 1
             return route.fulfill(json={"id": 9} | body | ({"printer": self.set_result} if in_slot else {}))
         if path.startswith("/api/scale/") and self.scale:
             what = body.get("do")
@@ -323,9 +333,14 @@ class Device:
             return route.fulfill(json={"locations": self.locations, "light": bool(self.light["host"])})
         if path == "/api/location/save":
             self.locations = [l | {k: v for k, v in body.items() if k != "old"} if l["name"] == body.get("old") else l for l in self.locations]
+            if "old" not in body:
+                self.locations.append(body | {"count": 0, "free": body["places"] or -1})
             return route.fulfill(json=body)
         if path == "/api/location/order":
-            self.locations.sort(key=lambda l: body["names"].index(l["name"]))
+            names = body["names"]
+            self.locations.sort(key=lambda l: names.index(l["name"]))
+            for l, up in zip(self.locations, body["parents"]):
+                l["parent"] = names[up] if up >= 0 else ""
             return route.fulfill(json={"ok": True})
         if path == "/api/plug" and req.method == "GET":
             return route.fulfill(json={"plugs": [{"printer": 0, "name": "Drucker", "host": "", "pass_set": self.plug_pass, "units": self.ht} | (self.plug or {})]
@@ -772,6 +787,160 @@ def test_scale(browser):
     expect(page.get_by_text("dann 500 g zeigen")).to_be_visible(timeout=6000)
     page.get_by_role("button", name="Passt", exact=True).click()
     expect(page.get_by_text("dann 500 g zeigen")).to_have_count(0)
+
+
+# Link to the public list of empty weights with pictures: only where an empty weight is missing or estimated.
+def test_empty_list(browser):
+    dev = Device()
+    dev.update["default_url"] = "https://example.test/someone/spulwart/releases/latest/download/update.json"
+    page = open_page(browser, dev, "#inventory")
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    link = page.get_by_role("link", name="Leergewichte mit Bildern (GitHub)")
+    expect(link).to_have_attribute("href", "https://example.test/someone/spulwart/blob/HEAD/docs/de/empty-spools.md")
+    expect(link).to_have_attribute("rel", "noopener noreferrer")   # the other side does not learn the device's address
+    expect(link).to_have_attribute("target", "_blank")             # what was entered stays
+    link.scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-empty-list.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("(() => { const b = document.querySelector('.dlg-body'); return b.scrollWidth - b.clientWidth; })()") <= 0
+    page.get_by_label("Leergewicht", exact=True).fill("212")
+    expect(link).to_have_count(0)
+    page.goto(f"{HOST}/#settings/scale")
+    expect(link).to_be_visible()
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    link.scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-empty-list-phone.png")
+    # Without a public repository there is no link.
+    dev.update["default_url"] = "https://example.test/update.json"
+    page.reload()
+    expect(page.get_by_role("heading", name="Spulenarten")).to_be_visible()
+    pause(page, 1000)
+    expect(link).to_have_count(0)
+
+
+# Pictures of the spool types: chosen from the list on GitHub, shown in the list and in the spool dialog.
+def test_type_photos(browser):
+    dev = Device()
+    dev.update["default_url"] = "https://github.com/someone/spulwart/releases/latest/download/update.json"
+    dev.store["spooltypes"] = {"types": [{"name": "Pappe", "g": 212}]}
+    asked, up = [], {"ok": False}
+    folder = f"{os.path.dirname(os.path.abspath(__file__))}/../docs/img/spools"
+    def github(route):
+        asked.append(route.request)
+        file = route.request.url.removeprefix("https://raw.githubusercontent.com/someone/spulwart/HEAD/docs/img/spools/")
+        if not up["ok"]:
+            route.abort()
+        elif re.fullmatch(r"[a-z-]+\.(jpg|json)", file) and os.path.exists(f"{folder}/{file}"):
+            route.fulfill(path=f"{folder}/{file}", headers={"access-control-allow-origin": "*"})
+        else:
+            route.fulfill(status=404, body="")
+    page = open_page(browser, dev, "#settings/scale")
+    page.route("https://raw.githubusercontent.com/**", github)
+    choose = page.get_by_role("button", name="Bild wählen", exact=True)
+    expect(choose).to_be_visible()
+    pause(page, 1000)
+    assert asked == [], [r.url for r in asked]       # nothing is loaded before it is wanted
+    choose.click()
+    expect(page.get_by_text("Die Bilder auf GitHub sind gerade nicht erreichbar.")).to_be_visible()
+    up["ok"] = True
+    choose.click()                                    # close and open again: next attempt
+    choose.click()
+    pics = page.get_by_role("group", name="Bild wählen").get_by_role("button")
+    expect(pics).to_have_count(5)
+    page.locator(".pics img").last.scroll_into_view_if_needed()
+    page.wait_for_function("[...document.querySelectorAll('.pics img')].every((i) => i.complete && i.naturalWidth > 0)")
+    page.screenshot(path=f"{OUT}/flow-type-photos.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth") <= 390
+    page.screenshot(path=f"{OUT}/flow-type-photos-phone.png")
+    page.set_viewport_size({"width": 1100, "height": 900})
+    # A picture fills in name and weight; another one replaces only what came from a picture
+    name, g = page.get_by_label("Name", exact=True), page.get_by_label("Leergewicht", exact=True)
+    pics.filter(has_text="Giantarm").click()
+    expect(name).to_have_value("Giantarm schwarz 1 kg")
+    expect(g).to_have_value("192")
+    g.fill("195")
+    page.get_by_role("button", name="Anderes Bild").click()
+    pics.filter(has_text="Refill").click()
+    expect(name).to_have_value("Refill-Spule weiß")
+    expect(g).to_have_value("195")
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    expect(page.get_by_text("Spulenart „Refill-Spule weiß“ gespeichert.")).to_be_visible()
+    assert dev.store["spooltypes"]["types"] == [{"name": "Pappe", "g": 212}, {"name": "Refill-Spule weiß", "g": 195, "img": "refill-white"}], dev.store
+    # An existing type gets a picture and keeps its name and weight
+    page.get_by_role("button", name="Bearbeiten: Pappe").click()
+    choose.click()
+    pics.filter(has_text="eSUN").click()
+    expect(name).to_have_value("Pappe")
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    row = page.get_by_role("listitem").filter(has_text="Pappe")
+    link = row.get_by_role("link")
+    expect(link).to_have_attribute("href", "https://raw.githubusercontent.com/someone/spulwart/HEAD/docs/img/spools/esun-abs.jpg")
+    expect(link).to_have_attribute("rel", "noopener noreferrer")
+    expect(row.get_by_role("img", name="Leere Spule: Pappe")).to_be_visible()
+    page.screenshot(path=f"{OUT}/flow-type-list.png")
+    # The spool dialog shows the picture of the type that matches the empty weight
+    page.goto(f"{HOST}/#inventory")
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    empty = page.get_by_label("Leergewicht", exact=True)
+    empty.fill("212")
+    photo = page.get_by_role("dialog").get_by_role("img", name="Leere Spule: Pappe")
+    expect(photo).to_be_visible()
+    photo.scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-type-dialog.png")
+    empty.fill("213")
+    expect(photo).to_have_count(0)
+    # ... and the type can be chosen by its picture there
+    by_photo = page.get_by_role("button", name="Spulenart nach Bild wählen")
+    by_photo.click()
+    tiles = page.get_by_role("group", name="Spulenart nach Bild wählen").get_by_role("button")
+    expect(tiles).to_have_text([re.compile(r"Pappe\s*212 g"), re.compile(r"Refill-Spule weiß\s*195 g")])
+    page.wait_for_function("[...document.querySelectorAll('.pics img')].every((i) => i.complete && i.naturalWidth > 0)")
+    tiles.last.scroll_into_view_if_needed()
+    page.screenshot(path=f"{OUT}/flow-type-by-photo.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("(() => { const b = document.querySelector('.dlg-body'); return b.scrollWidth - b.clientWidth; })()") <= 0
+    by_photo.scroll_into_view_if_needed()
+    page.locator(".dlg-body").evaluate("(b) => b.scrollBy(0, 260)")
+    page.screenshot(path=f"{OUT}/flow-type-by-photo-phone.png")
+    page.set_viewport_size({"width": 1100, "height": 900})
+    tiles.last.click()
+    expect(empty).to_have_value("195")
+    expect(page.get_by_label("Spulenart", exact=True)).to_have_value("t:Refill-Spule weiß")
+    expect(page.get_by_role("dialog").get_by_role("img", name="Leere Spule: Refill-Spule weiß")).to_be_visible()
+    expect(tiles).to_have_count(0)
+    expect(by_photo).to_be_focused()
+    by_photo.click()
+    expect(tiles.last).to_have_attribute("aria-pressed", "true")
+    page.get_by_role("button", name="Schließen", exact=True).click()
+    # Removed again; and GitHub never learns where the request comes from
+    page.goto(f"{HOST}/#settings/scale")
+    page.get_by_role("button", name="Bearbeiten: Pappe").click()
+    page.get_by_role("button", name="Bild entfernen").click()
+    page.get_by_role("button", name="Speichern", exact=True).click()
+    expect(page.get_by_role("listitem").filter(has_text="Pappe").get_by_role("img")).to_have_count(0)
+    assert {"name": "Pappe", "g": 212} in dev.store["spooltypes"]["types"], dev.store
+    assert asked and not [r.url for r in asked if "referer" in r.headers or "cookie" in r.headers]
+    # No type with a picture: nothing to choose by picture
+    dev.store["spooltypes"] = {"types": [{"name": "Pappe", "g": 212}]}
+    page.goto(f"{HOST}/#inventory")
+    page.reload()
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    expect(page.get_by_label("Spulenart", exact=True)).to_be_visible()
+    pause(page, 1000)
+    expect(by_photo).to_have_count(0)
+    page.goto(f"{HOST}/#settings/scale")
+    # A picture that no longer exists leaves no gap, a firmware without a repository offers none
+    dev.store["spooltypes"] = {"types": [{"name": "Alt", "g": 100, "img": "weg"}]}
+    page.reload()
+    old = page.get_by_role("listitem").filter(has_text="Alt")
+    expect(old).to_be_visible()
+    expect(old.get_by_role("link")).to_have_count(0)
+    dev.update["default_url"] = "https://example.test/update.json"
+    page.reload()
+    expect(old).to_be_visible()
+    pause(page, 1000)
+    expect(choose).to_have_count(0)
 
 
 # Opened spools: estimate the empty weight with a ruler, enter it for the whole brand.
@@ -1443,6 +1612,124 @@ def test_delete_in_dialog(browser):
     expect(dialog).to_have_count(0)
     expect(page.get_by_title(re.compile(r"Spule bearbeiten"))).to_have_count(0)
     assert [b["id"] for p, b in dev.posts if p == "/api/spool/delete"] == [1, 3, 2], dev.posts
+
+
+# The number of a spool in Storage and Statistics edits it right there, the page stays (user, 2026-12-29).
+def test_edit_in_place(browser):
+    for tab, name in (("#storage", "Lager"), ("#overview", "Statistik")):
+        dev = Device()
+        dev.locations = [{"name": "Regal A", "places": 12, "tag": ""}]
+        dev.spools[0] |= {"location": "Regal A", "place": 3, "remaining_g": 60, "weigh_needed": False}
+        dev.assigned = [{"spool_id": 1, "slot": 0, "name": "A1"}]
+        dev.set_result, dev.keeps = "sent", True
+        page = open_page(browser, dev, tab)
+        link, dialog = page.get_by_role("link", name="#1", exact=True).first, page.locator("dialog")
+        link.click()
+        expect(dialog.get_by_role("heading", name="Spule 1")).to_contain_text("A1")
+        page.get_by_role("button", name="Abbrechen").click()
+        expect(dialog).to_have_count(0)
+        assert not [p for p, _ in dev.posts if p.startswith("/api/spool")] and page.url.endswith(tab), (dev.posts, page.url)
+        link.click()
+        page.get_by_label("Farbname").fill("Anders")
+        page.screenshot(path=f"{OUT}/flow-edit-{tab[1:]}.png")
+        dialog.get_by_role("button", name="Speichern", exact=True).click()
+        expect(dialog).to_have_count(0)
+        expect(page.get_by_text("Anders").first).to_be_visible()   # at once, not only with the next look at the device
+        expect(page.get_by_text("A1: Die Werte gehen an den Drucker.")).to_be_visible()
+        expect(page.get_by_role("button", name=name, exact=True)).to_have_class(re.compile("active"))
+        assert page.url.endswith(tab), page.url
+        # In a new tab it still opens in the inventory, as the address of a label does.
+        assert link.get_attribute("href") == "#spool=1"
+        link.click()
+        dialog.get_by_role("button", name="Löschen").click()
+        expect(dialog).to_have_count(0)
+        expect(page.get_by_role("link", name="#1", exact=True)).to_have_count(0)
+        assert page.url.endswith(tab), page.url
+
+
+def past(now=None):
+    """History of a spool as the device sends it: the oldest entry first."""
+    at = lambda days, h, m: int(((now or datetime.now(ZoneInfo("America/New_York"))).replace(hour=h, minute=m, second=0, microsecond=0) - timedelta(days=days)).timestamp())
+    a1 = {"slot": 0, "where": "A1", "ams": "AMS-A"}
+    return [
+        {"kind": "created", "time": at(11, 14, 5), "to": "Trockenbox", "left_g": 1000},
+        {"kind": "moved", "time": at(9, 19, 15), "from": "Trockenbox", "to": "Regal", "place": 3},
+        {"kind": "loaded", "time": at(8, 10, 30), "from": "Regal", "from_place": 3} | a1,
+        {"kind": "printed", "time": at(7, 16, 48), "name": "Drache", "delta_g": -211, "left_g": 789} | a1,
+        {"kind": "printed", "time": at(5, 11, 36), "name": "Gehäuse", "failed": True, "layer": 84, "layers": 210, "delta_g": -12, "left_g": 777} | a1,
+        {"kind": "stored", "time": at(2, 18, 20), "to": "Regal", "place": 3},
+        {"kind": "unloaded", "time": at(2, 18, 20), "minutes": 6 * 1440 + 470, "rh_min": 19, "rh_max": 34, "rh_avg": 26} | a1,
+        {"kind": "weighed", "time": at(2, 18, 24), "gross_g": 968, "delta_g": -4, "left_g": 773},
+        {"kind": "loaded", "time": at(1, 8, 52), "from": "Regal", "from_place": 3} | a1,
+        {"kind": "dried", "time": at(1, 10, 2), "minutes": 70, "temp": 45, "too_short": True} | a1,
+        {"kind": "dried", "time": at(1, 21, 40), "minutes": 480, "temp": 45, "rh_before": 34, "rh_after": 22} | a1,
+        {"kind": "printed", "time": at(0, 8, 14), "name": "Halterung", "delta_g": -31.4, "left_g": 742} | a1,
+    ]
+
+
+# What happened to a spool: a tab in its window (user, 2026-12-29).
+def test_history(browser):
+    dev = Device()
+    dev.past = past()
+    page = open_page(browser, dev, "#inventory", viewport={"width": 1000, "height": 860})
+    page.get_by_role("button", name="Neue Spule").click()
+    expect(page.get_by_role("tab")).to_have_count(0)   # nothing has happened to it yet
+    page.get_by_role("button", name="Abbrechen").click()
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    dialog = page.locator("dialog")
+    page.get_by_label("Farbname").fill("Halb getippt")
+    assert dev.past_reads == [], "read although nobody looks at it"
+    dialog.get_by_role("tab", name="Verlauf").click()
+    rows = dialog.locator(".list li")
+    expect(rows).to_have_count(12)
+    expect(rows.nth(0)).to_contain_text("Gedruckt Halterung")
+    expect(rows.nth(0)).to_contain_text("−31 g")
+    expect(rows.nth(0)).to_contain_text("742 g")
+    expect(rows.nth(1)).to_contain_text("8 h bei 45°")
+    expect(rows.nth(1)).to_contain_text("AMS-A · Feuchte 34 → 22 %")
+    expect(rows.nth(2)).to_have_class(re.compile("warn"))
+    expect(rows.nth(4)).to_contain_text("4 g weniger als berechnet")
+    expect(rows.nth(5)).to_contain_text("Eingelagert Regal · Platz 3")   # after it had left the AMS
+    expect(rows.nth(6)).to_contain_text("Feuchte 19 bis 34 %, im Mittel 26 %")
+    expect(rows.locator(".d", has_text=re.compile(r"\d"))).to_have_count(8)   # each day once
+    expect(dialog.get_by_role("button", name="Speichern", exact=True)).to_be_hidden()
+    expect(dialog.get_by_text("Je Spule bleiben etwa die letzten 100 Einträge.", exact=True)).to_be_visible()
+    dialog.screenshot(path=f"{OUT}/flow-history.png")
+    for name, count in (("Verbrauch", 5), ("Trocknen", 3), ("Ort", 6), ("Alles", 12)):
+        dialog.get_by_role("button", name=name, exact=True).click()
+        expect(rows).to_have_count(count)
+    # Another entry meanwhile: shown by itself
+    dev.past.append({"kind": "emptied", "time": dev.past[-1]["time"] + 60, "left_g": 700})
+    dev.generation += 1
+    expect(rows).to_have_count(13, timeout=6000)
+    # What was entered before is still there, also after a look at the history.
+    dialog.get_by_role("tab", name="Angaben").click()
+    expect(page.get_by_label("Farbname")).to_have_value("Halb getippt")
+    expect(dialog.get_by_role("button", name="Speichern", exact=True)).to_be_visible()
+    dialog.get_by_role("tab", name="Verlauf").click()
+    dialog.get_by_role("button", name="Schließen", exact=True).last.click()
+    expect(dialog).to_have_count(0)
+
+    # On a phone nothing sticks out; no entries yet, and a spool that is gone
+    phone = open_page(browser, dev, "#inventory", viewport={"width": 390, "height": 860})
+    phone.get_by_role("button", name="Bearbeiten").first.click()
+    dialog = phone.locator("dialog")
+    dialog.get_by_role("tab", name="Verlauf").click()
+    expect(dialog.locator(".list li")).to_have_count(13)
+    expect(dialog.locator(".list .l").first).to_be_hidden()
+    assert phone.evaluate("(() => { const b = document.querySelector('.dlg-body'); return b.scrollWidth - b.clientWidth; })()") <= 0
+    dialog.screenshot(path=f"{OUT}/flow-history-phone.png")
+    dialog.get_by_role("button", name="Schließen", exact=True).last.click()
+    dev.past = []
+    phone.get_by_role("button", name="Bearbeiten").first.click()
+    dialog.get_by_role("tab", name="Verlauf").click()
+    expect(dialog.get_by_text("Noch keine Einträge.")).to_be_visible()
+    expect(dialog.get_by_text("Aufgezeichnet wird seit Version 0.46.3.")).to_be_visible()
+    dialog.get_by_role("button", name="Schließen", exact=True).last.click()
+    dev.past = None
+    phone.get_by_role("button", name="Bearbeiten").first.click()
+    dialog.get_by_role("tab", name="Verlauf").click()
+    expect(dialog.locator(".msg.err")).to_be_visible()
 
 
 # A stock takes one place per spool, next to each other.
@@ -2148,7 +2435,7 @@ def test_location_order(browser):
     page = open_page(browser, dev, "#storage")
     cards = page.locator(".loc h3")
     expect(cards).to_have_text(["Regal 10", "Kiste", "Regal 2"])
-    page.get_by_role("button", name="Reihenfolge").click()
+    page.get_by_role("button", name="Anordnen").click()
     dialog = page.get_by_role("dialog")
     names = dialog.locator("li .name")
     expect(dialog.get_by_role("button", name="Nach oben: Regal 10")).to_be_disabled()
@@ -2161,7 +2448,7 @@ def test_location_order(browser):
     expect(cards).to_have_text(["Regal 10", "Kiste", "Regal 2"])
     assert not dev.posts, dev.posts
 
-    page.get_by_role("button", name="Reihenfolge").click()
+    page.get_by_role("button", name="Anordnen").click()
     dialog.get_by_role("button", name="Alphabetisch").click()
     expect(names).to_have_text(["Kiste", "Regal 2", "Regal 10"])
     grip, first = dialog.locator(".grip").nth(2).bounding_box(), dialog.locator("li").first.bounding_box()
@@ -2178,11 +2465,113 @@ def test_location_order(browser):
     dialog.get_by_role("button", name="Speichern").click()
     expect(dialog).to_have_count(0)
     expect(cards).to_have_text(["Kiste", "Regal 10", "Regal 2"])
-    assert dev.posts == [("/api/location/order", {"names": ["Kiste", "Regal 10", "Regal 2"]})], dev.posts
+    assert dev.posts == [("/api/location/order", {"names": ["Kiste", "Regal 10", "Regal 2"], "parents": [-1, -1, -1]})], dev.posts
     page.set_viewport_size({"width": 390, "height": 844})
-    page.get_by_role("button", name="Reihenfolge").click()
+    page.get_by_role("button", name="Anordnen").click()
     page.screenshot(path=f"{OUT}/flow-location-order-phone.png")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+# Room, shelf, levels, places: created, dragged into each other, shown as on the shelf at every width.
+def test_location_tree(browser):
+    dev = Device()
+    levels, sides = ("oben", "mitte", "unten"), ("links", "mitte", "rechts")
+    place = lambda name, parent="", **more: {"name": name, "places": 0, "tag": "", "parent": parent, "count": 0, "free": -1} | more
+    upper = [f"Keller Regal oben {b}" for b in sides]
+    dev.locations = [place(n, places=4, count=int(n == upper[0]), free=4 - int(n == upper[0])) for n in upper]
+    dev.locations.append(place("Unter dem Schreibtisch", count=1))
+    dev.spools = [dev.spools[0] | {"location": upper[0], "place": 2, "out": False}, dev.spools[1] | {"location": "Unter dem Schreibtisch", "out": False}]
+    page = open_page(browser, dev, "#storage")
+    dialog = page.get_by_role("dialog")
+
+    # A room and a shelf in it; for what comes next, the button at the shelf suggests name and kind
+    page.get_by_role("button", name="Neuer Ort", exact=True).click()
+    expect(dialog.get_by_label("Liegt in").locator("option")).to_have_count(3)   # nowhere, and those without spools
+    dialog.get_by_label("Name").fill("Keller")
+    dialog.get_by_label("Art").select_option(label="Raum")
+    dialog.get_by_role("button", name="Speichern").click()
+    expect(dialog).to_have_count(0)
+    page.get_by_role("button", name="Neuer Ort", exact=True).click()
+    dialog.get_by_label("Liegt in").select_option("Keller")
+    expect(dialog.get_by_label("Name")).to_have_value("Keller ")
+    dialog.get_by_label("Name").fill("Keller Regal")
+    dialog.get_by_label("Art").select_option(label="Regal")
+    dialog.get_by_role("button", name="Speichern").click()
+    expect(dialog).to_have_count(0)
+    saved = [b for p, b in dev.posts if p == "/api/location/save"]
+    assert [(b["name"], b["parent"], b["kind"]) for b in saved] == [("Keller", "", "room"), ("Keller Regal", "Keller", "shelf")], saved
+    expect(page.get_by_role("group", name="Keller", exact=True).locator("h3").first).to_have_text(re.compile(r"^Keller\s*Raum"))
+    for a in levels:
+        dev.locations.append(place(f"Keller Regal {a}", "Keller Regal", kind="level"))
+        if a != "oben":
+            dev.locations += [place(f"Keller Regal {a} {b}", f"Keller Regal {a}", places=4, free=4) for b in sides]
+    page.reload()
+    page.get_by_role("button", name="Neuer Ort in Keller Regal", exact=True).click()
+    expect(dialog.get_by_label("Name")).to_have_value("Keller Regal ")
+    expect(dialog.get_by_label("Art")).to_have_value("level")
+    dialog.get_by_role("button", name="Abbrechen").click()
+
+    # Drag the first place behind the level "oben" and to the right, which puts it into that one
+    page.set_viewport_size({"width": 1100, "height": 1400})
+    page.get_by_role("button", name="Anordnen").click()
+    names, rows = dialog.locator("li .name"), dialog.locator("li")
+    expect(names).to_have_text([*upper, "Unter dem Schreibtisch", "Keller", "Regal", "oben", "mitte", *sides, "unten", *sides])
+    grip, over = rows.nth(0).locator(".grip").bounding_box(), rows.nth(6).bounding_box()
+    x = grip["x"] + grip["width"] / 2
+    page.mouse.move(x, grip["y"] + grip["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(x, over["y"] + over["height"] / 2, steps=12)
+    page.mouse.move(x + 200, over["y"] + over["height"] / 2, steps=6)
+    page.screenshot(path=f"{OUT}/flow-location-tree-drag.png")
+    page.mouse.up()
+    expect(names.nth(6)).to_have_text("links")
+    # The other two with the buttons: behind the room, into it, into the shelf, up to the level and into that
+    press = lambda way, name: dialog.get_by_role("button", name=f"{way}: {name}", exact=True)
+    for name in upper[1:]:
+        while press("Nach unten", name).is_enabled():
+            press("Nach unten", name).click()
+        for way in ("In den Ort davor", "In den Ort davor", "Nach oben", "Nach oben", "In den Ort davor"):
+            press(way, name).click()
+    expect(names).to_have_text(["Unter dem Schreibtisch", "Keller", "Regal", *(x for a in levels for x in (a, *sides))])
+    expect(press("In den Ort davor", "Keller")).to_be_disabled()   # spools lie under the desk
+    page.screenshot(path=f"{OUT}/flow-location-tree-arrange.png")
+    dialog.get_by_role("button", name="Speichern").click()
+    expect(dialog).to_have_count(0)
+    body = [b for p, b in dev.posts if p == "/api/location/order"][-1]
+    where = {n: body["names"][u] if u >= 0 else "" for n, u in zip(body["names"], body["parents"])}
+    assert where == {"Keller": "", "Keller Regal": "Keller", "Unter dem Schreibtisch": ""} | {f"Keller Regal {a}": "Keller Regal" for a in levels} \
+        | {f"Keller Regal {a} {b}": f"Keller Regal {a}" for a in levels for b in sides}, where
+
+    # Three next to each other at every width, one level per row; on a phone below each other
+    shelf = page.get_by_role("group", name="Keller Regal", exact=True)
+    expect(shelf.locator(".loc h3")).to_have_text([*sides] * 3)
+    expect(shelf.locator("h3").first).to_have_text(re.compile(r"^Regal\s*1 Spule · 35 Plätze frei$"))
+    for width, across in ((760, 3), (1100, 3), (2400, 3), (390, 1)):
+        page.set_viewport_size({"width": width, "height": 1400})
+        for a in levels:
+            cards = page.get_by_role("group", name=f"Keller Regal {a}", exact=True).locator(".loc")
+            tops = {round(cards.nth(i).bounding_box()["y"]) for i in range(3)}
+            assert len(tops) == (1 if across == 3 else 3), (width, a, tops)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
+        page.screenshot(path=f"{OUT}/flow-location-tree-{width}.png")
+    page.set_viewport_size({"width": 1100, "height": 1000})
+
+    # A location with others in it has columns instead of places and a tag
+    page.get_by_role("button", name="Bearbeiten: Keller Regal oben", exact=True).click()
+    expect(dialog.get_by_label("Name")).to_have_value("Keller Regal oben")
+    expect(dialog.get_by_label("Plätze")).to_have_count(0)
+    expect(dialog.get_by_label("Liegt in").locator("option")).to_have_count(11)   # not itself, nothing in it, not where spools lie
+    dialog.get_by_label("Spalten").select_option("2")
+    page.screenshot(path=f"{OUT}/flow-location-group.png")
+    dialog.get_by_role("button", name="Speichern").click()
+    expect(dialog).to_have_count(0)
+    top = page.get_by_role("group", name="Keller Regal oben", exact=True).locator(".loc")
+    y = [top.nth(i).bounding_box()["y"] for i in range(3)]
+    assert y[0] == y[1] < y[2], y
+    # Spools can only be put where nothing is below
+    page.get_by_role("button", name="Inventar", exact=True).click()
+    page.get_by_role("button", name="Bearbeiten").first.click()
+    expect(dialog.get_by_label("Lagerort", exact=True).locator("option")).to_have_count(11)
 
 
 def test_light(browser):

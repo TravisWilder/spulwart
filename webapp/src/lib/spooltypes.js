@@ -1,5 +1,8 @@
-// Spool types: user-defined names with an empty weight, so that it only has to be picked in the
-// spool dialog. Plain JavaScript, tested with node (tests/spooltypes.test.mjs).
+// Spool types: user-defined names with an empty weight and, if wanted, a picture (img: short name in the public
+// list, photos.js), so that it only has to be picked in the spool dialog. Plain JavaScript, tested with node
+// (tests/spooltypes.test.mjs).
+
+import { photoId } from './photos.js';
 
 export const MAX_TYPES = 60;
 const NAME_LEN = 40;
@@ -15,13 +18,17 @@ export function validTypes(d) {
   for (const x of Array.isArray(d?.types) ? d.types : []) {
     const name = typeof x?.name === 'string' ? x.name.trim().slice(0, NAME_LEN) : '';
     const g = grams(x?.g);
-    if (name && g) out.set(name.toLowerCase(), { name, g });
+    const img = photoId(x?.img);
+    if (name && g) out.set(name.toLowerCase(), { name, g, ...(img && { img }) });
   }
   return [...out.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, MAX_TYPES);
 }
 
-// Add or replace (same name, case-insensitive).
-export const withType = (types, t) => validTypes({ types: [...types, t] });
+// Add or replace (same name, case-insensitive). Without `img` a replaced type keeps its picture, '' removes it.
+export function withType(types, t) {
+  const old = types.find((x) => x.name.toLowerCase() === String(t.name ?? '').trim().toLowerCase());
+  return validTypes({ types: [...types, { ...t, img: t.img ?? old?.img }] });
+}
 export const withoutType = (types, name) => types.filter((x) => x.name !== name);
 
 // What the user's own spools already provide: one row per brand, label weight and empty weight.

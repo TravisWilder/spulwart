@@ -3,6 +3,7 @@
 
 #include <cctype>
 #include <cstring>
+#include <iterator>
 #include <strings.h>
 #include <utility>
 
@@ -12,6 +13,30 @@ bool same_name(const char *a, const char *b)
 {
     return a != nullptr && b != nullptr && strcasecmp(a, b) == 0;
 }
+
+namespace {
+
+constexpr const char *kKinds[] = {"", "room", "shelf", "level"};   // LocKind
+
+// Without blanks at both ends. Error: "invalid" or "too_long", nullptr = fine.
+template <size_t N>
+const char *read_name(JsonVariantConst v, char (&to)[N])
+{
+    if (!v.is<const char *>()) return "invalid";
+    const char *src = v.as<const char *>();
+    size_t b = 0, e = strlen(src);
+    while (b < e && src[b] == ' ') b++;
+    while (e > b && src[e - 1] == ' ') e--;
+    if (e - b >= N) return "too_long";
+    for (size_t i = b; i < e; i++) {
+        if (static_cast<unsigned char>(src[i]) < 0x20) return "invalid";
+    }
+    memcpy(to, src + b, e - b);
+    to[e - b] = '\0';
+    return nullptr;
+}
+
+}  // namespace
 
 void to_json(const Location &l, JsonObject o)
 {
@@ -24,6 +49,9 @@ void to_json(const Location &l, JsonObject o)
         o["led_count"] = l.led_count;
         if (l.led_reverse) o["led_reverse"] = true;
     }
+    if (l.parent[0] != '\0') o["parent"] = text(l.parent);
+    if (l.kind != LocKind::None) o["kind"] = kKinds[static_cast<size_t>(l.kind)];
+    if (l.columns > 0) o["columns"] = l.columns;
 }
 
 ParseError from_json(JsonObjectConst in, Location &l)
@@ -31,19 +59,25 @@ ParseError from_json(JsonObjectConst in, Location &l)
     Location t = l;
     JsonVariantConst name = in["name"];
     if (!name.isNull()) {
-        if (!name.is<const char *>()) return {"name", "invalid"};
-        const char *src = name.as<const char *>();
-        size_t b = 0, e = strlen(src);
-        while (b < e && src[b] == ' ') b++;
-        while (e > b && src[e - 1] == ' ') e--;
-        if (e - b >= sizeof(t.name)) return {"name", "too_long"};
-        for (size_t i = b; i < e; i++) {
-            if (static_cast<unsigned char>(src[i]) < 0x20) return {"name", "invalid"};
-        }
-        memcpy(t.name, src + b, e - b);
-        t.name[e - b] = '\0';
+        if (const char *bad = read_name(name, t.name)) return {"name", bad};
     }
     if (t.name[0] == '\0') return {"name", "required"};
+    if (JsonVariantConst parent = in["parent"]; !parent.isNull()) {
+        if (const char *bad = read_name(parent, t.parent)) return {"parent", bad};
+    }
+    if (JsonVariantConst kind = in["kind"]; !kind.isNull()) {
+        const char *k = kind | "?";
+        size_t i = 0;
+        while (i < std::size(kKinds) && strcmp(kKinds[i], k) != 0) i++;
+        if (i == std::size(kKinds)) return {"kind", "invalid"};
+        t.kind = static_cast<LocKind>(i);
+    }
+    if (JsonVariantConst columns = in["columns"]; !columns.isNull()) {
+        if (!columns.is<long>()) return {"columns", "invalid"};
+        const long n = columns.as<long>();
+        if (n < 0 || n > kMaxColumns) return {"columns", "range"};
+        t.columns = static_cast<uint8_t>(n);
+    }
 
     JsonVariantConst places = in["places"];
     if (!places.isNull()) {

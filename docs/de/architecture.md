@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.46.0; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.46.6; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -29,7 +29,7 @@ Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) 
 | Compiler | GCC 15.2, auf Geschwindigkeit optimiert (`-O2`) |
 | Touch-Oberfläche | LVGL 9 |
 | Weboberfläche | Svelte 5, eine einzige Datei in der Firmware, dazu die Schrift Inter für Systeme ohne die von Apple |
-| Größe des Images | rund 2,7 MB, 41 Prozent der Partition sind noch frei |
+| Größe des Images | rund 2,7 MB, 40 Prozent der Partition sind noch frei |
 
 ## Das Firmware-Image
 
@@ -53,7 +53,7 @@ Die 16 MB Flash sind so aufgeteilt:
 | `phy_init` | `0x1b000` | 4 KB | Reserviert für Abgleichdaten des WLAN |
 | `ota_0` | `0x20000` | 4,5 MB | Firmware, erster Platz |
 | `ota_1` | `0x4a0000` | 4,5 MB | Firmware, zweiter Platz |
-| `storage` | `0x920000` | 6,9 MB | Inventar, Verlauf der Luftfeuchte (LittleFS) |
+| `storage` | `0x920000` | 6,9 MB | Inventar, Verlauf je Spule und der Luftfeuchte (LittleFS) |
 
 ### Was den Platz belegt
 
@@ -64,7 +64,7 @@ Die 16 MB Flash sind so aufgeteilt:
 | WLAN (von Espressif vorkompiliert) und WPA | 342 KB | 13 % |
 | Verschlüsselung und Zertifikate (Mbed TLS) | 208 KB | 8 % |
 | FreeRTOS, Treiber und Systemstart | 194 KB | 7 % |
-| Eingebettete Dateien: Web-App mit Schrift, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 239 KB | 9 % |
+| Eingebettete Dateien: Web-App mit Schrift, Lizenztexte, Beschreibung der Schnittstelle, Symbol | 259 KB | 9 % |
 | Textkonstanten aller Teile, vom Linker zusammengelegt | 146 KB | 5 % |
 | Dateisysteme, Einstellungsspeicher, Flash und SD-Karte | 128 KB | 5 % |
 | TCP/IP und mDNS | 125 KB | 5 % |
@@ -184,6 +184,7 @@ Oft gibt es an beiden Stellen Dateien mit demselben Namen: `core/plug.hpp` kennt
 | `autodry` | Automatisch trocknen: Luftfeuchte aufzeichnen, nach der Freigabe oder nach Zeitplan zu feuchte AMS trocknen, dafür Steckdosen schalten. Läuft im Task `printer` |
 | `care` | Trocknung je Spule: erkennt, wann ein AMS lange genug geheizt hat, und zählt die Zeit in trockener Luft |
 | `inventory` | Spulen und Lagerorte im Arbeitsspeicher und im Flash |
+| `history` | Verlauf je Spule: sammelt die Einträge aller Module im PSRAM, der Task `store` schreibt sie |
 | `nfc`, `scale` | Leser und Waage. `core/weigh` entscheidet, ob ein Gewicht zur Spule passt, `core/health` erkennt Störungen von Leser und Waage |
 | `spooltypes` | Eigene Spulenarten und bekannte Leergewichte |
 | `plug`, `light`, `ha`, `labels` | Steckdose, Regallicht, Home Assistant, Etiketten an Home Assistant |
@@ -212,7 +213,7 @@ Touch-Oberfläche, Leser und Waage laufen auf Kern 1, das WLAN und die meisten N
 | LVGL | 1 | 4 | 12 KB | Touch-Oberfläche |
 | `nfc` | 1 | 4 | 6 KB, PSRAM | Leser |
 | `scale` | 1 | 4 | 8 KB, PSRAM | Waage, 10 Werte je Sekunde |
-| `store` | 1 | 2 | 4 KB | Inventar in den Flash schreiben |
+| `store` | 1 | 2 | 4 KB | Inventar und Verlauf in den Flash schreiben |
 | `usage` | 1 | 1 | 8 KB, PSRAM | Druckdateien, ein Task je Drucker |
 | `printer` | 0 | 5 | 6 KB | Verbindung, ein Task je Drucker |
 | MQTT | beliebig | 5 | 10 KB | Berichte empfangen, ein Task je Drucker |
@@ -246,11 +247,12 @@ ESP-IDF bringt eigene Tasks für WLAN, TCP/IP und Zeitgeber mit.
 | NVS, Bereiche `ams`, `usage`, `scale` | Zuordnung der Fächer, laufender Druck, Kalibrierung | Schlüssel und Wert |
 | `/data/spools.jsonl` | Inventar, letzter vollständiger Stand | JSON-Zeilen |
 | `/data/spools.log` | Änderungen seitdem | JSON-Zeilen |
+| `/data/hist/` | Verlauf, eine Datei je Spule, höchstens 4 KB; in keiner Sicherung enthalten | Binär |
 | `/data/web_*.json` | Gemerkte Ansichten, Slicer-Profile und Spulenarten der Web-App | JSON |
 | SD-Karte, `spulwart/config.bak` | Sicherung der Einstellungen, verschlüsselt | JSON |
 | SD-Karte, `spulwart/inventory.jsonl` | Sicherung des Inventars, lesbar | JSON-Zeilen |
 
-Jede Änderung am Inventar hängt zuerst eine Zeile an das Protokoll an. Nach 200 Zeilen schreibt Spulwart einen neuen vollständigen Stand und leert das Protokoll. Fällt dazwischen der Strom aus, sind der letzte Stand und das Protokoll noch da. Möglich sind bis zu 2000 Spulen und 100 Lagerorte.
+Jede Änderung am Inventar hängt zuerst eine Zeile an das Protokoll an. Nach 200 Zeilen schreibt Spulwart einen neuen vollständigen Stand und leert das Protokoll. Fällt dazwischen der Strom aus, sind der letzte Stand und das Protokoll noch da. Möglich sind bis zu 1000 Spulen und 100 Lagerorte.
 
 ## Verbindungen im Netz
 
@@ -290,7 +292,7 @@ Ins Internet führen nur die Uhrzeit und das Update: Einmal am Tag fragt das Ger
 
 ## Web-App
 
-- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 546 KB. Gepackt belegt sie 173 KB im Image, und so liefert das Gerät sie auch aus.
+- **Eine Datei:** Vite packt Skript und Stil in eine einzige HTML-Datei von rund 587 KB. Gepackt belegt sie 187 KB im Image, und so liefert das Gerät sie auch aus.
 - **Nichts von außen:** keine Schriften, Skripte oder Bilder von anderen Servern; auch die Schrift der Web-App kommt vom Gerät.
 - **Aktuelle Werte:** Die Seite fragt sie regelmäßig ab, je nach Seite alle 1 bis 5 Sekunden, und pausiert, solange sie verdeckt ist. WebSockets gibt es nicht.
 - **Schnittstelle:** JSON unter `/api/`. Der Teil, der eigenen Programmen offensteht, ist als OpenAPI 3.1 beschrieben; herunterladen kannst du die Beschreibung vom Gerät unter `/api/openapi.json`.

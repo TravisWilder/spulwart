@@ -188,7 +188,7 @@ Im Browser geht dasselbe unter **Einstellungen → Waage**. Steht später bei le
 
 ## 6 Lagerorte anlegen
 
-Im Browser unter **Lager → Neuer Ort**. Ein Regal bekommt so viele Plätze, wie es Fächer hat; eine Kiste bekommt 0 Plätze und hat dann keine Nummern. Neue Orte stehen am Ende; unter **Lager → Reihenfolge** ordnest du sie, wie du willst.
+Im Browser unter **Lager → Neuer Ort**. Ein Regal bekommt so viele Plätze, wie es Fächer hat; eine Kiste bekommt 0 Plätze und hat dann keine Nummern. Neue Orte stehen am Ende; unter **Lager → Anordnen** ordnest du sie, wie du willst.
 
 Mit einem NFC-Tag für den Ort räumst du viele Spulen auf einmal ein: erst den Tag des Orts an den Leser des Geräts halten, dann eine Spule nach der anderen. Jede bekommt ihren eigenen oder den nächsten freien Platz. **Fertig** beendet das Einräumen, sonst endet es 60 Sekunden nach dem letzten Scan.
 
@@ -203,6 +203,23 @@ Mit einem NFC-Tag für den Ort räumst du viele Spulen auf einmal ein: erst den 
 Ohne Tag geht es auch: Spule scannen, am Display **Einlagern** antippen und den Ort wählen.
 
 ![Karte des Lagerorts Regal mit belegten und freien Plätzen.](img/d-location.png)
+
+### Räume, Regale und Ebenen
+
+Orte lassen sich ineinander legen. Ein Beispiel mit einem Regal im Keller, das auf jeder Ebene links, in der Mitte und rechts Platz hat:
+
+1. Lege den Raum an: **Lager → Neuer Ort**, Name „Keller“, Art **Raum**.
+2. Lege das Regal an: Name „Keller Regal“, **Liegt in** „Keller“, Art **Regal**. Über das Plus neben einem Ort kommt der nächste gleich dort hinein.
+3. Lege in das Regal die Ebenen und in jede Ebene ihre Orte.
+4. Gibt es die Orte schon, öffne **Lager → Anordnen**. Ziehen nach oben oder unten ändert die Reihenfolge, nach rechts oder links, worin ein Ort liegt. Die Pfeile können dasselbe. Was in einem Ort liegt, kommt mit.
+
+Gut zu wissen:
+
+- **Spulen** liegen nur in Orten, die nicht weiter unterteilt sind. In einen Ort mit Spulen lässt sich nichts hineinlegen.
+- **Namen** kommen nur einmal vor. Auf der Lagerseite entfällt der Teil, den der Ort darüber schon nennt: „Keller Regal links“ in „Keller Regal“ heißt dort „links“. Überall sonst steht der ganze Name.
+- **Umbenennen** ändert nur diesen einen Ort. Heißt das Regal danach anders als am Anfang der Namen darin, stehen diese wieder vollständig da.
+- **Spalten:** Zwei bis vier Orte stehen von selbst in einer Reihe. Mit dem Stift am Ort darüber legst du eine andere Zahl fest.
+- **Löschen:** Die Orte darin rücken eine Stufe nach oben, ihre Spulen bleiben, wo sie sind.
 
 ## 7 Spulen anlegen
 
@@ -255,6 +272,7 @@ Was auf einer angebrochenen Spule noch drauf ist, weiß Spulwart erst, wenn es i
 
 - **Du hast schon eine leere Spule dieser Marke gewogen:** Spulwart schlägt deren Leergewicht vor, ein Tipp genügt.
 - **Du hast noch keine leere:** Wähle **Später**. Sobald die erste Spule der Marke leer ist und du sie mit **Spule ist leer** wiegst, bietet Spulwart an, das Leergewicht bei allen anderen nachzutragen. Im Browser steht das Angebot über dem Inventar.
+- **Du erkennst sie auf einem Bild:** In der [Liste leerer Spulen](empty-spools.md) stehen Leergewichte mit Fotos. Fehlt einer Spule das Leergewicht, führt im Browser ein Link dorthin. Unter **Einstellungen → Waage → Spulenarten** kannst du einer Art eines dieser Bilder geben; Name und Leergewicht werden dabei mit eingetragen. Im Fenster der Spule zeigt **Spulenart nach Bild wählen** deine Arten dann als Bilder zum Antippen.
 - **Du willst es gleich wissen:** Öffne die Spule im Browser und wähle **Mit dem Lineal schätzen**. Miss den Durchmesser von Rand, Filament und Kern; Spulwart sagt dir auch, wie weit es danebenliegen kann. Am genauesten wird es mit einer fast leeren Spule.
 
 Geschätzte Werte tragen das Zeichen „≈“. Ein gewogenes Leergewicht ersetzt sie.
@@ -386,6 +404,20 @@ Spulwart liest aus der Druckdatei, wie viel Gramm jedes Filament braucht, und zi
 - Oder wähle in Bambu Studio **Senden** mit dem Ziel „Extern“ und starte den Druck danach.
 
 Findet Spulwart keine Datei, markiert es die beteiligten Spulen mit „bitte wiegen“. Einmal auflegen, und der Rest stimmt wieder. Brichst du einen Druck ab, zählt die erreichte Schicht.
+
+### Der Verlauf einer Spule
+
+_(am Gerät noch nicht geprüft)_
+
+Öffne eine Spule im Browser und wähle **Verlauf**. Das Neueste steht oben:
+
+- **Verbrauch:** jeder Druck mit Gramm und AMS-Fach, auch wenn er abgebrochen wurde, dazu jede Wägung und wie weit sie von der Rechnung abweicht.
+- **Trocknen:** Dauer, Temperatur und die Feuchte im AMS vorher und nachher. Ein Trocknen, das zu früh endete oder bei dem das AMS nicht warm genug wurde, steht auch da; es zählt nicht als getrocknet.
+- **Ort:** angelegt, umgelagert, ins AMS und wieder heraus. Zu jedem Aufenthalt im AMS gehört, wie feucht es dort war. Dauert er länger als eine Woche, kommt jede Woche ein Eintrag dazu.
+
+![Verlauf einer Spule: Drucke, Wägungen, Trocknen und Ortswechsel mit Datum und Rest.](img/w-history.png)
+
+Je Spule bleiben etwa die letzten 100 Einträge. Aufgezeichnet wird ab Version 0.46.3, frühere Ereignisse fehlen. Der Verlauf liegt nur im Gerät: Er ist nicht Teil der Sicherung und verschwindet, wenn du die Spule löschst.
 
 ## 10 Steckdose und andere Zusätze
 
