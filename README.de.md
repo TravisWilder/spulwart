@@ -4,7 +4,7 @@
 
 Spulwart führt Buch über dein Filament: ein kleines Display mit NFC-Leser und Waage, das neben dem 3D-Drucker steht. Es weiß, welche Spule in welchem AMS-Fach steckt, wie viel noch drauf ist und wo sie hingehört, wenn du sie herausnimmst.
 
-![Display von Spulwart: Der Drucker druckt, 64 Prozent, Schicht 212 von 331, fertig um 18:45. Darunter zwei AMS mit Nummer und Restgewicht jeder Spule.](docs/de/img/d-printing.png)
+![Display von Spulwart: Der Drucker druckt, 64 Prozent, Schicht 212 von 331, fertig um 18:45. Darunter zwei AMS mit Material und Restgewicht jeder Spule.](docs/de/img/d-printing.png)
 
 - **[Anleitung](docs/de/guide.md):** verdrahten, aufspielen, einrichten und im Alltag benutzen
 - **[Ablauf nach dem Scannen](docs/de/scan-flow.md):** jede Karte am Display, jede Eingabe und wohin sie führt
@@ -34,14 +34,15 @@ Am Rechner und am Telefon siehst du den Drucker, bearbeitest Spulen und suchst i
 
 ## Was Spulwart übernimmt
 
-- **[Inventar](docs/de/features.md#inventar):** Jede Spule mit Material, Marke, Farbe, Gewicht, Platz und Notiz. Suche mit Filtern, eigene Ansichten, Tabelle für Excel.
+- **[Inventar](docs/de/features.md#inventar):** Jede Spule mit Material, Marke, Farbe, Gewicht, Platz, Notiz und Verlauf. Suche mit Filtern, eigene Ansichten, Tabelle für Excel.
 - **[NFC-Tags](docs/de/features.md#nfc-tags):** Ein Tag je Spule genügt zum Wiederfinden. Das Telefon öffnet mit demselben Tag die Seite der Spule.
 - **[Waage](docs/de/features.md#waage):** Spule auflegen, Rest ablesen. Das Leergewicht bestimmt Spulwart bei einer vollen Spule selbst.
-- **[Lagerorte](docs/de/features.md#lagerorte):** Regale mit nummerierten Plätzen und Kisten ohne Nummern. Beim Einlagern kommt ein Vorschlag.
+- **[Lagerorte](docs/de/features.md#lagerorte):** Regale mit Ebenen und nummerierten Plätzen, Kisten ohne Nummern. Beim Einlagern kommt ein Vorschlag.
 - **[Drucker und AMS](docs/de/features.md#drucker-und-ams):** Fortschritt, Restzeit, Temperatur und Feuchte der AMS, Meldungen des Druckers mit QR-Code zur Beschreibung.
+- **[Trocknen](docs/de/guide.md#automatisch-trocknen):** Spulwart beobachtet die Feuchte in jedem AMS und trocknet, was zu feucht ist, nach deiner Freigabe oder nach Zeitplan.
 - **[Steckdose](docs/de/features.md#steckdose):** Drucker über einen Shelly einschalten und nach dem Druck von selbst ausschalten, sobald die Düse kalt ist.
 - **[Anbindung](docs/de/features.md#anbindung):** Home Assistant über MQTT, Zugriffsschlüssel für eigene Programme, Beschreibung der Schnittstelle als OpenAPI.
-- **[Sicherung und Update](docs/de/features.md#sicherung-und-update):** Einstellungen und Inventar landen von selbst auf der SD-Karte. Neue Firmware kommt über den Browser.
+- **[Sicherung und Update](docs/de/features.md#sicherung-und-update):** Einstellungen und Inventar landen von selbst auf der SD-Karte. Neue Firmware meldet das Gerät, installiert wird sie erst auf deinen Klick.
 
 ## Was du dafür brauchst
 
@@ -58,7 +59,7 @@ Ein fertiges Display-Modul, zwei kleine Platinen und eine Wägezelle. Leser und 
 
 ## Bleibt im eigenen Netz
 
-Spulwart spricht direkt mit dem Drucker, nicht mit einer Cloud. Ins Internet geht es nur für die Uhrzeit und, falls du eine eigene Update-Quelle einträgst, für die Suche nach neuer Firmware.
+Spulwart spricht direkt mit dem Drucker, nicht mit einer Cloud. Ins Internet geht das Gerät nur für die Uhrzeit und für neue Firmware: Einmal am Tag fragt es bei GitHub nach, das lässt sich abschalten. Benutzt du die Bilder leerer Spulen, lädt dein Browser sie ebenfalls von GitHub.
 
 ## Stand der Dinge
 
@@ -77,7 +78,7 @@ Das Ergebnis ist `firmware/build/spulwart.bin`. Der erste Aufruf lädt das Image
 ## Aufspielen
 
 - **Das erste Mal über USB:** im Browser auf der [Installationsseite](https://traviswilder.github.io/spulwart/) _(am Gerät noch nicht geprüft)_ oder auf der Kommandozeile, siehe [Schritt 2 der Anleitung](docs/de/guide.md#2-firmware-aufspielen).
-- **Danach** im Browser unter Einstellungen → Update, mit der `.bin`-Datei von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder deiner eigenen `firmware/build/spulwart.bin`. Auf der Kommandozeile: `tools/upload_ota.sh <Datei>`.
+- **Danach** im Browser unter Einstellungen → Update: Das Gerät holt die neue Version selbst, oder du lädst eine Datei hoch, die `.bin` von der [Release-Seite](https://github.com/TravisWilder/spulwart/releases) oder deine eigene `firmware/build/spulwart.bin`. Auf der Kommandozeile: `tools/upload_ota.sh <Datei>`.
 
 ## Testen
 
@@ -91,7 +92,7 @@ Baut und prüft alles parallel: Logik und Display am PC, die Weboberfläche, die
 
 | Pfad | Inhalt |
 |---|---|
-| `docs/` | Anleitung, Funktionen und technischer Aufbau auf Deutsch und Englisch, mit Bildern |
+| `docs/` | Anleitung, Funktionen, leere Spulen und technischer Aufbau auf Deutsch und Englisch, mit Bildern |
 | `firmware/main/` | Anwendung: Netz, Drucker, AMS, NFC, Waage, Verbrauch, Web-Schnittstelle, Display |
 | `firmware/components/core/` | Logik ohne Zugriff auf die Hardware, läuft auch in den Tests |
 | `firmware/components/board/` | Hardware-Schicht, alle Pin-Nummern |

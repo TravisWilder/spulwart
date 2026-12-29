@@ -1,6 +1,7 @@
 // Texts of the web app in German and English. The code contains only keys.
 const T = {
   de: {
+    rh_limits: "Ziel {g} %, zu feucht ab {l} %",
     type_by_photo: "Spulenart nach Bild wählen",
     photo_of: "Leere Spule: {name}",
     photo_open: "Bild groß öffnen (GitHub)",
@@ -1094,6 +1095,7 @@ const T = {
     jobs: { IDLE: 'bereit', PREPARE: 'Vorbereitung', RUNNING: 'druckt', PAUSE: 'pausiert', FINISH: 'fertig', FAILED: 'bereit', SLICING: 'slict' },
   },
   en: {
+    rh_limits: "Target {g} %, too damp from {l} %",
     type_by_photo: "Choose the spool type by picture",
     photo_of: "Empty spool: {name}",
     photo_open: "Open the picture (GitHub)",

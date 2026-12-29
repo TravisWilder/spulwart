@@ -2,7 +2,7 @@
 
 # Technical overview
 
-What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.46.6; sizes are rounded and shift a little with every version.
+What is inside the firmware image, which libraries it uses and how the source code is organized. As of version 0.46.9; sizes are rounded and shift a little with every version.
 
 Source code, tests and documentation were created with the help of artificial intelligence (AI).
 
@@ -226,7 +226,7 @@ The touch interface, reader and scale run on core 1, Wi-Fi and most network serv
 | `improv` | any | 3 | 5 KB | Wi-Fi over USB, only until a network is stored |
 | `care` | 0 | 1 | 6 KB, PSRAM | Drying per spool, one look per minute |
 | `backup` | 0 | 2 | 6 KB | SD card, only if one is inserted |
-| `ota`, `updater` | 0 | 4 | 8 KB | Only during an update or the daily search for one |
+| `ota`, `updater` | 0, the search any | 4, while connecting 0 | 8 KB | Only during an update or the daily search for one |
 
 ESP-IDF adds its own tasks for Wi-Fi, TCP/IP and timers.
 

@@ -2,6 +2,7 @@
   // The printer on the status page: header with plugs, the running print, messages, AMS with their spools, automatic drying.
   import { t, tJob, fmt, ui } from '../lib/i18n.svelte.js';
   import { api } from '../lib/api.svelte.js';
+  import { dampness } from '../lib/autodry.js';
   import { fetchSpools } from '../lib/live.svelte.js';
   import { leftText } from '../lib/dry.js';
   import { forgetGone, hide, isHidden, showAgain } from '../lib/hidden.svelte.js';
@@ -81,8 +82,7 @@
   // Colors as on the printer: red only for errors, orange for warnings.
   const hmsClass = (l) => (l === 'fatal' ? 'bad' : l === 'serious' ? 'warn' : '');
 
-  const climate = (u) => [u.temp_c !== undefined ? fmt(u.temp_c, 1) + ' °C' : '',
-    u.humidity_pct !== undefined ? u.humidity_pct + ' %' : u.humidity_level !== undefined ? 'H' + u.humidity_level : ''].filter(Boolean).join(' · ');
+  const humidity = (u) => (u.humidity_pct !== undefined ? u.humidity_pct + ' %' : u.humidity_level !== undefined ? 'H' + u.humidity_level : '');
 
   const groups = $derived([
     ...printer.units.map((u) => ({ key: u.id, name: unitName(u.id), trays: u.trays, unit: u })),
@@ -99,7 +99,9 @@
 
 {#snippet head({ unit: u })}
   {#if u}
-    <span class="hint">{climate(u)}</span>
+    {const damp = $derived(dampness(printer, u))}
+    <span class="hint">{u.temp_c !== undefined ? fmt(u.temp_c, 1) + ' °C' : ''}{u.temp_c !== undefined && humidity(u) ? ' · ' : ''}<span
+      class={['rh', damp?.level]} title={damp ? t('rh_limits', { g: damp.goal, l: damp.limit }) : undefined}>{humidity(u)}</span></span>
     {#if u.dry && online}
       <button type="button" class={['sec', 'small', 'dry', u.dry.left_min && 'on']} title={t('dry_open', { u: unitName(u.id) })} onclick={() => (dryUnit = u.id)}>
         <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1.5c2.4 3 4.4 5.5 4.4 8.1a4.4 4.4 0 0 1-8.8 0C3.6 7 5.6 4.5 8 1.5z"/></svg>
@@ -196,6 +198,8 @@
   .job .meter { height: 6px; margin: 6px 0 4px; }
   .job-foot { display: flex; gap: 6px 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .job-meta { font-variant-numeric: tabular-nums; }
+  .rh.warn { color: var(--warn); }
+  .rh.bad { color: var(--bad); font-weight: 600; }
   .dry { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .dry svg { width: 12px; height: 12px; color: var(--acc); }
   .dry.on, .dry.on svg { color: var(--warn); }

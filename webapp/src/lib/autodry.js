@@ -5,7 +5,8 @@
 const inPhase = (printer, ...phases) => (printer.units ?? []).filter((u) => phases.includes(u.auto?.phase));
 
 // Everything the notice shows; null = off, not connected (unless there is a schedule) or no AMS to watch.
-// quiet: nothing needs the user, pending names the AMS that are too damp but not for long enough yet.
+// quiet: nothing needs the user, pending names the AMS that are too damp but not for long enough yet, damp the
+// others whose humidity is red (dampness): with a small margin the schedule dries them before a suggestion comes.
 export function autoState(printer) {
   const a = printer.dry_auto;
   const online = printer.link === 'online';
@@ -20,7 +21,8 @@ export function autoState(printer) {
   const active = s.queued.length > 0 || s.heating.length > 0;
   const pending = (printer.units ?? []).filter((u) => online && u.auto?.due_at);
   if (!active && !s.due.length && !s.cooling.length && !s.stuck.length) {
-    return a.plan || (printer.units ?? []).some((u) => u.auto?.goal > 0) ? { quiet: true, pending } : null;
+    const damp = (printer.units ?? []).filter((u) => online && !pending.includes(u) && dampness(printer, u)?.level === 'bad');
+    return a.plan || (printer.units ?? []).some((u) => u.auto?.goal > 0) ? { quiet: true, pending, damp } : null;
   }
   // Why nothing is running although something is approved
   let wait = '';
@@ -28,6 +30,17 @@ export function autoState(printer) {
     wait = a.wait_window ? 'window' : !online ? 'offline' : !a.ready ? 'busy' : s.queued.every((u) => u.dry?.why) ? 'blocked' : 'soon';
   }
   return { ...s, quiet: false, pending, active, wait };
+}
+
+// How damp an AMS is, for the color of its humidity: '' up to the target, 'warn' above it, 'bad' from the limit on.
+// The limit is the one of the schedule if that dries by itself, otherwise the one from which drying is suggested.
+// null = not watched (switched off, no spool inserted, "never dry") or no percentage reported.
+const DUE_MARGIN = 10;   // core::autodry::kMargin on the device
+export function dampness(printer, unit) {
+  const a = printer.dry_auto, goal = unit.auto?.goal, rh = unit.humidity_pct;
+  if (!a?.on || !(goal > 0) || rh === undefined) return null;
+  const limit = goal + (a.plan === 'auto' ? a.margin : DUE_MARGIN);
+  return { level: rh >= limit ? 'bad' : rh > goal ? 'warn' : '', goal, limit };
 }
 
 // --- Schedule. Times in minutes since midnight, days: bit 0 = Monday (core::night::Plan on the device).

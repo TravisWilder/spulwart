@@ -2,7 +2,7 @@
 
 # Alle Funktionen
 
-Stand Version 0.46.6. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
+Stand Version 0.46.9. Was mit _(am Gerät noch nicht geprüft)_ gekennzeichnet ist, ist fertig gebaut und am PC getestet, hat sich aber noch nicht am echten Gerät bewährt.
 
 **Inhalt**
 
@@ -32,7 +32,7 @@ Alles, was du mit der Spule in der Hand brauchst.
 - **Reicht die Spule?** Braucht der Druck mehr, als auf der Spule ist, steht das über den Fächern, mit dem gleichen Filament, das noch im AMS liegt. _(am Gerät noch nicht geprüft)_
 - **Spule über ihre Nummer:** **Nr.** öffnet ein Ziffernfeld, für Spulen ohne Tag.
 - **Ruhezustand:** Das Display geht nach 1, 5 oder 15 Minuten aus oder nie, im Browser feiner einstellbar. Kurz vorher wird es dunkler. Ein Tag, eine aufgelegte Spule oder ein Fehler am Drucker schaltet es ein.
-- **Einstellungen:** Eine Seite für Display, Waage und Leser, Netzwerk und Firmware, jede mit ihrem Zustand. Dort startest du auch ein Update und verbindest das WLAN neu. _(am Gerät noch nicht geprüft)_
+- **Einstellungen:** Je eine Seite für Display, Waage, Netzwerk und Gerät. Unter **Netzwerk** verbindest du das WLAN neu, unter **Gerät** startest du ein Update. _(am Gerät noch nicht geprüft)_
 - **Helligkeit und Drehung:** 20, 50, 80 oder 100 Prozent, im Browser stufenlos. Für den Einbau über Kopf lässt sich das Bild um 180 Grad drehen.
 - **Sprache:** Deutsch und Englisch, am Gerät und im Browser.
 
@@ -50,11 +50,11 @@ Im Browser unter **Inventar**.
 - **Suche und Filter:** Freitext oder genaue Bedingungen: `material:PETG rest<200g`, `farbe:rot`, `ist:wiegen`, `getrocknet>90t`, `ohne:ort`, mit Minus davor für „nicht“.
 - **Spalten und Ansichten:** 22 Spalten zur Wahl. **Ort** zeigt, wo die Spule gerade ist: ihr AMS-Fach oder ihren Lagerort. **Lagerort** gibt es auch als eigene Spalte. Filter und Sortierung lassen sich als Ansicht merken und gelten in jedem Browser.
 - **Bis zu 1000 Spulen:** So viele passen in den Speicher, aufgebrauchte zählen mit, bis du sie löschst.
-- **Nummern:** Jede Spule bekommt eine eigene Nummer. Auf Wunsch vergibt Spulwart die Nummern gelöschter Spulen wieder, damit sie auf Etiketten kurz bleiben: Einstellungen → Allgemein → Spulen. _(am Gerät noch nicht geprüft)_
+- **Nummern:** Jede Spule bekommt eine eigene Nummer. Auf Wunsch vergibt Spulwart die Nummern gelöschter Spulen wieder, damit sie auf Etiketten kurz bleiben: Einstellungen → Allgemein → Spulen.
 - **Seiten:** 20 Spulen je Seite, auf Wunsch 50, 100 oder alle. Suche, Filter, Sortierung, Etiketten und Tabelle gelten immer für alle Seiten. Der Browser holt nur, was sich geändert hat.
-- **Trocknung je Spule:** Spulwart merkt sich, wann eine Spule zuletzt getrocknet wurde. Heizt ein AMS lange genug, trägt es das für alle Spulen darin selbst ein, egal wer das Trocknen gestartet hat. Eine Ampel zeigt je nach Material, wann es wieder Zeit ist. Trockene Lagerorte und ein AMS mit wenig Feuchte strecken die Frist. _(am Gerät noch nicht geprüft)_
-- **Zuletzt benutzt:** Der letzte gezählte Druck jeder Spule. `benutzt>180t` findet, was lange liegt. _(am Gerät noch nicht geprüft)_
-- **Vorrat:** Mehrere gleiche, unbenutzte Spulen stehen in einer Zeile. **Abteilen** macht daraus eine einzelne Spule. An einem Ort mit Plätzen belegt ein Vorrat einen Platz je Spule, nebeneinander, etwa 9–12. _(am Gerät noch nicht geprüft)_
+- **Trocknung je Spule:** Spulwart merkt sich, wann eine Spule zuletzt getrocknet wurde. Heizt ein AMS lange genug, trägt es das für alle Spulen darin selbst ein, egal wer das Trocknen gestartet hat. Eine Ampel zeigt je nach Material, wann es wieder Zeit ist. Trockene Lagerorte und ein AMS mit wenig Feuchte strecken die Frist; nur das ist _am Gerät noch nicht geprüft_.
+- **Zuletzt benutzt:** Der letzte gezählte Druck jeder Spule. `benutzt>180t` findet, was lange liegt.
+- **Vorrat:** Mehrere gleiche, unbenutzte Spulen stehen in einer Zeile. **Abteilen** macht daraus eine einzelne Spule. An einem Ort mit Plätzen belegt ein Vorrat einen Platz je Spule, nebeneinander, etwa 9–12.
 - **Tabelle:** Die gezeigte Liste als CSV herunterladen, passend für Excel und LibreOffice.
 - **Immer aktuell:** Was am Display oder in einem anderen Browser geschieht, erscheint nach wenigen Sekunden von selbst in **Inventar**, **Lager** und **Statistik**: neue Spulen, Gewichte, Tags. _(am Gerät noch nicht geprüft)_
 - **Etiketten:** Drucke Etiketten mit QR-Code, Nummer, Material, Farbe und mehr, für eine Spule oder für die ganze gezeigte Liste. Auf Rollen von 30 × 20 bis 62 × 29 mm, in eigener Größe oder auf A4-Bögen. Der QR-Code öffnet die Spule im Browser wie ihr NFC-Tag. _(am Gerät noch nicht geprüft)_
@@ -118,7 +118,7 @@ Der Leser sitzt neben der Waage: scannen und auflegen ist eine Bewegung.
 - **Selbstdiagnose:** Fehlt der Leser oder die Waage, setzt sie aus, kommt sie nicht zur Ruhe oder stimmt der Nullpunkt nicht, sagt es das Display unten in einer Zeile und der Browser unter **Einstellungen → Info**. Dort steht auch, was du prüfen kannst. _(am Gerät noch nicht geprüft)_
 - **Liste „bitte wiegen“:** Sammelt Spulen, deren Verbrauch nicht genau bekannt ist oder die nach einem Druck aus dem AMS kamen.
 
-![Einstellungen der Waage im Browser: Gewicht, Kalibrierung, eigene Spulenarten.](img/w-scale.png)
+![Einstellungen der Waage im Browser: Gewicht, Nachfragen bei unpassendem Gewicht, Kalibrierung.](img/w-scale.png)
 
 ## Lagerorte
 
@@ -153,7 +153,7 @@ Erprobt mit dem Bambu Lab H2C.
 - **Bambu-Spulen im AMS:** Das AMS liest ihren Tag, Spulwart ordnet sie zu oder bietet an, sie anzulegen. _(am Gerät noch nicht geprüft)_
 - **Pause, Fortsetzen, Stopp:** Am Display und im Browser, Stopp mit Rückfrage. Braucht Schreibzugriff.
 - **Filament trocknen:** Im AMS 2 Pro und AMS HT: Temperatur und Dauer wählen, starten, beenden, Restzeit sehen. Der Vorschlag richtet sich nach dem empfindlichsten Material im AMS. Braucht Schreibzugriff.
-- **Automatisch trocknen:** Beobachtet die Luftfeuchte je AMS und schlägt vor, was zu feucht ist. Nach deiner Freigabe trocknet Spulwart in Etappen von meist 6 Stunden, misst nach jeder und hört auf, sobald das Ziel erreicht ist. Mehrere AMS gleichzeitig, wenn der Strom reicht; während eines Drucks nur AMS, die er nicht braucht. Mit Verlauf der letzten sieben Tage; ab Werk aus.
+- **Automatisch trocknen:** Beobachtet die Luftfeuchte je AMS und schlägt vor, was zu feucht ist. Nach deiner Freigabe trocknet Spulwart in Etappen von meist 6 Stunden, misst nach jeder und hört auf, sobald das Ziel erreicht ist. Mehrere AMS gleichzeitig, wenn der Strom reicht; während eines Drucks nur AMS, die er nicht braucht. Mit Verlauf der letzten sieben Tage; ab Werk aus. Auf der Seite **Status** ist die Feuchte grau, orange oder rot, je nachdem, wie weit sie [über dem Ziel](guide.md#automatisch-trocknen) liegt.
 - **Nach Zeitplan trocknen:** In einem festen Zeitfenster, zum Beispiel nachts: von allein an gewählten Wochentagen, wenn ein AMS deutlich zu feucht ist, oder nach deiner Freigabe. Schaltet Drucker und AMS dafür über ihre Steckdosen ein und danach wieder aus.
 - **Meldungen des Druckers:** Code, Stufe und betroffenes Fach. Ein QR-Code oder Link führt zur Beschreibung des Herstellers. In der Web-App blendet das **X** sie aus, bis eine neue Meldung kommt oder eine alte wiederkehrt, für jeden Browser einzeln. Wieder hervorholen: **Status → Technische Details**.
 - **Mehrere Drucker:** Bis zu drei. Ein Tipp auf den Namen schaltet um; Fehler oder Pause holen den betroffenen nach vorn. _(am Gerät noch nicht geprüft)_
@@ -183,7 +183,7 @@ Für Shelly-Zwischenstecker, an denen der Drucker und die Netzteile der AMS hän
 - **Nach dem Druck ausschalten:** Je Druck wählbar. Wartet, bis alles abgekühlt ist. Ein neuer Druck hebt es auf, nur das ist _am Gerät noch nicht geprüft_.
 - **Solange sie aus ist:** Spulwart versucht nicht, den Drucker zu erreichen. Es verbindet sich wieder, sobald die Steckdose an ist.
 - **Kurze Aussetzer im WLAN:** Antwortet die Steckdose einmal nicht, bleibt der letzte Stand stehen. Erst nach vier vergeblichen Versuchen, etwa 20 Sekunden, gilt sie als nicht erreichbar.
-- **Netzteile der AMS:** Eine Steckdose für jedes AMS HT und jedes AMS 2 Pro mit eigenem Netzteil, auf der Seite **Status** schaltbar. Das automatische Trocknen schaltet sie bei Bedarf selbst. Schaltet Spulwart den Drucker aus, von Hand oder nach dem Druck, gehen die Steckdosen seiner AMS mit aus. _(am Gerät noch nicht geprüft)_
+- **Netzteile der AMS:** Eine Steckdose für jedes AMS HT und jedes AMS 2 Pro mit eigenem Netzteil, auf der Seite **Status** schaltbar. Das automatische Trocknen schaltet sie bei Bedarf selbst. Schaltet Spulwart den Drucker aus, von Hand oder nach dem Druck, gehen die Steckdosen seiner AMS mit aus; nur das ist _am Gerät noch nicht geprüft_.
 - **Eine Steckdose für mehrere AMS:** Hängen mehrere Netzteile an einem Shelly, geht er an, sobald eines davon Strom zum Trocknen braucht, und erst aus, wenn alle fertig und abgekühlt sind.
 - **Unterstützte Geräte:** Shelly der ersten Generation und ab der zweiten, mit und ohne Passwort. Der Verbrauch in Watt wird angezeigt, wenn der Shelly ihn misst.
 

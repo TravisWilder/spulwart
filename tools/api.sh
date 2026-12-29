@@ -57,6 +57,8 @@
 #                            the others, then lists them; only when the owner asks
 #   tools/api.sh loc-order   test: turns the order of the storage locations round, restarts the device, looks whether
 #                            it has kept it and restores the old order; shows no names
+#   tools/api.sh update-check   searches for an update (installs nothing), then how long it took and how long each core
+#                            did not get to rest meanwhile
 #   tools/api.sh open /api/log   without signing in: only the HTTP status and the size, to see
 #                            what the device gives away without a password
 #
@@ -67,7 +69,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(dirname "$HERE")
 PATH_ARG=${1:?path missing, e.g. /api/ams}
-case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|job|load|export|open|printer-on|printer-off|spool-profile|spool-add|spool-place|spool-empty|spool-maker|spool-note|spool-weight|spool-color-name|spool-color|spool-merge|spool-delete|spool-split|spool-brand|spool-subtype|loc-places|loc-tree|spool-types|dry-plan|dry-stop|loc-order) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
+case "$PATH_ARG" in /api/*|/licenses|restart|watch|drying|phases|job|load|export|update-check|open|printer-on|printer-off|spool-profile|spool-add|spool-place|spool-empty|spool-maker|spool-note|spool-weight|spool-color-name|spool-color|spool-merge|spool-delete|spool-split|spool-brand|spool-subtype|loc-places|loc-tree|spool-types|dry-plan|dry-stop|loc-order) ;; *) echo "only /api/... and /licenses are allowed" >&2; exit 2 ;; esac
 ENV_FILE=$ROOT/.env; [ -f "$ENV_FILE" ] || ENV_FILE=$(dirname "$ROOT")/.env   # in the project or one level above
 [ -f "$ENV_FILE" ] || { echo ".env is missing" >&2; exit 1; }
 
@@ -380,6 +382,24 @@ fi
 if [ "$PATH_ARG" = export ]; then
   curl -sS --max-time 60 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' --data '{"passphrase":"only-for-measuring"}' \
        -o /dev/null -w 'HTTP %{http_code}, %{size_download} bytes in %{time_total} s\n' "$BASE/api/backup/export"
+  exit
+fi
+if [ "$PATH_ARG" = update-check ]; then
+  json() { curl -sS --max-time 15 -b "$JAR" "$BASE$1"; }
+  before=$(json /api/diag)
+  curl -sS -f --max-time 15 -b "$JAR" -H 'X-Spulwart: 1' -H 'Content-Type: application/json' --data '{}' -o /dev/null "$BASE/api/update/check"
+  for _ in $(seq 60); do
+    sleep 1; now=$(json /api/update)
+    case $now in *'"checking"'*) ;; *) break ;; esac
+  done
+  sleep 1; after=$(json /api/diag)
+  printf '%s\n%s\n%s\n' "$before" "$now" "$after" | python3 -c '
+import json, sys
+a, u, b = map(json.loads, sys.stdin.read().splitlines())
+print("%s %s %s, %.1f s" % (u["phase"], u.get("version", ""), u.get("error", ""), (b["uptime_ms"] - a["uptime_ms"]) / 1000))
+for c in (0, 1):
+    print("core %d without rest, ms:" % c, " ".join(str(g["ms"]) for g in b["idle"]["gaps"] if g["core"] == c and g["t"] >= a["uptime_ms"]) or "-")
+print("internal RAM free %d, minimum %d (before: %d)" % (b["heap"]["free"], b["heap"]["min"], a["heap"]["min"]))'
   exit
 fi
 if [ "$PATH_ARG" = load ]; then

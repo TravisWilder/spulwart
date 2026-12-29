@@ -2,7 +2,7 @@
 
 # Technischer Aufbau
 
-Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.46.6; Größen sind gerundet und ändern sich mit jeder Version etwas.
+Was im Firmware-Image steckt, welche Bibliotheken es benutzt und wie der Quelltext gegliedert ist. Stand Version 0.46.9; Größen sind gerundet und ändern sich mit jeder Version etwas.
 
 Quelltext, Tests und Dokumentation sind mit Hilfe künstlicher Intelligenz (KI) entstanden.
 
@@ -226,7 +226,7 @@ Touch-Oberfläche, Leser und Waage laufen auf Kern 1, das WLAN und die meisten N
 | `improv` | beliebig | 3 | 5 KB | WLAN über USB, nur bis ein Netz gespeichert ist |
 | `care` | 0 | 1 | 6 KB, PSRAM | Trocknung je Spule, ein Blick je Minute |
 | `backup` | 0 | 2 | 6 KB | SD-Karte, nur wenn eine steckt |
-| `ota`, `updater` | 0 | 4 | 8 KB | Nur während eines Updates oder der täglichen Suche danach |
+| `ota`, `updater` | 0, die Suche beliebig | 4, beim Verbinden 0 | 8 KB | Nur während eines Updates oder der täglichen Suche danach |
 
 ESP-IDF bringt eigene Tasks für WLAN, TCP/IP und Zeitgeber mit.
 

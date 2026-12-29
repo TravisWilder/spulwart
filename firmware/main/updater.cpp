@@ -84,11 +84,26 @@ bool signature_ok(const core::update::Manifest &m)
     return ok;
 }
 
+// Checking certificates is up to three seconds of pure computing per connection, and nothing in it can pause (measured
+// with "tools/api.sh update-check"). With the priority of the idle task both take turns: its core gets to rest, and
+// the watchdog stays quiet.
+class Unhurried {
+public:
+    Unhurried() { vTaskPrioritySet(nullptr, tskIDLE_PRIORITY); }
+    ~Unhurried() { vTaskPrioritySet(nullptr, before_); }
+    Unhurried(const Unhurried &) = delete;
+    Unhurried &operator=(const Unhurried &) = delete;
+
+private:
+    const UBaseType_t before_ = uxTaskPriorityGet(nullptr);
+};
+
 // Open HTTPS connection to a file; follows redirects, but only to https.
 class Download {
 public:
     const char *open(const std::string &url)
     {
+        const Unhurried unhurried;
         esp_http_client_config_t cfg = {};
         cfg.url = url.c_str();
         cfg.crt_bundle_attach = esp_crt_bundle_attach;
@@ -263,7 +278,9 @@ bool start(bool install, bool by_itself = false)
         }
     }
     if (!install) g_next_us = esp_timer_get_time() + kDayUs;
-    if (xTaskCreatePinnedToCore(task, "updater", kStack, install ? reinterpret_cast<void *>(1) : nullptr, 4, nullptr, 0) == pdPASS) return true;
+    // A search takes whichever core has time. An installation stays on core 0, away from display and scale.
+    if (xTaskCreatePinnedToCore(task, "updater", kStack, install ? reinterpret_cast<void *>(1) : nullptr, 4, nullptr,
+                                install ? 0 : tskNO_AFFINITY) == pdPASS) return true;
     set(Phase::Failed, "no_memory");
     std::lock_guard<std::mutex> lock(g_mutex);
     g_running = false;

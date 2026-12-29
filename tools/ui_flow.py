@@ -2321,6 +2321,30 @@ def test_autodry_locked(browser):
     assert not [p for p, _ in dev.posts if p == "/api/drying/settings"], dev.posts
 
 
+# Status page: the humidity is gray up to the target, orange above it, red from the limit of the schedule on.
+def test_humidity_color(browser):
+    dev = Device()   # reports 44 %
+    dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "A4", "limit_material": "PLA"}
+    page = open_page(browser, dev, "#status")
+    rh = page.get_by_text("44 %", exact=True)
+    expect(rh).to_be_visible(timeout=5000)
+    color = lambda name: page.evaluate("""(name) => { const e = document.body.appendChild(document.createElement('i'));
+        e.style.color = `var(${name})`; const c = getComputedStyle(e).color; e.remove(); return c; }""", name)
+    dim, warn, bad = color("--dim"), color("--warn"), color("--bad")
+    assert len({dim, warn, bad}) == 3
+    expect(rh).to_have_css("color", dim)   # automatic drying is off: nothing to compare with
+    assert rh.get_attribute("title") is None
+    dev.auto = {"on": True, "due": 0, "queued": 0, "stuck": 0, "cooling": 0, "ready": True, "plan": "auto", "margin": 5}
+    for goal, want in ((40, warn), (35, bad), (45, dim)):
+        dev.auto_unit = {"phase": "idle", "goal": goal}
+        expect(rh).to_have_attribute("title", f"Ziel {goal} %, zu feucht ab {goal + 5} %", timeout=5000)
+        expect(rh).to_have_css("color", want)
+        # The line below agrees with the color.
+        line = "Automatik: Überwachung läuft. Zu feucht: AMS-A (44 %, Ziel 35 %)." if want == bad else "Automatik: Überwachung läuft, kein AMS ist zu feucht."
+        expect(page.get_by_text(line, exact=True)).to_be_visible()
+        page.screenshot(path=f"{OUT}/flow-humidity-{goal}.png", full_page=True)
+
+
 def test_autodry(browser):
     dev = Device()
     dev.dry = {"temp": 45, "hours": 12, "min_temp": 45, "max_temp": 50, "limit_slot": "A4", "limit_material": "PLA"}
@@ -2360,7 +2384,7 @@ def test_autodry(browser):
     expect(page.get_by_role("button", name="Trocknen", exact=True)).to_be_visible(timeout=5000)
     expect(page.get_by_role("button", name="Trocknen freigeben")).to_have_count(0)
     # Watching is visible, too: all dry enough, or since when an AMS is too damp.
-    dev.auto_unit = {"phase": "idle", "goal": 25}
+    dev.auto_unit = {"phase": "idle", "goal": 40}
     expect(page.get_by_text("Überwachung läuft, kein AMS ist zu feucht.")).to_be_visible(timeout=5000)
     dev.auto_unit = {"phase": "idle", "goal": 25, "due_at": 1800000000}
     expect(page.get_by_text("AMS-A (44 %, Ziel 25 %): Bleibt es so, kommt der Vorschlag um")).to_be_visible(timeout=5000)

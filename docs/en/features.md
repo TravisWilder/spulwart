@@ -2,7 +2,7 @@
 
 # All features
 
-As of version 0.46.6. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
+As of version 0.46.9. Anything marked _(not yet tested on the device)_ is finished and tested on a PC, but has not yet proven itself on the real device.
 
 **Contents**
 
@@ -32,7 +32,7 @@ Everything you need with a spool in your hand.
 - **Will the spool last?** If the print needs more than is left on the spool, a line above the slots says so, together with the same filament that is still in the AMS. _(not yet tested on the device)_
 - **Open a spool by its number:** **No.** opens a keypad, for spools without a tag.
 - **Sleep:** The display turns off after 1, 5 or 15 minutes or never, with finer steps in the browser. It dims shortly before. A tag, a spool on the scale or a printer error wakes it up.
-- **Settings:** One page each for display, scale and reader, network and firmware, all with their state. There you also start an update and reconnect the Wi-Fi. _(not yet tested on the device)_
+- **Settings:** One page each for display, scale, network and device. Under **Network** you reconnect the Wi-Fi, under **Device** you start an update. _(not yet tested on the device)_
 - **Brightness and rotation:** 20, 50, 80 or 100 percent, any value in the browser. For mounting it upside down, the picture can be rotated by 180 degrees.
 - **Language:** English and German, on the device and in the browser.
 
@@ -50,11 +50,11 @@ In the browser under **Inventory**.
 - **Search and filters:** Free text or exact conditions: `material:PETG left<200g`, `color:red`, `is:weigh`, `dried>90d`, `no:location`, with a minus in front for “not”.
 - **Columns and views:** 22 columns to choose from. **Location** shows where the spool is right now: its AMS slot or its storage location. **Storage location** is also available as a column of its own. Filters and sorting can be saved as a view and are available in every browser.
 - **Up to 1000 spools:** That is how many the memory holds; used-up ones count until you delete them.
-- **Numbers:** Every spool gets a number of its own. If you like, Spulwart gives out the numbers of deleted spools again, so that they stay short on labels: Settings → General → Spools. _(not yet tested on the device)_
+- **Numbers:** Every spool gets a number of its own. If you like, Spulwart gives out the numbers of deleted spools again, so that they stay short on labels: Settings → General → Spools.
 - **Pages:** 20 spools per page, or 50, 100 or all if you like. Search, filters, sorting, labels and the table always cover all pages. The browser fetches only what has changed.
-- **Drying per spool:** Spulwart remembers when a spool was last dried. If an AMS heats long enough, it enters this by itself for all spools inside, no matter who started the drying. A traffic light shows, depending on the material, when it is time again. Dry locations and an AMS with little humidity stretch the time. _(not yet tested on the device)_
-- **Last used:** The last counted print of every spool. `lastused>180d` finds what has been lying around for long. _(not yet tested on the device)_
-- **Stock:** Several identical, unused spools share one row. **Split off** turns one of them into a single spool. In a location with places a stock takes one place per spool, next to each other, for example 9–12. _(not yet tested on the device)_
+- **Drying per spool:** Spulwart remembers when a spool was last dried. If an AMS heats long enough, it enters this by itself for all spools inside, no matter who started the drying. A traffic light shows, depending on the material, when it is time again. Dry locations and an AMS with little humidity stretch the time; only that is _not yet tested on the device_.
+- **Last used:** The last counted print of every spool. `lastused>180d` finds what has been lying around for long.
+- **Stock:** Several identical, unused spools share one row. **Split off** turns one of them into a single spool. In a location with places a stock takes one place per spool, next to each other, for example 9–12.
 - **Table:** Download the list as shown as a CSV file for Excel and LibreOffice.
 - **Always up to date:** What happens on the display or in another browser shows up by itself within a few seconds in **Inventory**, **Storage** and **Statistics**: new spools, weights, tags. _(not yet tested on the device)_
 - **Labels:** Print labels with a QR code, number, material, color and more, for one spool or for the whole list as shown. On rolls from 30 × 20 to 62 × 29 mm, in a size of your own or on A4 sheets. The QR code opens the spool in the browser like its NFC tag. _(not yet tested on the device)_
@@ -118,7 +118,7 @@ The reader sits next to the scale: scanning and weighing is one movement.
 - **Self diagnosis:** If the reader or the scale is missing, the scale keeps cutting out or does not settle, or the zero point is off, the display says so in one line at the bottom, and the browser under **Settings → About**. Both explain what you can check. _(not yet tested on the device)_
 - **“Please weigh” list:** Collects spools whose consumption is not known exactly or that came out of the AMS after a print.
 
-![Scale settings in the browser: weight, calibration, your own spool types.](img/w-scale.png)
+![Scale settings in the browser: weight, asking when it does not fit, calibration.](img/w-scale.png)
 
 ## Storage locations
 
@@ -153,7 +153,7 @@ Tested with the Bambu Lab H2C.
 - **Bambu spools in the AMS:** The AMS reads their tag; Spulwart assigns them or offers to add them. _(not yet tested on the device)_
 - **Pause, resume, stop:** On the display and in the browser; stop asks for confirmation. Needs write access.
 - **Drying filament:** In the AMS 2 Pro and AMS HT: choose temperature and duration, start, stop, see the time left. The suggestion follows the most sensitive material in the AMS. Needs write access.
-- **Automatic drying:** Watches the humidity of each AMS and suggests what is too damp. Once you approve, Spulwart dries in stages of usually 6 hours, measures after each one and stops as soon as the target is reached. Several AMS units at the same time if there is enough power; during a print only those it does not need. With the last seven days as a chart; off by default.
+- **Automatic drying:** Watches the humidity of each AMS and suggests what is too damp. Once you approve, Spulwart dries in stages of usually 6 hours, measures after each one and stops as soon as the target is reached. Several AMS units at the same time if there is enough power; during a print only those it does not need. With the last seven days as a chart; off by default. On the **Status** page the humidity is gray, orange or red, depending on how far it is [above the target](guide.md#automatic-drying).
 - **Drying on a schedule:** Within a fixed time window, for example at night: by itself on chosen days of the week if an AMS is clearly too damp, or after your approval. Switches the printer and the AMS on through their plugs and off again afterwards.
 - **Printer messages:** Code, severity and the slot concerned. A QR code or link leads to the manufacturer's explanation. In the web app, the **X** hides them until there is a new message or an old one comes back, for each browser. To see them again: **Status → Technical details**.
 - **Several printers:** Up to three. Tapping the name switches between them; an error or a pause brings the printer concerned to the front. _(not yet tested on the device)_
@@ -183,7 +183,7 @@ For Shelly plugs that power the printer and the power adapters of the AMS.
 - **Switching off after the print:** Can be chosen for each print. Waits until everything has cooled down. A new print cancels it; only that is _not yet tested on the device_.
 - **While it is off:** Spulwart does not try to reach the printer. It connects again as soon as the plug is on.
 - **Short Wi-Fi dropouts:** If the plug does not answer once, the last state stays. Only after four failed attempts, about 20 seconds, does it count as not reachable.
-- **Power adapters of the AMS:** A plug for each AMS HT and each AMS 2 Pro with a power adapter of its own, switched on the **Status** page. Automatic drying switches it by itself when needed. When Spulwart switches the printer off, by hand or after the print, the plugs of its AMS go off with it. _(not yet tested on the device)_
+- **Power adapters of the AMS:** A plug for each AMS HT and each AMS 2 Pro with a power adapter of its own, switched on the **Status** page. Automatic drying switches it by itself when needed. When Spulwart switches the printer off, by hand or after the print, the plugs of its AMS go off with it; only that is _not yet tested on the device_.
 - **One plug for several AMS:** If several adapters are on one Shelly, it goes on as soon as one of them needs power for drying, and off only when all of them are done and have cooled down.
 - **Supported devices:** Shelly generation 1, and generation 2 and later, with or without a password. The power in watts is shown if the Shelly measures it.
 

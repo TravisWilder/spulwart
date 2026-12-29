@@ -42,7 +42,8 @@
 
 {#if a?.quiet}
   <div class="auto quiet" role="status">
-    {#if a.pending.length}<p class="hint"><b>{t('auto_title')}:</b> {t('auto_watching')}</p>{@render waiting()}
+    {#if a.pending.length || a.damp.length}
+      <p class="hint"><b>{t('auto_title')}:</b> {t('auto_watching')}{a.damp.length ? ` ${t('auto_due')} ${a.damp.map(damp).join(', ')}.` : ''}</p>{@render waiting()}
     {:else}<p class="hint"><b>{t('auto_title')}:</b> {t(printer.link === 'online' ? 'auto_quiet' : 'auto_wait_offline')}</p>{/if}
     {@render schedule()}
   </div>

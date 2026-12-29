@@ -1,7 +1,7 @@
 // Tests for automatic drying: notice in the printer tile and humidity chart. Made-up data only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { autoState, fromClock, GOALS, humidityChart, nearest, planProblem, planWindow, toClock } from '../src/lib/autodry.js';
+import { autoState, dampness, fromClock, GOALS, humidityChart, nearest, planProblem, planWindow, toClock } from '../src/lib/autodry.js';
 
 const unit = (id, phase, more = {}) => ({ id, humidity_pct: 43, auto: { phase, goal: 30, ...more }, dry: {} });
 const printer = (units, auto = {}) => ({ link: 'online', units, dry_auto: { on: true, ready: true, ...auto } });
@@ -20,6 +20,17 @@ test('watching: says so, and names what is too damp but not for long enough', ()
   assert.deepEqual([s.quiet, s.pending.map((u) => u.id)], [true, [0]]);
   s = autoState(printer([unit(0, 'idle', { due_at: 1800000000 }), unit(1, 'due')]));
   assert.deepEqual([s.quiet, s.pending.length, s.due.length], [false, 1, 1]);
+});
+
+test('watching: names what is red without a suggestion, each AMS once', () => {
+  const plan = { plan: 'auto', margin: 5 };
+  const at = (id, rh, more) => ({ ...unit(id, 'idle', more), humidity_pct: rh });
+  const ids = (s) => [s.quiet, s.damp.map((u) => u.id), s.pending.map((u) => u.id)];
+  assert.deepEqual(ids(autoState(printer([at(0, 31), at(1, 36), at(128, 25)], plan))), [true, [1], []]);
+  assert.deepEqual(ids(autoState(printer([at(0, 34), at(1, 30)], plan))), [true, [], []]);
+  assert.deepEqual(ids(autoState(printer([at(0, 42, { due_at: 1800000000 }), at(1, 36)], plan))), [true, [1], [0]]);
+  assert.deepEqual(ids(autoState(printer([at(1, 36)]))), [true, [], []]);   // no schedule: the limit is 40
+  assert.deepEqual(ids(autoState({ ...printer([at(1, 36)], plan), link: 'offline' })), [true, [], []]);
 });
 
 test('what is due, running and waiting', () => {
@@ -74,6 +85,21 @@ test('schedule form: what the device would reject', () => {
 test('targets as the device accepts them', () => {
   assert.deepEqual(GOALS.slice(0, 4), [0, -1, 10, 15]);
   assert.equal(GOALS.at(-1), 60);
+});
+
+test('color of the humidity: target, limit of the schedule, otherwise the one of the suggestion', () => {
+  const at = (rh, auto = {}, more = {}) => dampness(printer([], auto), { ...unit(0, 'idle', more), humidity_pct: rh });
+  const plan = { plan: 'auto', margin: 5 };
+  assert.deepEqual([25, 30, 31, 34, 35, 60].map((rh) => at(rh, plan).level), ['', '', 'warn', 'warn', 'bad', 'bad']);
+  assert.deepEqual(at(32, plan), { level: 'warn', goal: 30, limit: 35 });
+  // Without a schedule, or with one that only dries what was approved: from where it is suggested.
+  assert.deepEqual([at(39).level, at(40).level, at(39, { plan: 'ask', margin: 5 }).level], ['warn', 'bad', 'warn']);
+  // Nothing to compare with: stays as it is.
+  assert.equal(at(80, { on: false }), null);
+  assert.equal(at(80, {}, { goal: 0 }), null);
+  assert.equal(at(undefined), null);
+  assert.equal(dampness(printer([]), { id: 0, humidity_pct: 80 }), null);
+  assert.equal(dampness({}, unit(0, 'idle')), null);
 });
 
 test('chart: gaps interrupt the line, heating becomes a band', () => {

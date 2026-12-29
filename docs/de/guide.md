@@ -143,13 +143,13 @@ Bis das Passwort festgelegt ist, zeigt das Display einen QR-Code und einen Code 
 
 Ab jetzt erreichst du Spulwart im eigenen Netz unter `http://spulwart.local`. Den Namen kannst du unter **Einstellungen → Netzwerk** ändern. Findet das Gerät dein WLAN 60 Sekunden lang nicht, erscheint die Einrichtung von selbst wieder.
 
-Sprache, Helligkeit und die Zeit, nach der das Display ausgeht, stellst du am Gerät über das Zahnrad ein oder im Browser unter **Einstellungen → Allgemein** in den Tabs **Display** und **Sprache**. Hängt das Gerät über Kopf, dreht **Drehen** das Bild um 180 Grad.
+Sprache, Helligkeit und die Zeit, nach der das Display ausgeht, stellst du am Gerät über das Zahnrad unter **Display** ein oder im Browser unter **Einstellungen → Allgemein** in den Tabs **Display** und **Sprache**. Hängt das Gerät über Kopf, dreht **Drehen** das Bild um 180 Grad.
 
 Ist das Display dunkel, schaltet der erste Tipp es nur ein und löst nichts aus.
 
 Eine Karte, die von selbst erscheint, etwa nach dem Scannen, schließt sich auch von selbst: die Karte einer Spule 30 Sekunden, nachdem du sie vom Leser genommen hast. Jede Berührung verlängert die Zeit. Solange du etwas auswählst, bleibt die Karte offen.
 
-![Einstellungen am Display: Sprache, Display, Waage und Leser, Netzwerk, Firmware, Web-Zugang.](img/d-settings.png)
+![Einstellungen am Display: vier Kacheln für Display, Waage, Netzwerk und Gerät, jede mit ihrem Zustand.](img/d-settings.png)
 
 ## 4 Drucker verbinden
 
@@ -210,8 +210,10 @@ Orte lassen sich ineinander legen. Ein Beispiel mit einem Regal im Keller, das a
 
 1. Lege den Raum an: **Lager → Neuer Ort**, Name „Keller“, Art **Raum**.
 2. Lege das Regal an: Name „Keller Regal“, **Liegt in** „Keller“, Art **Regal**. Über das Plus neben einem Ort kommt der nächste gleich dort hinein.
-3. Lege in das Regal die Ebenen und in jede Ebene ihre Orte.
+3. Lege in das Regal die Ebenen, zum Beispiel „Keller Regal oben“, und in jede Ebene ihre Orte: „Keller Regal oben links“ und so weiter.
 4. Gibt es die Orte schon, öffne **Lager → Anordnen**. Ziehen nach oben oder unten ändert die Reihenfolge, nach rechts oder links, worin ein Ort liegt. Die Pfeile können dasselbe. Was in einem Ort liegt, kommt mit.
+
+![Lagerseite: der Raum Keller, darin das Regal mit den Ebenen oben und unten, jede mit links, Mitte und rechts.](img/w-shelf.png)
 
 Gut zu wissen:
 
@@ -239,7 +241,7 @@ Nach dem Anlegen fragt das Display nach dem Tag auf der anderen Seite. Hat die S
 
 **Inventar → Neue Spule**. Pflicht ist nur das Material. Gleiche, unbenutzte Spulen legst du als Vorrat in einer Zeile an und teilst später eine ab, wenn du sie brauchst. In einem Regal mit Plätzen nimmt der Vorrat so viele Plätze nebeneinander, wie er Spulen hat; du gibst nur den ersten an. Die abgeteilte Spule behält den letzten davon. **Abteilen** fragt vorher nach, denn die Spule ist danach angelegt, auch wenn du ihr Fenster abbrichst.
 
-![Dialog einer Spule: Filament, Gewicht mit Rechenweg, Slicer-Profil, Ort und Tag.](img/w-spool.png)
+![Fenster einer Spule: Filament, Gewicht mit Rechenweg und Datum des letzten Trocknens.](img/w-spool.png)
 
 ### Aus SpoolEase übernehmen
 
@@ -272,8 +274,10 @@ Was auf einer angebrochenen Spule noch drauf ist, weiß Spulwart erst, wenn es i
 
 - **Du hast schon eine leere Spule dieser Marke gewogen:** Spulwart schlägt deren Leergewicht vor, ein Tipp genügt.
 - **Du hast noch keine leere:** Wähle **Später**. Sobald die erste Spule der Marke leer ist und du sie mit **Spule ist leer** wiegst, bietet Spulwart an, das Leergewicht bei allen anderen nachzutragen. Im Browser steht das Angebot über dem Inventar.
-- **Du erkennst sie auf einem Bild:** In der [Liste leerer Spulen](empty-spools.md) stehen Leergewichte mit Fotos. Fehlt einer Spule das Leergewicht, führt im Browser ein Link dorthin. Unter **Einstellungen → Waage → Spulenarten** kannst du einer Art eines dieser Bilder geben; Name und Leergewicht werden dabei mit eingetragen. Im Fenster der Spule zeigt **Spulenart nach Bild wählen** deine Arten dann als Bilder zum Antippen.
+- **Du erkennst sie auf einem Bild:** Die [Liste leerer Spulen](empty-spools.md) zeigt Fotos mit Leergewichten; fehlt einer Spule das Leergewicht, führt im Browser ein Link dorthin. Unter **Einstellungen → Waage → Spulenarten** legst du mit **Bild wählen** eine Art daraus an, Name und Leergewicht kommen mit. Im Fenster der Spule nimmst du sie danach mit **Spulenart nach Bild wählen**.
 - **Du willst es gleich wissen:** Öffne die Spule im Browser und wähle **Mit dem Lineal schätzen**. Miss den Durchmesser von Rand, Filament und Kern; Spulwart sagt dir auch, wie weit es danebenliegen kann. Am genauesten wird es mit einer fast leeren Spule.
+
+![Fenster einer Spule ohne Leergewicht: vier Spulenarten als Bilder zum Antippen, jede mit Name und Leergewicht.](img/w-types.png)
 
 Geschätzte Werte tragen das Zeichen „≈“. Ein gewogenes Leergewicht ersetzt sie.
 
@@ -346,16 +350,28 @@ Das können nur AMS 2 Pro und AMS HT, je nach Modell mit eigenem Netzteil. Es br
 Spulwart kann die Luftfeuchte in den AMS beobachten und trocknen, was zu feucht ist. Ohne Zeitplan heizt es nur, wenn du es freigibst.
 
 1. Schalte unter **Einstellungen → Drucker** im Tab deines Druckers bei **Automatisch trocknen** die Überwachung ein. Das Ziel richtet sich nach dem Material: 30 % für PLA, ABS und ASA, 20 % für alles andere. Du kannst es je AMS ändern oder ein AMS ausnehmen.
-2. Beim Einschalten urteilt Spulwart sofort: Jedes AMS, das mindestens 10 Prozentpunkte über dem Ziel liegt, steht am Display und auf der Seite **Status** als zu feucht. Danach muss es eine Stunde lang so bleiben (nur drei Minuten, wenn der Drucker vorher mindestens eine Stunde aus war), damit ein kurz geöffneter Deckel nichts auslöst. **Status** nennt die Uhrzeit, zu der der Vorschlag kommt.
+2. Liegt ein AMS mindestens 10 Prozentpunkte über dem Ziel, schlägt Spulwart am Display und auf der Seite **Status** das Trocknen vor: beim Einschalten der Überwachung sofort, später erst nach einer Stunde, damit ein kurz geöffneter Deckel nichts auslöst. War der Drucker mindestens eine Stunde aus, genügen drei Minuten. **Status** nennt die Uhrzeit, zu der der Vorschlag kommt.
 3. Tippe auf den Hinweis und dann auf **Freigeben**. Spulwart startet ein AMS nach dem anderen und lässt mehrere gleichzeitig trocknen, wenn der Drucker genug Strom dafür meldet. Das AMS HT hat immer sein eigenes Netzteil; ein AMS 2 Pro versorgt der Drucker, jedes weitere braucht laut Bambu Lab einen eigenen Adapter. Hängen Netzteile an einem Shelly, [schaltet Spulwart ihn mit](#netzteile-der-ams-schalten).
-4. Getrocknet wird in Etappen, damit kein AMS unnötig lange heizt: Eine Etappe dauert halb so lang wie das Trocknen von Hand vorschlägt, also meist 6 statt 12 Stunden. Danach kühlt das AMS mindestens zwei Stunden ab, und Spulwart misst. Nur wenn das Ziel noch nicht erreicht ist, folgt die nächste Etappe. Währenddessen ist schon das nächste AMS an der Reihe, falls der Strom nicht für alle reicht. Stoppst du ein Trocknen gleich nach dem Start, bevor das AMS warm wird, entfällt das Abkühlen, und du kannst es sofort wieder freigeben.
+4. Getrocknet wird in Etappen, damit kein AMS unnötig lange heizt: Eine Etappe dauert halb so lang wie das Trocknen von Hand vorschlägt, also meist 6 statt 12 Stunden. Danach kühlt das AMS mindestens zwei Stunden ab, und Spulwart misst. Ist das Ziel noch nicht erreicht, folgt die nächste Etappe. Reicht der Strom nicht für alle, ist inzwischen schon das nächste AMS an der Reihe. Stoppst du ein Trocknen gleich nach dem Start, bevor das AMS warm wird, entfällt das Abkühlen, und du kannst es sofort wieder freigeben.
 5. Ist das Ziel nach vier Etappen nicht erreicht, hilft weiteres Heizen nicht: Tausche das Trockenmittel und prüfe den Deckel.
+
+![Zwei AMS sind zu feucht und warten auf die Freigabe.](img/d-autodry.png)
 
 **Während eines Drucks** trocknet Spulwart nur AMS, aus denen dieser Druck kein Filament zieht. Braucht ein Druck ein AMS, das Spulwart gerade trocknet, beendet Spulwart dort das Trocknen und setzt es nach dem Druck fort. Ob ein AMS während eines Drucks heizen kann, hängt vom Drucker und seiner Firmware ab (H2C laut Bambu Lab ab 01.02.00.00); kann er es nicht, wartet Spulwart bis zum Ende. _(am Gerät noch nicht geprüft)_
 
 Die Freigabe gilt drei Tage. Sie endet sofort, wenn du **Anhalten** antippst, wenn jemand das Trocknen vorzeitig beendet oder wenn der Strom ausfällt. Den Verlauf der letzten sieben Tage zeigt im Browser der Knopf **Trocknen** am AMS.
 
-![Zwei AMS sind zu feucht und warten auf die Freigabe.](img/d-autodry.png)
+Auf der Seite **Status** im Browser zeigt die Farbe der Feuchte, wie es um ein AMS steht:
+
+| Farbe | Bedeutung |
+|---|---|
+| grau | Ziel erreicht, oder das AMS wird nicht überwacht |
+| orange | über dem Ziel, aber noch unter der Schwelle |
+| rot | ab der Schwelle: so weit über dem Ziel, wie du es im [Zeitplan](#nach-zeitplan-trocknen) bei **Von allein** gewählt hast, sonst 10 Prozentpunkte |
+
+Zeigst du mit der Maus auf den Wert, stehen Ziel und Schwelle dabei. Rote AMS nennt auch die Zeile **Automatik** darunter. Rot allein löst nichts aus: Der Vorschlag kommt weiterhin ab 10 Prozentpunkten über dem Ziel, und der Zeitplan trocknet nur in seinem Zeitfenster.
+
+![Drei AMS im Browser: 19 Prozent in Grau, 23 in Orange, 27 in Rot. Darunter die Zeilen Automatik und Zeitplan.](img/w-humidity.png)
 
 > [!NOTE]
 > Direkt nach dem Heizen zeigt das AMS sehr niedrige Werte. Das liegt an der warmen Luft und heißt nicht, dass das Filament trocken ist.
@@ -370,14 +386,18 @@ Damit läuft das Trocknen in einem festen Zeitfenster, zum Beispiel von 23 bis 6
    - **Nur was ich vorher freigegeben habe:** Der Vorschlag kommt wie sonst auch. Nach deiner Freigabe wartet er auf das Zeitfenster.
 3. Hängen Drucker und AMS HT an einem [Shelly-Zwischenstecker](#drucker-ein--und-ausschalten), schaltet Spulwart sie dafür ein und nach dem Abkühlen wieder aus. Was schon vorher an war oder zum Drucken benutzt wird, bleibt an. Solange der Drucker aus ist, zählt der zuletzt kalt gemessene Wert.
 
-Das Trocknen endet spätestens mit dem Zeitfenster, auch wenn Spulwart ausfällt, denn der Drucker bekommt gleich die passende Dauer. Ist ein AMS dann noch zu feucht, geht es im nächsten Zeitfenster weiter. Gibst du bei **Von allein** außerhalb des Zeitfensters selbst ein Trocknen frei, startet die erste Etappe sofort und läuft ganz durch; weitere Etappen warten auf das Zeitfenster. Beendest du im Zeitfenster ein Trocknen vorzeitig oder tippst auf **Anhalten**, startet bis zu seinem Ende nichts mehr von allein. Was du vor dem Zeitfenster beendest, zählt nicht: Ist das AMS abgekühlt, nach zwei bis sechs Stunden, kann es von allein starten.
+![Zeitplan in den Einstellungen: von 23 bis 6 Uhr, von allein, montags bis freitags, ab 10 Prozentpunkten über dem Ziel.](img/w-schedule.png)
+
+Gut zu wissen:
+
+- **Ende:** Mit dem Zeitfenster ist Schluss, auch wenn Spulwart ausfällt, denn der Drucker bekommt gleich die passende Dauer. Ist ein AMS dann noch zu feucht, geht es im nächsten Zeitfenster weiter.
+- **Selbst freigegeben:** Gibst du bei **Von allein** außerhalb des Zeitfensters ein Trocknen frei, startet die erste Etappe sofort und läuft ganz durch. Weitere Etappen warten auf das Zeitfenster.
+- **Vorzeitig beendet:** Beendest du im Zeitfenster ein Trocknen oder tippst auf **Anhalten**, startet bis zu seinem Ende nichts mehr von allein. Was du vorher beendest, zählt nicht: Ist das AMS abgekühlt, nach zwei bis sechs Stunden, kann es von allein starten.
 
 > [!WARNING]
 > **Sicherheit:** Trocknet Spulwart von allein, heizt ein AMS, ohne dass jemand zustimmt oder zusieht. Schalte das nur ein, wenn du das vertreten kannst, zum Beispiel mit Rauchmelder und nichts Brennbarem daneben.
 
 ### Wann eine Spule wieder trocknen sollte
-
-_(am Gerät noch nicht geprüft)_
 
 Hat ein AMS mindestens halb so lange geheizt, wie es beim Trocknen von Hand vorgeschlagen wird, trägt Spulwart bei allen Spulen darin **Zuletzt getrocknet** ein. Es zählt auch, wenn du das Trocknen am Drucker oder in Bambu Studio gestartet hast. Trocknest du außerhalb, öffne die Spule im Browser und tippe auf **Heute getrocknet**.
 
@@ -390,7 +410,7 @@ Die Seite **Statistik** nennt die Spulen, die wieder an der Reihe sind: gelb hei
 | ABS, ASA, PP | 60 | 120 |
 | PLA und andere | 90 | 180 |
 
-Das sind grobe Richtwerte. Wie schnell Filament wirklich feucht wird, hängt von deinem Raum ab. An einem Lagerort mit dem Haken **Trocken gelagert** und in einem AMS mit höchstens 25 % Feuchte zählt ein Tag nur als Viertel. Spulen ohne Eintrag bekommen keine Ampel. Wie viele das sind, steht unter **bitte trocknen**; ein Tipp darauf zeigt sie im Inventar.
+Das sind grobe Richtwerte. Wie schnell Filament wirklich feucht wird, hängt von deinem Raum ab. An einem Lagerort mit dem Haken **Trocken gelagert** und in einem AMS mit höchstens 25 % Feuchte zählt ein Tag nur als Viertel. _(am Gerät noch nicht geprüft)_ Spulen ohne Eintrag bekommen keine Ampel. Wie viele das sind, steht unter **bitte trocknen**; ein Tipp darauf zeigt sie im Inventar.
 
 ### Druck anhalten oder abbrechen
 
@@ -427,9 +447,9 @@ Hängt der Drucker an einem Shelly-Zwischenstecker, trägst du dessen Adresse un
 
 ### Netzteile der AMS schalten
 
-Jedes AMS HT hat ein eigenes Netzteil, ein AMS 2 Pro kann eines haben. Hängt es an einem Shelly, schaltet Spulwart ihn zum automatischen Trocknen ein und danach wieder aus. Von Hand schaltest du ihn auf der Seite **Status**. Eingerichtet wird das direkt unter der Steckdose des Druckers: _(am Gerät noch nicht geprüft)_
+Jedes AMS HT hat ein eigenes Netzteil, ein AMS 2 Pro kann eines haben. Hängt es an einem Shelly, schaltet Spulwart ihn zum automatischen Trocknen ein und danach wieder aus. Von Hand schaltest du ihn auf der Seite **Status**. Eingerichtet wird das direkt unter der Steckdose des Druckers:
 
-1. **AMS HT:** Trage bei **Steckdose AMS HT** die Adresse des Shelly ein.
+1. **AMS HT:** Trage bei **Steckdose AMS HT-A (Shelly)** die Adresse des Shelly ein.
 2. **AMS 2 Pro:** Setze bei seinem Netzteil den Haken **Hat ein eigenes Netzteil** und trage die Adresse ein. Ist das Netzteil immer an, brauchst du nichts einzutragen: Der Drucker meldet selbst, ob der Strom reicht.
 3. **Mehrere Netzteile an einem Shelly:** Trage die Adresse nur bei einem AMS ein. Bei den anderen wählst du unter **Welcher Shelly?** zum Beispiel **Derselbe wie AMS HT-A**.
 
@@ -465,7 +485,7 @@ Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähl
 |---|---|
 | Drucker „nicht erreichbar“ | Ist er an? Stimmt die Adresse noch? Steht er in einem anderen Netz, muss dein Router die Verbindung dorthin erlauben. |
 | „Zugangscode falsch“ | Den Code am Drucker neu ablesen und eintragen. Er ändert sich zum Beispiel, wenn du am Drucker einen neuen erzeugst. |
-| NFC-Leser „nicht gefunden“ | Kabel und Stromversorgung prüfen, dann die Schalter am Modul (SPI). Spulwart versucht es alle paar Sekunden neu. Bis Version 0.41.8 konnte der Leser nach dem Einstecken stumm bleiben; dann hilft ein Neustart am Display. |
+| NFC-Leser „nicht gefunden“ | Kabel und Stromversorgung prüfen, dann die Schalter am Modul (SPI). Spulwart versucht es alle paar Sekunden neu. |
 | Tag „nicht beschreibbar“ | Er ist schreibgeschützt oder ein anderer Typ. Zum Beschreiben eignen sich NTAG213, 215 und 216. |
 | Unten am Display steht ein Hinweis zu Leser oder Waage | Darauf tippen. Die Karte erklärt, was du prüfen kannst. |
 | „Filament reicht nicht“ | Der Druck braucht mehr, als auf der Spule ist. Liegt gleiches Filament im AMS, wechselt der Drucker von selbst, wenn dort „Auto-Refill“ eingeschaltet ist. Sonst hält er an, wenn die Spule leer ist. |
@@ -474,7 +494,7 @@ Ist die Web-App nicht mehr erreichbar, schließe das Gerät per USB an und wähl
 | `spulwart.local` öffnet sich nicht | Auf der Seite deines Routers die Adresse des Geräts nachsehen und direkt eingeben. Manche Netze leiten solche Namen nicht zwischen Teilnetzen weiter. |
 | „Abgesicherter Modus“ | Das Gerät ist dreimal kurz nach dem Start abgestürzt und läuft jetzt nur mit dem Nötigsten, siehe [Abgesicherter Modus](#abgesicherter-modus). |
 | Weboberfläche ist langsam | Unter **Einstellungen → Info** den WLAN-Empfang ansehen. Bei „schwach“ sucht das Gerät selbst nach einem stärkeren Access Point; der Knopf daneben stößt das sofort an. |
-| Passwort vergessen | Am Display Zahnrad, dann **Einrichtung löschen**. Damit sind WLAN, Drucker und Passwort weg, auch ihre Sicherung auf der SD-Karte. Das Inventar bleibt. |
+| Passwort vergessen | Am Display Zahnrad, **Gerät**, dann **Einrichtung löschen**. Damit sind WLAN, Drucker und Passwort weg, auch ihre Sicherung auf der SD-Karte. Das Inventar bleibt. |
 
 Was zuletzt geschah, steht im Browser unter **Status → Ereignisse**. Bei Beginn und Ende eines Trocknens stehen Temperatur und Feuchte im AMS dabei. Am Ende ist es dort noch warm, deshalb liegt die Feuchte niedriger als nach dem Abkühlen.
 

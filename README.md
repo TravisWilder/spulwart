@@ -4,7 +4,7 @@
 
 Spulwart keeps the books on your filament: a small display with an NFC reader and a scale that sits next to your 3D printer. It knows which spool is in which AMS slot, how much is left on it, and where it belongs when you take it out.
 
-![Spulwart's display: the printer is printing, 64 percent, layer 212 of 331, done at 18:45. Below it two AMS units with the number and remaining weight of each spool.](docs/en/img/d-printing.png)
+![Spulwart's display: the printer is printing, 64 percent, layer 212 of 331, done at 18:45. Below it two AMS units with the material and remaining weight of each spool.](docs/en/img/d-printing.png)
 
 - **[Guide](docs/en/guide.md):** wiring, installing, setup and daily use
 - **[Flow after scanning](docs/en/scan-flow.md):** every card on the display, every input and where it leads
@@ -34,14 +34,15 @@ On your computer or phone you can watch the printer, edit spools and search the 
 
 ## What Spulwart does for you
 
-- **[Inventory](docs/en/features.md#inventory):** Every spool with material, brand, color, weight, place and note. Search with filters, saved views, a table for Excel.
+- **[Inventory](docs/en/features.md#inventory):** Every spool with material, brand, color, weight, place, note and history. Search with filters, saved views, a table for Excel.
 - **[NFC tags](docs/en/features.md#nfc-tags):** One tag per spool is enough to find it again. Your phone opens the spool's page with the same tag.
 - **[Scale](docs/en/features.md#scale):** Put the spool on, read what is left. For a full spool, Spulwart works out the empty weight itself.
-- **[Storage locations](docs/en/features.md#storage-locations):** Shelves with numbered places and boxes without numbers. When you put a spool away, you get a suggestion.
+- **[Storage locations](docs/en/features.md#storage-locations):** Shelves with levels and numbered places, boxes without numbers. When you put a spool away, you get a suggestion.
 - **[Printer and AMS](docs/en/features.md#printer-and-ams):** Progress, remaining time, AMS temperature and humidity, printer messages with a QR code to the explanation.
+- **[Drying](docs/en/guide.md#automatic-drying):** Spulwart watches the humidity in every AMS and dries what is too damp, after your approval or on a schedule.
 - **[Smart plug](docs/en/features.md#smart-plug):** Switch the printer on through a Shelly plug, and off by itself after the print once the nozzle is cold.
 - **[Integration](docs/en/features.md#integration):** Home Assistant over MQTT, access keys for your own programs, the interface described as OpenAPI.
-- **[Backup and update](docs/en/features.md#backup-and-update):** Settings and inventory are saved to the SD card automatically. New firmware is installed from the browser.
+- **[Backup and update](docs/en/features.md#backup-and-update):** Settings and inventory are saved to the SD card automatically. The device tells you about new firmware and installs it only when you click.
 
 ## What you need
 
@@ -58,7 +59,7 @@ A ready-made display module, two small boards and a load cell. Reader and scale 
 
 ## Stays in your own network
 
-Spulwart talks to the printer directly, not to a cloud. It only goes online for the time of day and, if you enter your own update source, to look for new firmware.
+Spulwart talks to the printer directly, not to a cloud. The device only goes online for the time of day and for new firmware: once a day it asks GitHub, which you can turn off. If you use the pictures of empty spools, your browser loads them from GitHub, too.
 
 ## Where things stand
 
@@ -77,7 +78,7 @@ The result is `firmware/build/spulwart.bin`. The first run downloads the image `
 ## Install
 
 - **First time, over USB:** in the browser on the [install page](https://traviswilder.github.io/spulwart/) _(not yet tested on the device)_ or on the command line, see [step 2 of the guide](docs/en/guide.md#2-install-the-firmware).
-- **After that,** in the browser under Settings → Update, with the `.bin` file from the [releases page](https://github.com/TravisWilder/spulwart/releases) or your own `firmware/build/spulwart.bin`. From the command line: `tools/upload_ota.sh <file>`.
+- **After that,** in the browser under Settings → Update: the device fetches the new version itself, or you upload a file, the `.bin` from the [releases page](https://github.com/TravisWilder/spulwart/releases) or your own `firmware/build/spulwart.bin`. From the command line: `tools/upload_ota.sh <file>`.
 
 ## Test
 
@@ -91,7 +92,7 @@ This builds and checks everything in parallel: core logic and display on the PC,
 
 | Path | Content |
 |---|---|
-| `docs/` | Guide, list of features and technical overview in English and German, with pictures |
+| `docs/` | Guide, list of features, empty spools and technical overview in English and German, with pictures |
 | `firmware/main/` | Application: network, printer, AMS, NFC, scale, consumption, web API, display |
 | `firmware/components/core/` | Logic without hardware access, also runs in the tests |
 | `firmware/components/board/` | Hardware layer, all pin numbers |
